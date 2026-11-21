@@ -39,6 +39,17 @@ class ToolDispatcherTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 _input_path("../events.log", root)
 
+    def test_dispatches_relative_log_file_from_approved_input_root(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory) / "inputs"
+            root.mkdir()
+            (root / "events.log").write_text("ERROR failed login\nINFO startup\n", encoding="utf-8")
+            result = ToolDispatcher(PythonFallbackSandbox(), root).invoke(
+                "parse_log", {"path": "events.log"}, ["parse_log"]
+            )
+        self.assertEqual(result["line_count"], 2)
+        self.assertEqual(result["levels"]["ERROR"], 1)
+
     def test_streaming_pcap_fallback_counts_packet_records(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             capture = Path(directory) / "capture.pcap"

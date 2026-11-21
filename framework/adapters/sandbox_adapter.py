@@ -73,8 +73,8 @@ class PythonFallbackSandbox(ToolSandbox):
             self._log("sandbox_violation", argv, started, {"reason": "invalid_or_failed_tool"})
             raise
         except OSError as exc:
-            self._log("error", argv, started, {"reason": str(exc)})
-            raise ToolExecutionError(str(exc)) from exc
+            self._log("error", argv, started, {"reason": type(exc).__name__})
+            raise ToolExecutionError(f"tool launch failed: {type(exc).__name__}") from exc
 
     def _log(self, status: str, cmd: list[str], started: float, detail: dict[str, object]) -> None:
         if self.logger:

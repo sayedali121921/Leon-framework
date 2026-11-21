@@ -65,7 +65,7 @@ TOOL_DEFINITIONS: dict[str, dict[str, Any]] = {
         "type": "function",
         "function": {
             "name": "parse_log",
-            "description": "Parse an operator-provided local log file path.",
+            "description": "Parse an operator-provided log file using a relative path under data/inputs.",
             "parameters": {
                 "type": "object",
                 "properties": {"path": {"type": "string"}},
@@ -77,7 +77,7 @@ TOOL_DEFINITIONS: dict[str, dict[str, Any]] = {
         "type": "function",
         "function": {
             "name": "parse_pcap",
-            "description": "Parse an operator-provided local PCAP file path.",
+            "description": "Parse an operator-provided PCAP file using a relative path under data/inputs.",
             "parameters": {
                 "type": "object",
                 "properties": {"path": {"type": "string"}},
