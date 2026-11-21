@@ -24,9 +24,14 @@ dev = ["pytest>=8.0", "pytest-asyncio>=0.23"]
 
 [project.scripts]
 cyber-agent = "framework.cli:main"
+cyber-agent-ui = "ui.app:main"
 
 [tool.setuptools.packages.find]
-include = ["framework*"]
+include = ["framework*", "ui*"]
+
+[tool.setuptools.package-data]
+"framework.config" = ["*.yaml"]
+"framework.eval" = ["golden_sets/*.json"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

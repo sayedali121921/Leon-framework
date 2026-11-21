@@ -22,6 +22,9 @@ $env:CYBER_AGENT_TOKEN = "replace-with-a-long-random-token"
 cyber-agent api --profile local
 ```
 
+Run the local interface with `streamlit run ui/app.py` from a source checkout,
+or `cyber-agent-ui` after installing the `ui` extra.
+
 The API intentionally binds to `127.0.0.1` by default. Use a specific private
 or VPN address from `hardened.yaml`; binding to `0.0.0.0` is rejected.
 
