@@ -33,6 +33,7 @@ jobs:
       - run: python -m pip install setuptools wheel pybind11
       - run: python setup.py build_ext --inplace
         env:
+          CYBER_AGENT_BUILD_NATIVE: "1"
           CYBER_AGENT_REQUIRE_NATIVE: "1"
       - run: python -c "import cyber_core"
       - run: python -m unittest discover -s tests -v
@@ -54,6 +55,8 @@ jobs:
           wheel = next(Path("dist").glob("*.whl"))
           with ZipFile(wheel) as archive:
               files = set(archive.namelist())
+          if not wheel.name.endswith("-py3-none-any.whl"):
+              raise SystemExit(f"pure Python wheel has an unexpected platform tag: {wheel.name}")
           required = {
               "framework/config/base.yaml",
               "ui/app.py",

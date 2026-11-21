@@ -87,10 +87,11 @@ python -m pip install --upgrade pip
 python -m pip install -e ".[dev,ollama,rag,ui]"
 ```
 
-On Linux or macOS, activate with `source .venv/bin/activate` instead. Install
-the optional native module with `python -m pip install -e ".[native]"`. Set
-`CYBER_AGENT_REQUIRE_NATIVE=1` when a deployment must fail rather than use the
-Python fallback.
+On Linux or macOS, activate with `source .venv/bin/activate` instead. To build
+the optional native module, install `.[native]`, then set
+`CYBER_AGENT_BUILD_NATIVE=1` and `CYBER_AGENT_REQUIRE_NATIVE=1` before running
+`python setup.py build_ext --inplace`. Normal wheel builds remain pure Python
+and portable; the native build is an explicit platform-specific step.
 
 ### 3. Configure models
 

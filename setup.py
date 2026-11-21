@@ -10,6 +10,12 @@ from pathlib import Path
 from setuptools import Extension, setup
 from setuptools.command.build_ext import build_ext
 
+BUILD_NATIVE = os.environ.get("CYBER_AGENT_BUILD_NATIVE") == "1"
+REQUIRE_NATIVE = os.environ.get("CYBER_AGENT_REQUIRE_NATIVE") == "1"
+
+if REQUIRE_NATIVE and not BUILD_NATIVE:
+    raise RuntimeError("CYBER_AGENT_REQUIRE_NATIVE=1 requires CYBER_AGENT_BUILD_NATIVE=1")
+
 
 class CMakeBuild(build_ext):
     """Build `cyber_core` when CMake and pybind11 are installed.
@@ -55,6 +61,6 @@ class CMakeBuild(build_ext):
 
 
 setup(
-    ext_modules=[Extension("cyber_core", sources=[])],
+    ext_modules=[Extension("cyber_core", sources=[])] if BUILD_NATIVE else [],
     cmdclass={"build_ext": CMakeBuild},
 )

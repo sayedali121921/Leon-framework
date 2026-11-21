@@ -13,6 +13,11 @@
 5. Put only approved log and PCAP files under `data/inputs/`. Parser tool paths
    are relative to that directory and files larger than 128 MiB are rejected.
 
+To build the optional native extension, install the `native` extra and set both
+`CYBER_AGENT_BUILD_NATIVE=1` and `CYBER_AGENT_REQUIRE_NATIVE=1` before running
+`python setup.py build_ext --inplace`. The require flag makes missing build tools
+or compiler errors fail the build instead of silently selecting the fallback.
+
 For Docker Compose, the API binds to the configured private container address
 and is published only on host loopback. The Compose setup expects Ollama on the
 host at `host.docker.internal:11434`; adjust the private subnet and bind address
