@@ -32,3 +32,11 @@ module. `eval/golden_sets/` contains versioned regression cases. Static RAG
 snapshots live under `data/rag_snapshots/`; query execution never refreshes
 them over the network.
 
+## Native core
+
+On a POSIX host with CMake, a C++17 compiler, and `pybind11` installed, run
+`pip install ".[native]"` to build `cyber_core` automatically. It provides
+the `RLIMIT_AS`/`RLIMIT_CPU` sandbox plus streaming PCAP, Nmap XML, and log
+parsers. A normal install remains functional without these prerequisites and
+uses the pure-Python fallbacks. Set `CYBER_AGENT_REQUIRE_NATIVE=1` in CI or a
+hardened deployment to fail installation if that native build cannot succeed.

@@ -19,6 +19,7 @@ dependencies = [
 ollama = ["ollama>=0.3"]
 rag = ["chromadb>=0.5"]
 ui = ["streamlit>=1.38"]
+native = ["pybind11>=2.11"]
 dev = ["pytest>=8.0", "pytest-asyncio>=0.23"]
 
 [project.scripts]

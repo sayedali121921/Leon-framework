@@ -1,0 +1,128 @@
+#include "sandbox.hpp"
+
+#include <stdexcept>
+
+#ifdef __unix__
+#include <chrono>
+#include <cerrno>
+#include <csignal>
+#include <cstring>
+#include <fcntl.h>
+#include <poll.h>
+#include <sys/resource.h>
+#include <sys/types.h>
+#include <sys/wait.h>
+#include <thread>
+#include <unistd.h>
+
+namespace {
+
+void set_limits(int timeout_sec, long max_mem_mb) {
+    const rlim_t memory_bytes = static_cast<rlim_t>(max_mem_mb) * 1024 * 1024;
+    const rlimit memory_limit{memory_bytes, memory_bytes};
+    const rlimit cpu_limit{static_cast<rlim_t>(timeout_sec), static_cast<rlim_t>(timeout_sec)};
+    if (setrlimit(RLIMIT_AS, &memory_limit) != 0 || setrlimit(RLIMIT_CPU, &cpu_limit) != 0) {
+        _exit(126);
+    }
+}
+
+}
+
+std::string RlimitSandbox::execute(
+    const std::vector<std::string>& cmd,
+    int timeout_sec,
+    long max_mem_mb
+) {
+    if (cmd.empty() || timeout_sec < 1 || max_mem_mb < 16) {
+        throw std::invalid_argument("invalid sandbox command or limits");
+    }
+
+    int pipe_fd[2];
+    if (pipe(pipe_fd) != 0) {
+        throw std::runtime_error("unable to create sandbox output pipe");
+    }
+
+    const pid_t child = fork();
+    if (child < 0) {
+        close(pipe_fd[0]);
+        close(pipe_fd[1]);
+        throw std::runtime_error("unable to fork sandbox child");
+    }
+    if (child == 0) {
+        close(pipe_fd[0]);
+        if (dup2(pipe_fd[1], STDOUT_FILENO) < 0) {
+            _exit(126);
+        }
+        close(pipe_fd[1]);
+        set_limits(timeout_sec, max_mem_mb);
+        std::vector<char*> argv;
+        argv.reserve(cmd.size() + 1);
+        for (const std::string& argument : cmd) {
+            argv.push_back(const_cast<char*>(argument.c_str()));
+        }
+        argv.push_back(nullptr);
+        execvp(argv[0], argv.data());
+        _exit(127);
+    }
+
+    close(pipe_fd[1]);
+    const int existing_flags = fcntl(pipe_fd[0], F_GETFL, 0);
+    if (existing_flags >= 0) {
+        fcntl(pipe_fd[0], F_SETFL, existing_flags | O_NONBLOCK);
+    }
+
+    std::string output;
+    char buffer[4096];
+    int wait_status = 0;
+    bool exited = false;
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(timeout_sec);
+    while (!exited) {
+        pollfd descriptor{pipe_fd[0], POLLIN, 0};
+        poll(&descriptor, 1, 25);
+        while (true) {
+            const ssize_t count = read(pipe_fd[0], buffer, sizeof(buffer));
+            if (count > 0) {
+                output.append(buffer, static_cast<std::size_t>(count));
+            } else {
+                break;
+            }
+        }
+        const pid_t status = waitpid(child, &wait_status, WNOHANG);
+        if (status == child) {
+            exited = true;
+        } else if (status < 0) {
+            close(pipe_fd[0]);
+            throw std::runtime_error("unable to wait for sandbox child");
+        } else if (std::chrono::steady_clock::now() >= deadline) {
+            kill(child, SIGKILL);
+            waitpid(child, &wait_status, 0);
+            close(pipe_fd[0]);
+            throw std::runtime_error("tool exceeded wall-clock timeout");
+        }
+    }
+    while (true) {
+        const ssize_t count = read(pipe_fd[0], buffer, sizeof(buffer));
+        if (count > 0) {
+            output.append(buffer, static_cast<std::size_t>(count));
+        } else {
+            break;
+        }
+    }
+    close(pipe_fd[0]);
+    if (!WIFEXITED(wait_status) || WEXITSTATUS(wait_status) != 0) {
+        throw std::runtime_error("sandboxed tool exited unsuccessfully");
+    }
+    return output;
+}
+
+#else
+
+std::string RlimitSandbox::execute(
+    const std::vector<std::string>&,
+    int,
+    long
+) {
+    throw std::runtime_error("native rlimit sandbox is supported only on POSIX hosts");
+}
+
+#endif
