@@ -5,7 +5,7 @@ from pathlib import Path
 
 from framework.adapters import PythonFallbackSandbox
 from framework.tools import ToolAccessDenied, ToolDispatcher
-from framework.tools.parsers import parse_pcap
+from framework.tools.parsers import ParseError, parse_pcap
 from framework.tools.worker import _input_path
 
 
@@ -49,6 +49,18 @@ class ToolDispatcherTests(unittest.TestCase):
         self.assertEqual(result["parser"], "python")
         self.assertEqual(result["packet_count"], 1)
         self.assertEqual(result["captured_bytes"], 3)
+
+    def test_pcap_fallback_rejects_truncated_payload_and_invalid_lengths(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            truncated = root / "truncated.pcap"
+            truncated.write_bytes(b"\xd4\xc3\xb2\xa1" + b"\x00" * 20 + struct.pack("<IIII", 0, 0, 3, 3) + b"ab")
+            with self.assertRaisesRegex(ParseError, "truncated"):
+                parse_pcap(truncated)
+            invalid = root / "invalid.pcap"
+            invalid.write_bytes(b"\xd4\xc3\xb2\xa1" + b"\x00" * 20 + struct.pack("<IIII", 0, 0, 3, 2) + b"abc")
+            with self.assertRaisesRegex(ParseError, "captured length"):
+                parse_pcap(invalid)
 
 
 if __name__ == "__main__":

@@ -41,6 +41,12 @@ ParsedTraffic parse_pcap(const std::string& filepath) {
     if (!little_endian && !big_endian) {
         throw std::runtime_error("unsupported or invalid PCAP header");
     }
+    input.seekg(0, std::ios::end);
+    const std::streamoff file_size = input.tellg();
+    if (file_size < static_cast<std::streamoff>(header.size())) {
+        throw std::runtime_error("invalid PCAP file size");
+    }
+    input.seekg(static_cast<std::streamoff>(header.size()), std::ios::beg);
 
     ParsedTraffic parsed{0, 0};
     constexpr std::size_t max_packets = 5'000'000;
@@ -55,6 +61,16 @@ ParsedTraffic parse_pcap(const std::string& filepath) {
         }
         std::array<unsigned char, 4> length_bytes{record[8], record[9], record[10], record[11]};
         const std::uint32_t included_length = read_u32(length_bytes, little_endian);
+        std::array<unsigned char, 4> original_length_bytes{record[12], record[13], record[14], record[15]};
+        const std::uint32_t original_length = read_u32(original_length_bytes, little_endian);
+        if (included_length > original_length) {
+            throw std::runtime_error("PCAP captured length exceeds original packet length");
+        }
+        const std::streamoff payload_position = input.tellg();
+        if (payload_position < 0 || payload_position > file_size ||
+            static_cast<std::uint64_t>(included_length) > static_cast<std::uint64_t>(file_size - payload_position)) {
+            throw std::runtime_error("truncated PCAP packet payload");
+        }
         input.seekg(static_cast<std::streamoff>(included_length), std::ios::cur);
         if (!input) {
             throw std::runtime_error("truncated PCAP packet payload");
