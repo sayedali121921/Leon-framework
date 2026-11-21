@@ -1,0 +1,34 @@
+# Threat model and deployment boundary
+
+## Defended in v1
+
+- The API requires `CYBER_AGENT_TOKEN`, compares it in constant time, and
+  defaults to loopback-only binding. `0.0.0.0` is rejected by config and CLI.
+- Agent selection, confidence, RAG snapshot versions, tool execution, sandbox
+  violations, and errors are written to SQLite. There is no activity- or
+  log-hiding mechanism.
+- Models cannot execute arbitrary commands. They only receive explicitly
+  granted parser capabilities, which run through the single sandbox boundary.
+- RAG query paths access only pre-populated local Chroma snapshots. Snapshot
+  refresh is an operator action and must write a versioned `snapshot.json`.
+- The framework performs defensive analysis only. It does not exploit, patch,
+  block, or otherwise remediate without a human decision outside the system.
+
+## Known limits
+
+- `PythonFallbackSandbox` uses `RLIMIT_AS` and `RLIMIT_CPU` only on POSIX.
+  On Windows it enforces argv-only invocation and wall timeout, but cannot
+  enforce those kernel limits. Use a supported Linux host with `native_rlimit`
+  once the native extension has been built.
+- Token auth is suitable only for this single-operator private-network v1.
+  An OAuth-aware reverse proxy, rate limiting, and secret vault are future work.
+- LLM output may be wrong. Confidence describes routing only, not factual
+  correctness; users must review findings and regression-suite changes.
+
+## Operator requirements
+
+1. Set a long, random `CYBER_AGENT_TOKEN` in the environment.
+2. Keep the service on loopback or a specific VPN/private-interface address.
+3. Review event logs and golden-set scores after model, prompt, or snapshot changes.
+4. Store snapshot source provenance and version metadata locally before loading it.
+
