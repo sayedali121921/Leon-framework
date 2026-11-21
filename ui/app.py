@@ -23,11 +23,54 @@ def main() -> None:
     st.title("Cyber-Agent Framework")
     st.caption("Local defensive analysis. Every decision is written to the audit event store.")
     choice = st.selectbox("Specialist", ["automatic", *sorted(name for name in orchestrator.agents if name != "general")])
+    configured_agent = orchestrator.agents.get(choice)
+    model_alias = None
+    rag_choice = "configured"
+    if configured_agent:
+        configured_model = config.agents[choice].model
+        model_alias = st.selectbox(
+            "Model",
+            sorted(config.models),
+            index=sorted(config.models).index(configured_model),
+        )
+        rag_choice = st.selectbox(
+            "RAG source",
+            ["configured", "none", *sorted(config.rag_sources)],
+            help="Configured preserves the selected specialist's configured local snapshot.",
+        )
     task = st.text_area("Task", placeholder="Paste scan output, a log question, or code to review.")
     if st.button("Run analysis", disabled=not task.strip()):
         with st.spinner("Running the controlled pipeline..."):
-            result = orchestrator.dispatch_auto(task) if choice == "automatic" else orchestrator.dispatch(task, choice)
+            if choice == "automatic":
+                result = orchestrator.dispatch_auto(task)
+            else:
+                from framework.adapters import ChromaRAG, OllamaBackend, RAGError
+
+                selected_rag = configured_agent.rag
+                if rag_choice == "none":
+                    selected_rag = None
+                elif rag_choice != "configured":
+                    source = config.rag_sources[rag_choice]
+                    try:
+                        selected_rag = ChromaRAG(source.collection, source.path)
+                    except RAGError as exc:
+                        st.error(f"Selected local RAG snapshot is unavailable: {exc}")
+                        return
+                selected_model = configured_agent.model if model_alias == config.agents[choice].model else OllamaBackend(config.models[model_alias])
+                selected_agent = type(configured_agent)(
+                    name=configured_agent.name,
+                    role_prompt=configured_agent.role_prompt,
+                    model=selected_model,
+                    rag=selected_rag,
+                    sandbox=configured_agent.sandbox,
+                    allowed_tools=configured_agent.allowed_tools,
+                    tool_dispatcher=configured_agent.tool_dispatcher,
+                    logger=configured_agent.logger,
+                )
+                result = selected_agent.run(task)
         st.subheader(f"{result.get('agent', result.get('routed_to', 'general'))}: {result['status']}")
+        if model_alias:
+            st.caption(f"Model: {model_alias}; RAG: {rag_choice}")
         if "confidence" in result:
             st.caption(f"Routing confidence: {result['confidence']:.0%}")
         if result.get("rag_snapshot"):
@@ -38,4 +81,3 @@ def main() -> None:
 
 if __name__ == "__main__":
     main()
-
