@@ -4,7 +4,7 @@ import os
 import secrets
 import threading
 import uuid
-from collections import defaultdict, deque
+from collections import deque
 from collections.abc import Mapping, Sequence
 from time import monotonic
 from typing import Annotated, Any
@@ -15,19 +15,35 @@ from framework.orchestrator import Orchestrator, TaskStore, UnknownAgent
 class SlidingWindowRateLimiter:
     """In-memory request limiter for the single-process v1 API deployment."""
 
-    def __init__(self, maximum_requests: int = 60, window_seconds: int = 60) -> None:
-        if maximum_requests < 1 or window_seconds < 1:
-            raise ValueError("rate-limit values must be positive")
+    def __init__(self, maximum_requests: int = 60, window_seconds: int = 60, maximum_clients: int = 10_000) -> None:
+        if maximum_requests < 1 or window_seconds < 1 or maximum_clients < 1:
+            raise ValueError("rate-limit values and client limit must be positive")
         self.maximum_requests = maximum_requests
         self.window_seconds = window_seconds
-        self._requests: dict[str, deque[float]] = defaultdict(deque)
+        self.maximum_clients = maximum_clients
+        self._requests: dict[str, deque[float]] = {}
+        self._next_cleanup = 0.0
         self._lock = threading.Lock()
 
     def allow(self, client: str) -> bool:
         now = monotonic()
         cutoff = now - self.window_seconds
         with self._lock:
-            requests = self._requests[client]
+            if now >= self._next_cleanup:
+                stale_clients = []
+                for address, timestamps in self._requests.items():
+                    while timestamps and timestamps[0] <= cutoff:
+                        timestamps.popleft()
+                    if not timestamps:
+                        stale_clients.append(address)
+                for address in stale_clients:
+                    del self._requests[address]
+                self._next_cleanup = now + self.window_seconds
+            requests = self._requests.get(client)
+            if requests is None:
+                if len(self._requests) >= self.maximum_clients:
+                    return False
+                requests = self._requests[client] = deque()
             while requests and requests[0] <= cutoff:
                 requests.popleft()
             if len(requests) >= self.maximum_requests:
