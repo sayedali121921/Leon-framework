@@ -4,6 +4,7 @@ __pycache__/
 .env
 *.token
 data/*.db
+data/inputs/
 data/rag_snapshots/*/
 !data/rag_snapshots/.gitkeep
 build/
