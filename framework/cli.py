@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import json
 from pathlib import Path
 
 from framework.api import create_app
@@ -26,7 +27,24 @@ def main() -> None:
     api_command.add_argument("--port", type=int, default=8000)
     eval_command = subcommands.add_parser("eval", help="run local golden-set regression checks")
     eval_command.add_argument("--profile", default="local", choices=["local", "hardened"])
+    refresh_command = subcommands.add_parser("refresh-rag", help="explicitly refresh one local RAG snapshot from JSONL")
+    refresh_command.add_argument("--profile", default="local", choices=["local", "hardened"])
+    refresh_command.add_argument("--source", required=True, help="RAG source name from base.yaml")
+    refresh_command.add_argument("--file", required=True, help="operator-prepared local JSONL input")
+    refresh_command.add_argument("--version", required=True, help="immutable source version label")
     arguments = parser.parse_args()
+
+    if arguments.command == "refresh-rag":
+        from framework.rag_refresh import refresh_chroma_snapshot
+
+        config = load_config(Path(__file__).parent / "config", arguments.profile)
+        if arguments.source not in config.rag_sources:
+            raise ValueError(f"unknown RAG source: {arguments.source}")
+        source = config.rag_sources[arguments.source]
+        logger = EventLogger(config.data_dir / "eval_logs.db")
+        manifest = refresh_chroma_snapshot(arguments.file, source.path, source.collection, arguments.version, logger)
+        print(json.dumps(manifest, sort_keys=True))
+        return
 
     config, logger, orchestrator = _runtime(arguments.profile)
     if arguments.command == "eval":
@@ -46,4 +64,3 @@ def main() -> None:
 
 if __name__ == "__main__":
     main()
-
