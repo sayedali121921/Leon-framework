@@ -63,7 +63,7 @@ class PythonFallbackSandbox(ToolSandbox):
                 kwargs["preexec_fn"] = apply_limits
             result = subprocess.run(argv, **kwargs)  # The only Python process launch point.
             if result.returncode != 0:
-                raise ToolExecutionError(f"tool exited {result.returncode}: {result.stderr.strip()}")
+                raise ToolExecutionError(f"tool exited with status {result.returncode}")
             self._log("ok", argv, started, {"backend": "python_fallback", "posix_limits": os.name == "posix"})
             return result.stdout
         except subprocess.TimeoutExpired as exc:
@@ -78,7 +78,12 @@ class PythonFallbackSandbox(ToolSandbox):
 
     def _log(self, status: str, cmd: list[str], started: float, detail: dict[str, object]) -> None:
         if self.logger:
-            self.logger.log("sandbox", status, {"command": cmd, **detail}, round((perf_counter() - started) * 1000))
+            self.logger.log(
+                "sandbox",
+                status,
+                {"executable": os.path.basename(cmd[0]), "argument_count": len(cmd) - 1, **detail},
+                round((perf_counter() - started) * 1000),
+            )
 
 
 class NativeRlimitSandbox(ToolSandbox):
@@ -99,10 +104,20 @@ class NativeRlimitSandbox(ToolSandbox):
             output = self._native.execute(argv, timeout, max_mem_mb)
         except Exception as exc:
             if self.logger:
-                self.logger.log("sandbox", "sandbox_violation", {"command": argv, "reason": str(exc)}, round((perf_counter() - started) * 1000))
-            raise SandboxViolation(f"native sandbox rejected tool: {exc}") from exc
+                self.logger.log(
+                    "sandbox",
+                    "sandbox_violation",
+                    {"executable": os.path.basename(argv[0]), "argument_count": len(argv) - 1, "reason": type(exc).__name__},
+                    round((perf_counter() - started) * 1000),
+                )
+            raise SandboxViolation(f"native sandbox rejected tool: {type(exc).__name__}") from exc
         if self.logger:
-            self.logger.log("sandbox", "ok", {"command": argv, "backend": "native_rlimit"}, round((perf_counter() - started) * 1000))
+            self.logger.log(
+                "sandbox",
+                "ok",
+                {"executable": os.path.basename(argv[0]), "argument_count": len(argv) - 1, "backend": "native_rlimit"},
+                round((perf_counter() - started) * 1000),
+            )
         return str(output)
 
 
@@ -112,4 +127,3 @@ def make_sandbox(backend: str, logger: EventLogger | None = None) -> ToolSandbox
     if backend == "native_rlimit":
         return NativeRlimitSandbox(logger)
     raise ValueError(f"unknown sandbox backend: {backend}")
-

@@ -19,9 +19,11 @@ class ToolDispatcher:
     """Runs a fixed parser catalog inside the one sandbox execution boundary."""
 
     KNOWN_TOOLS = frozenset({"parse_nmap", "parse_log", "parse_pcap"})
+    MAX_FILE_BYTES = 128 * 1024 * 1024
 
-    def __init__(self, sandbox: ToolSandbox) -> None:
+    def __init__(self, sandbox: ToolSandbox, input_root: str | Path = Path("data/inputs")) -> None:
         self.sandbox = sandbox
+        self.input_root = Path(input_root).resolve()
 
     def invoke(
         self,
@@ -35,11 +37,23 @@ class ToolDispatcher:
             raise ToolAccessDenied(f"unknown tool: {tool_name}")
         if tool_name not in set(allowed_tools):
             raise ToolAccessDenied(f"tool {tool_name} is not an allowed capability")
+        if tool_name in {"parse_log", "parse_pcap"}:
+            self._validate_input_path(payload)
         encoded = json.dumps(payload, separators=(",", ":"))
         if len(encoded.encode("utf-8")) > 64 * 1024:
             raise ValueError("tool payload must be under 64 KiB; pass a local file path for large inputs")
         output = self.sandbox.execute(
-            [sys.executable, "-m", "framework.tools.worker", "--tool", tool_name, "--payload", encoded],
+            [
+                sys.executable,
+                "-m",
+                "framework.tools.worker",
+                "--tool",
+                tool_name,
+                "--payload",
+                encoded,
+                "--input-root",
+                str(self.input_root),
+            ],
             timeout=timeout,
             max_mem_mb=max_mem_mb,
         )
@@ -48,3 +62,19 @@ class ToolDispatcher:
             raise ValueError("tool worker returned an invalid result")
         return parsed
 
+    def _validate_input_path(self, payload: dict[str, Any]) -> Path:
+        raw_path = payload.get("path")
+        if not isinstance(raw_path, str) or not raw_path.strip():
+            raise ValueError("file parser requires a non-empty relative path")
+        candidate = Path(raw_path)
+        if candidate.is_absolute() or candidate.drive:
+            raise ValueError("file parser paths must be relative to data/inputs")
+        try:
+            resolved = (self.input_root / candidate).resolve(strict=True)
+        except OSError as exc:
+            raise ValueError("input file is unavailable") from exc
+        if not resolved.is_relative_to(self.input_root) or not resolved.is_file():
+            raise ValueError("file parser path must resolve to a file under data/inputs")
+        if resolved.stat().st_size > self.MAX_FILE_BYTES:
+            raise ValueError("file parser input exceeds the 128 MiB limit")
+        return resolved

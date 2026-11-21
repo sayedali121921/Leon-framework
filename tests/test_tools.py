@@ -6,6 +6,7 @@ from pathlib import Path
 from framework.adapters import PythonFallbackSandbox
 from framework.tools import ToolAccessDenied, ToolDispatcher
 from framework.tools.parsers import parse_pcap
+from framework.tools.worker import _input_path
 
 
 NMAP_XML = """<nmaprun><host><status state=\"up\"/><address addr=\"10.0.0.7\"/>\
@@ -21,6 +22,22 @@ class ToolDispatcherTests(unittest.TestCase):
     def test_blocks_ungranted_capability(self) -> None:
         with self.assertRaises(ToolAccessDenied):
             ToolDispatcher(PythonFallbackSandbox()).invoke("parse_nmap", {"xml": NMAP_XML}, [])
+
+    def test_file_tool_paths_must_stay_under_the_configured_input_root(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory) / "inputs"
+            root.mkdir()
+            (root / "events.log").write_text("ERROR example\n", encoding="utf-8")
+            dispatcher = ToolDispatcher(PythonFallbackSandbox(), root)
+            self.assertEqual(
+                dispatcher._validate_input_path({"path": "events.log"}),
+                (root / "events.log").resolve(),
+            )
+            for path in (str(root / "events.log"), "../events.log", "missing.log"):
+                with self.subTest(path=path), self.assertRaises(ValueError):
+                    dispatcher._validate_input_path({"path": path})
+            with self.assertRaises(ValueError):
+                _input_path("../events.log", root)
 
     def test_streaming_pcap_fallback_counts_packet_records(self) -> None:
         with tempfile.TemporaryDirectory() as directory:

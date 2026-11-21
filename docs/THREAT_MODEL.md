@@ -9,7 +9,11 @@
   violations, and errors are written to SQLite. There is no activity- or
   log-hiding mechanism.
 - Models cannot execute arbitrary commands. They only receive explicitly
-  granted parser capabilities, which run through the single sandbox boundary.
+  granted parser capabilities. Log and PCAP parser inputs must be relative
+  paths beneath `data/inputs`, with a 128 MiB file limit; the dispatcher and
+  child worker both enforce the path boundary.
+- Sandbox audit events record executable metadata and argument counts, not raw
+  tool arguments or stderr, which may contain scan data or local paths.
 - RAG query paths access only pre-populated local Chroma snapshots. Snapshot
   refresh is an operator action and must write a versioned `snapshot.json`.
 - The framework performs defensive analysis only. It does not exploit, patch,
@@ -21,6 +25,9 @@
   On Windows it enforces argv-only invocation and wall timeout, but cannot
   enforce those kernel limits. Use a supported Linux host with `native_rlimit`
   once the native extension has been built.
+- The parser worker is still a same-user child process, not an OS security
+  sandbox. Keep `data/inputs` limited to files approved for analysis, and run
+  the service under a dedicated low-privilege account for stronger isolation.
 - Token auth and the profile-controlled in-memory rate limiter are suitable
   only for this single-process, private-network v1. An OAuth-aware reverse
   proxy and secret vault are future work.

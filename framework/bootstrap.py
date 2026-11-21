@@ -42,7 +42,9 @@ def build_orchestrator(
         except RAGError as exc:
             rags[name] = UnavailableRAG(name, str(exc))
     sandbox = make_sandbox(config.sandbox, logger)
-    dispatcher = ToolDispatcher(sandbox)
+    input_root = config.data_dir / "inputs"
+    input_root.mkdir(parents=True, exist_ok=True)
+    dispatcher = ToolDispatcher(sandbox, input_root)
     orchestrator = Orchestrator(
         logger=logger,
         router_model=models["orchestrator"],

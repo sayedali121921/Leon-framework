@@ -19,7 +19,14 @@ class PythonFallbackSandboxTests(unittest.TestCase):
         with self.assertRaises(SandboxViolation):
             PythonFallbackSandbox().execute("echo should-not-run")  # type: ignore[arg-type]
 
+    def test_audit_does_not_store_command_arguments(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            log = EventLogger(Path(directory) / "events.db")
+            PythonFallbackSandbox(log).execute([sys.executable, "-c", "print('private-payload')"])
+            detail = log.recent()[0].detail
+            self.assertNotIn("command", detail)
+            self.assertNotIn("private-payload", str(detail))
+
 
 if __name__ == "__main__":
     unittest.main()
-
