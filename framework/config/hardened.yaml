@@ -1,0 +1,6 @@
+sandbox: native_rlimit
+auth: static_token
+# Set CYBER_AGENT_BIND_HOST to a specific private/VPN address in deployment.
+bind_host: 127.0.0.1
+rate_limit: true
+

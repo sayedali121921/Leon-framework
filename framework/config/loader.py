@@ -1,0 +1,127 @@
+"""Layered, validated configuration; secrets stay in the environment."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any
+
+
+class ConfigError(ValueError):
+    """Raised for a configuration that cannot safely be deployed."""
+
+
+@dataclass(frozen=True)
+class RAGConfig:
+    name: str
+    backend: str
+    path: Path
+    collection: str
+
+
+@dataclass(frozen=True)
+class AgentConfig:
+    name: str
+    model: str
+    rag: str | None = None
+    tools: tuple[str, ...] = ()
+
+
+@dataclass(frozen=True)
+class AppConfig:
+    models: dict[str, str]
+    rag_sources: dict[str, RAGConfig]
+    agents: dict[str, AgentConfig]
+    sandbox: str = "python_fallback"
+    auth: str = "static_token"
+    bind_host: str = "127.0.0.1"
+    rate_limit: bool = False
+    confidence_threshold: float = 0.5
+    data_dir: Path = Path("data")
+    profile: str = "local"
+    pipelines: dict[str, tuple[str, ...]] = field(default_factory=dict)
+
+    def validate(self) -> None:
+        if self.bind_host == "0.0.0.0":
+            raise ConfigError("bind_host 0.0.0.0 is prohibited; use loopback or a specific private/VPN address")
+        if not 0.0 <= self.confidence_threshold <= 1.0:
+            raise ConfigError("confidence_threshold must be between 0 and 1")
+        if self.sandbox not in {"python_fallback", "native_rlimit"}:
+            raise ConfigError(f"unsupported sandbox backend: {self.sandbox}")
+        for agent in self.agents.values():
+            if agent.model not in self.models:
+                raise ConfigError(f"agent {agent.name} references unknown model alias {agent.model}")
+            if agent.rag and agent.rag not in self.rag_sources:
+                raise ConfigError(f"agent {agent.name} references unknown RAG source {agent.rag}")
+        for name, stages in self.pipelines.items():
+            unknown = set(stages) - set(self.agents)
+            if unknown:
+                raise ConfigError(f"pipeline {name} references unknown agents: {sorted(unknown)}")
+
+
+def _read_yaml(path: Path) -> dict[str, Any]:
+    try:
+        import yaml
+    except ImportError as exc:
+        raise ConfigError("PyYAML is required to load configuration; install the project dependencies") from exc
+    if not path.is_file():
+        raise ConfigError(f"configuration file not found: {path}")
+    with path.open("r", encoding="utf-8") as handle:
+        parsed = yaml.safe_load(handle) or {}
+    if not isinstance(parsed, dict):
+        raise ConfigError(f"configuration root must be a mapping: {path}")
+    return parsed
+
+
+def _merge(base: dict[str, Any], override: dict[str, Any]) -> dict[str, Any]:
+    merged = dict(base)
+    for key, value in override.items():
+        if isinstance(value, dict) and isinstance(merged.get(key), dict):
+            merged[key] = _merge(merged[key], value)
+        else:
+            merged[key] = value
+    return merged
+
+
+def load_config(config_dir: str | Path, profile: str = "local") -> AppConfig:
+    """Load `base.yaml` plus a deployment profile without reading secrets."""
+    root = Path(config_dir)
+    raw = _merge(_read_yaml(root / "base.yaml"), _read_yaml(root / f"{profile}.yaml"))
+    models = raw.get("models", {})
+    if not models or not isinstance(models, dict):
+        raise ConfigError("models must define at least an orchestrator model")
+    if "orchestrator" not in models:
+        raise ConfigError("models must define an orchestrator alias")
+    sources = {
+        name: RAGConfig(
+            name=name,
+            backend=entry.get("backend", "chroma"),
+            path=Path(entry["path"]),
+            collection=entry.get("collection", name),
+        )
+        for name, entry in raw.get("rag_sources", {}).items()
+    }
+    agents = {
+        name: AgentConfig(
+            name=name,
+            model=entry["model"],
+            rag=entry.get("rag"),
+            tools=tuple(entry.get("tools", [])),
+        )
+        for name, entry in raw.get("agents", {}).items()
+    }
+    config = AppConfig(
+        models={str(k): str(v) for k, v in models.items()},
+        rag_sources=sources,
+        agents=agents,
+        sandbox=str(raw.get("sandbox", "python_fallback")),
+        auth=str(raw.get("auth", "static_token")),
+        bind_host=str(raw.get("bind_host", "127.0.0.1")),
+        rate_limit=bool(raw.get("rate_limit", False)),
+        confidence_threshold=float(raw.get("confidence_threshold", 0.5)),
+        data_dir=Path(raw.get("data_dir", "data")),
+        profile=profile,
+        pipelines={name: tuple(value) for name, value in raw.get("pipelines", {}).items()},
+    )
+    config.validate()
+    return config

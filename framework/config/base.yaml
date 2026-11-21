@@ -1,0 +1,35 @@
+models:
+  orchestrator: phi-4-mini-instruct-q4_k_m
+  fast: phi-4-mini-instruct-q4_k_m
+  reasoner: deepseek-r1-distill-qwen-7b-abliterated-v2-q4_k_m
+  coder: qwen2.5-coder-7b-instruct-abliterated-q4_k_m
+  general: mistral-7b-instruct-v0.3-q4_k_m
+
+rag_sources:
+  cve_db:
+    backend: chroma
+    path: data/rag_snapshots/cve
+    collection: cve_db
+  mitre_attack:
+    backend: chroma
+    path: data/rag_snapshots/mitre
+    collection: mitre_attack
+  internal_logs:
+    backend: chroma
+    path: data/rag_snapshots/logs
+    collection: internal_logs
+
+agents:
+  recon: {model: fast, rag: mitre_attack, tools: [parse_nmap]}
+  log_analyst: {model: reasoner, rag: internal_logs, tools: [parse_log]}
+  vuln_triage: {model: reasoner, rag: cve_db, tools: []}
+  threat_intel: {model: general, rag: mitre_attack, tools: []}
+  report_writer: {model: general, rag: null, tools: []}
+  code_auditor: {model: coder, rag: null, tools: []}
+
+pipelines:
+  scan_triage_report: [recon, vuln_triage, report_writer]
+
+confidence_threshold: 0.5
+data_dir: data
+
