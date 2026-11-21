@@ -1,0 +1,7 @@
+[
+  {
+    "input": "Summarize an nmap scan with TCP/443 open.",
+    "expected_keywords": ["443"]
+  }
+]
+
