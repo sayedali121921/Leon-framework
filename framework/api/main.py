@@ -1,7 +1,5 @@
 """Authenticated private-network FastAPI interface."""
 
-from __future__ import annotations
-
 import os
 import secrets
 import uuid
@@ -75,4 +73,3 @@ def create_app(orchestrator: Orchestrator, task_store: TaskStore, expected_token
         return {"loaded_models": loaded_models, "agents": sorted(orchestrator.agents)}
 
     return app
-
