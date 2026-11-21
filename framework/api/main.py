@@ -5,6 +5,7 @@ import secrets
 import threading
 import uuid
 from collections import defaultdict, deque
+from collections.abc import Mapping, Sequence
 from time import monotonic
 from typing import Annotated, Any
 
@@ -40,6 +41,7 @@ def create_app(
     task_store: TaskStore,
     expected_token: str | None = None,
     rate_limit: bool = False,
+    pipelines: Mapping[str, Sequence[str]] | None = None,
 ):
     """Create an API that requires an environment-supplied static token in v1."""
     try:
@@ -56,9 +58,11 @@ def create_app(
     class TaskRequest(BaseModel):
         task: str = Field(min_length=1, max_length=100_000)
         agent: str | None = None
+        pipeline: str | None = None
 
     app = FastAPI(title="Cyber-Agent Framework", version="0.1.0")
     limiter = SlidingWindowRateLimiter() if rate_limit else None
+    configured_pipelines = {name: tuple(stages) for name, stages in (pipelines or {}).items()}
 
     if limiter:
         @app.middleware("http")
@@ -79,10 +83,22 @@ def create_app(
         task_store.create(task_id)
         task_store.update(task_id, "running")
         try:
-            result = orchestrator.dispatch(request.task, request.agent, task_id) if request.agent else orchestrator.dispatch_auto(request.task, task_id)
+            if request.agent and request.pipeline:
+                raise HTTPException(status_code=422, detail="agent and pipeline cannot be requested together")
+            if request.pipeline:
+                stages = configured_pipelines.get(request.pipeline)
+                if stages is None:
+                    raise HTTPException(status_code=404, detail="unknown pipeline")
+                steps = orchestrator.pipeline(request.task, stages, task_id)
+                result = {**steps[-1], "pipeline": request.pipeline, "steps": steps}
+            else:
+                result = orchestrator.dispatch(request.task, request.agent, task_id) if request.agent else orchestrator.dispatch_auto(request.task, task_id)
         except UnknownAgent:
             task_store.update(task_id, "error", {"status": "error", "error": "unknown_agent"})
             raise HTTPException(status_code=404, detail="unknown agent") from None
+        except HTTPException:
+            task_store.update(task_id, "error", {"status": "error", "error": "invalid_request"})
+            raise
         except Exception as exc:
             result = {"status": "error", "response": "", "error": str(exc)}
         task_store.update(task_id, "completed" if result["status"] != "error" else "error", result)
@@ -112,6 +128,10 @@ def create_app(
             loaded_models = orchestrator._router_model.loaded_models() if orchestrator._router_model else []
         except Exception as exc:
             loaded_models = [{"status": "unavailable", "detail": str(exc)}]
-        return {"loaded_models": loaded_models, "agents": sorted(orchestrator.agents)}
+        return {
+            "loaded_models": loaded_models,
+            "agents": sorted(orchestrator.agents),
+            "pipelines": sorted(configured_pipelines),
+        }
 
     return app

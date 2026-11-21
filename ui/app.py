@@ -22,7 +22,8 @@ def main() -> None:
     config, _, orchestrator = runtime()
     st.title("Cyber-Agent Framework")
     st.caption("Local defensive analysis. Every decision is written to the audit event store.")
-    choice = st.selectbox("Specialist", ["automatic", *sorted(name for name in orchestrator.agents if name != "general")])
+    pipeline_choices = [f"pipeline: {name}" for name in sorted(config.pipelines)]
+    choice = st.selectbox("Workflow", ["automatic", *sorted(name for name in orchestrator.agents if name != "general"), *pipeline_choices])
     configured_agent = orchestrator.agents.get(choice)
     model_alias = None
     rag_choice = "configured"
@@ -43,6 +44,10 @@ def main() -> None:
         with st.spinner("Running the controlled pipeline..."):
             if choice == "automatic":
                 result = orchestrator.dispatch_auto(task)
+            elif choice.startswith("pipeline: "):
+                pipeline_name = choice.removeprefix("pipeline: ")
+                steps = orchestrator.pipeline(task, config.pipelines[pipeline_name])
+                result = {**steps[-1], "pipeline": pipeline_name, "steps": steps}
             else:
                 from framework.adapters import ChromaRAG, OllamaBackend, RAGError
 
@@ -73,6 +78,8 @@ def main() -> None:
             st.caption(f"Model: {model_alias}; RAG: {rag_choice}")
         if "confidence" in result:
             st.caption(f"Routing confidence: {result['confidence']:.0%}")
+        if "pipeline" in result:
+            st.caption(f"Pipeline: {result['pipeline']} ({len(result['steps'])} completed stages)")
         if result.get("rag_snapshot"):
             st.caption(f"RAG snapshot: {result['rag_snapshot'].get('version', 'unversioned')}")
         st.code(result.get("response", result.get("error", "")))

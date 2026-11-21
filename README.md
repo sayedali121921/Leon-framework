@@ -25,6 +25,11 @@ cyber-agent api --profile local
 The API intentionally binds to `127.0.0.1` by default. Use a specific private
 or VPN address from `hardened.yaml`; binding to `0.0.0.0` is rejected.
 
+`POST /task` accepts a task plus either an optional specialist `agent` or a
+named configured `pipeline`. `GET /task/{task_id}/status` and
+`GET /task/{task_id}` provide polling and the persisted result. All endpoints
+require the `X-Token` header.
+
 ## Layout
 
 `framework/` contains the application. `core_cpp/` is an optional native

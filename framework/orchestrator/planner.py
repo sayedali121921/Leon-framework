@@ -54,6 +54,11 @@ class Orchestrator:
             if output["status"] != "ok":
                 break
             current_input = output["response"]
+        self._log(
+            results[-1]["status"] if results else "error",
+            {"pipeline": list(agent_sequence), "completed_agents": [result["agent"] for result in results]},
+            task_id,
+        )
         return results
 
     def route(self, task: str, task_id: str | None = None) -> tuple[str, float, str]:
