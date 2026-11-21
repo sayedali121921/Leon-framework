@@ -2,7 +2,8 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from framework.config import ConfigError, load_config
+from framework.config import AppConfig, ConfigError, load_config
+from framework.config.loader import AgentConfig, RAGConfig
 
 
 class ConfigTests(unittest.TestCase):
@@ -33,6 +34,21 @@ class ConfigTests(unittest.TestCase):
             (config_dir / "local.yaml").write_text("bind_host: 8.8.8.8\n", encoding="utf-8")
             with self.assertRaises(ConfigError):
                 load_config(config_dir)
+
+    def test_rejects_runtime_configuration_errors_at_startup(self) -> None:
+        config = AppConfig(
+            models={"orchestrator": "router", "general": "general", "fast": "fast"},
+            rag_sources={"source": RAGConfig("source", "unsupported", Path("data"), "source")},
+            agents={"recon": AgentConfig("recon", "fast", tools=("unknown_tool",))},
+            pipelines={"empty": ()},
+        )
+        with self.assertRaisesRegex(ConfigError, "unsupported backend"):
+            config.validate()
+
+    def test_requires_a_general_fallback_model(self) -> None:
+        config = AppConfig(models={"orchestrator": "router"}, rag_sources={}, agents={})
+        with self.assertRaisesRegex(ConfigError, "general"):
+            config.validate()
 
 
 if __name__ == "__main__":

@@ -12,6 +12,12 @@ class ConfigError(ValueError):
     """Raised for a configuration that cannot safely be deployed."""
 
 
+SUPPORTED_SANDBOXES = frozenset({"python_fallback", "native_rlimit"})
+SUPPORTED_AUTH_METHODS = frozenset({"static_token"})
+SUPPORTED_RAG_BACKENDS = frozenset({"chroma"})
+SUPPORTED_TOOLS = frozenset({"parse_nmap", "parse_log", "parse_pcap"})
+
+
 @dataclass(frozen=True)
 class RAGConfig:
     name: str
@@ -52,14 +58,27 @@ class AppConfig:
             raise ConfigError("bind_host must be a loopback, private, or VPN address; public binds are prohibited")
         if not 0.0 <= self.confidence_threshold <= 1.0:
             raise ConfigError("confidence_threshold must be between 0 and 1")
-        if self.sandbox not in {"python_fallback", "native_rlimit"}:
+        if self.sandbox not in SUPPORTED_SANDBOXES:
             raise ConfigError(f"unsupported sandbox backend: {self.sandbox}")
+        if self.auth not in SUPPORTED_AUTH_METHODS:
+            raise ConfigError(f"unsupported authentication method: {self.auth}")
+        missing_models = {"orchestrator", "general"} - set(self.models)
+        if missing_models:
+            raise ConfigError(f"models must define aliases: {sorted(missing_models)}")
+        for source in self.rag_sources.values():
+            if source.backend not in SUPPORTED_RAG_BACKENDS:
+                raise ConfigError(f"RAG source {source.name} uses unsupported backend {source.backend}")
         for agent in self.agents.values():
             if agent.model not in self.models:
                 raise ConfigError(f"agent {agent.name} references unknown model alias {agent.model}")
             if agent.rag and agent.rag not in self.rag_sources:
                 raise ConfigError(f"agent {agent.name} references unknown RAG source {agent.rag}")
+            unknown_tools = set(agent.tools) - SUPPORTED_TOOLS
+            if unknown_tools:
+                raise ConfigError(f"agent {agent.name} references unknown tools: {sorted(unknown_tools)}")
         for name, stages in self.pipelines.items():
+            if not stages:
+                raise ConfigError(f"pipeline {name} must define at least one agent")
             unknown = set(stages) - set(self.agents)
             if unknown:
                 raise ConfigError(f"pipeline {name} references unknown agents: {sorted(unknown)}")
@@ -97,8 +116,6 @@ def load_config(config_dir: str | Path, profile: str = "local") -> AppConfig:
     models = raw.get("models", {})
     if not models or not isinstance(models, dict):
         raise ConfigError("models must define at least an orchestrator model")
-    if "orchestrator" not in models:
-        raise ConfigError("models must define an orchestrator alias")
     sources = {
         name: RAGConfig(
             name=name,
