@@ -7,9 +7,11 @@ from time import perf_counter
 from typing import TYPE_CHECKING, Any
 
 from framework.agents.base_agent import Agent
+from framework.adapters.model_adapter import ModelBackend
 
 if TYPE_CHECKING:
     from .event_log import EventLogger
+    from .router import Router
 
 
 class UnknownAgent(KeyError):
@@ -19,9 +21,11 @@ class UnknownAgent(KeyError):
 class Orchestrator:
     """Agent registry plus human-selected dispatch and sequential pipelines."""
 
-    def __init__(self, logger: EventLogger | None = None) -> None:
+    def __init__(self, logger: EventLogger | None = None, router_model: ModelBackend | None = None, confidence_threshold: float = 0.5) -> None:
         self.agents: dict[str, Agent] = {}
         self.logger = logger
+        self._router_model = router_model
+        self.confidence_threshold = confidence_threshold
 
     def register(self, agent: Agent) -> None:
         if agent.name in self.agents:
@@ -52,8 +56,23 @@ class Orchestrator:
             current_input = output["response"]
         return results
 
+    def route(self, task: str, task_id: str | None = None) -> tuple[str, float, str]:
+        if self._router_model is None:
+            raise RuntimeError("automatic routing requires a router model")
+        from .router import Router
+
+        decision = Router(self._router_model, self.confidence_threshold, self.logger).route(task, list(self.agents), task_id)
+        return decision.agent_name, decision.confidence, decision.status
+
+    def dispatch_auto(self, task: str, task_id: str | None = None) -> dict[str, Any]:
+        agent_name, confidence, route_status = self.route(task, task_id)
+        result = self.dispatch(task, agent_name, task_id)
+        result.update({"routed_to": agent_name, "confidence": confidence, "route_status": route_status})
+        if route_status != "ok" and result["status"] == "ok":
+            result["status"] = route_status
+        return result
+
     def _log(self, status: str, detail: dict[str, Any], task_id: str | None, started: float | None = None) -> None:
         if self.logger:
             latency = round((perf_counter() - started) * 1000) if started else 0
             self.logger.log("orchestrator", status, detail, latency, task_id)
-

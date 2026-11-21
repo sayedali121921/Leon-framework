@@ -2,5 +2,6 @@
 
 from .event_log import Event, EventLogger
 from .planner import Orchestrator, UnknownAgent
+from .router import RouteDecision, Router
 
-__all__ = ["Event", "EventLogger", "Orchestrator", "UnknownAgent"]
+__all__ = ["Event", "EventLogger", "Orchestrator", "RouteDecision", "Router", "UnknownAgent"]
