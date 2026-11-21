@@ -1,8 +1,43 @@
+import json
 import tempfile
 import unittest
+from types import SimpleNamespace
 from pathlib import Path
+from unittest.mock import patch
 
-from framework.rag_refresh import load_jsonl_documents
+from framework.adapters.rag_adapter import ChromaRAG
+from framework.rag_refresh import load_jsonl_documents, refresh_chroma_snapshot
+
+
+class FakeCollection:
+    def __init__(self, fail_add: bool = False) -> None:
+        self.documents = []
+        self.fail_add = fail_add
+
+    def add(self, ids, documents, metadatas) -> None:
+        if self.fail_add:
+            raise RuntimeError("add failed")
+        self.documents.extend(documents)
+
+    def query(self, query_texts, n_results):
+        return {"documents": [self.documents[:n_results]]}
+
+
+class FakeClient:
+    def __init__(self, fail_add: bool = False) -> None:
+        self.collections = {"legacy": FakeCollection()}
+        self.fail_add = fail_add
+
+    def create_collection(self, name):
+        collection = FakeCollection(self.fail_add)
+        self.collections[name] = collection
+        return collection
+
+    def get_collection(self, name):
+        return self.collections[name]
+
+    def delete_collection(self, name):
+        del self.collections[name]
 
 
 class RAGRefreshTests(unittest.TestCase):
@@ -15,7 +50,40 @@ class RAGRefreshTests(unittest.TestCase):
         self.assertEqual(documents, ["local CVE record"])
         self.assertEqual(metadata[0]["source"], "fixture")
 
+    def test_refresh_switches_to_a_complete_versioned_collection(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            persist = root / "snapshot"
+            persist.mkdir()
+            source = root / "snapshot.jsonl"
+            source.write_text('{"id":"x","document":"new document"}\n', encoding="utf-8")
+            client = FakeClient()
+            chromadb = SimpleNamespace(PersistentClient=lambda path: client)
+            with patch.dict("sys.modules", {"chromadb": chromadb}):
+                manifest = refresh_chroma_snapshot(source, persist, "legacy", "v2")
+                rag = ChromaRAG("legacy", persist)
+            self.assertNotEqual(manifest["collection"], "legacy")
+            self.assertIn("legacy", client.collections)
+            self.assertEqual(rag.query("query"), ["new document"])
+            self.assertEqual(rag.snapshot_info()["version"], "v2")
+
+    def test_failed_refresh_keeps_the_active_manifest(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            persist = root / "snapshot"
+            persist.mkdir()
+            previous = {"collection": "legacy", "version": "v1"}
+            (persist / "snapshot.json").write_text('{"collection":"legacy","version":"v1"}', encoding="utf-8")
+            source = root / "snapshot.jsonl"
+            source.write_text('{"id":"x","document":"new document"}\n', encoding="utf-8")
+            client = FakeClient(fail_add=True)
+            chromadb = SimpleNamespace(PersistentClient=lambda path: client)
+            with patch.dict("sys.modules", {"chromadb": chromadb}):
+                with self.assertRaisesRegex(RuntimeError, "add failed"):
+                    refresh_chroma_snapshot(source, persist, "legacy", "v2")
+            self.assertEqual(json.loads((persist / "snapshot.json").read_text()), previous)
+            self.assertEqual(set(client.collections), {"legacy"})
+
 
 if __name__ == "__main__":
     unittest.main()
-

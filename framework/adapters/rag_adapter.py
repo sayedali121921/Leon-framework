@@ -34,11 +34,13 @@ class ChromaRAG(RAGSource):
         except ImportError as exc:
             raise RAGError("Chroma support requires `pip install .[rag]`") from exc
         self._client = chromadb.PersistentClient(path=str(self.persist_dir))
+        manifest = self._snapshot_manifest()
+        self.active_collection_name = str(manifest.get("collection", collection_name))
         # Query execution must not create or mutate collections.
         try:
-            self.collection = self._client.get_collection(collection_name)
+            self.collection = self._client.get_collection(self.active_collection_name)
         except Exception as exc:
-            raise RAGError(f"local collection {collection_name!r} is unavailable") from exc
+            raise RAGError(f"local collection {self.active_collection_name!r} is unavailable") from exc
 
     def query(self, text: str, k: int = 5) -> list[str]:
         if not text.strip():
@@ -53,20 +55,27 @@ class ChromaRAG(RAGSource):
         return [str(document) for document in documents if document is not None]
 
     def snapshot_info(self) -> dict[str, object]:
-        manifest = self.persist_dir / "snapshot.json"
+        manifest = self._snapshot_manifest()
         info: dict[str, object] = {
             "backend": "chroma",
-            "collection": self.collection_name,
+            "collection": self.active_collection_name,
             "path": str(self.persist_dir),
             "version": "unversioned",
         }
-        if manifest.is_file():
-            try:
-                data = json.loads(manifest.read_text(encoding="utf-8"))
-            except json.JSONDecodeError as exc:
-                raise RAGError(f"invalid snapshot manifest: {manifest}") from exc
-            info.update({key: data[key] for key in ("version", "refreshed_at", "record_count") if key in data})
+        info.update({key: manifest[key] for key in ("version", "refreshed_at", "record_count") if key in manifest})
         return info
+
+    def _snapshot_manifest(self) -> dict[str, object]:
+        path = self.persist_dir / "snapshot.json"
+        if not path.is_file():
+            return {}
+        try:
+            data = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError) as exc:
+            raise RAGError(f"invalid snapshot manifest: {path.name}") from exc
+        if not isinstance(data, dict):
+            raise RAGError(f"invalid snapshot manifest: {path.name}")
+        return data
 
 
 class InMemoryRAG(RAGSource):

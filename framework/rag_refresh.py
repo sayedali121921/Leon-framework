@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 import json
+import os
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
+from uuid import uuid4
 
 from framework.orchestrator import EventLogger
 
@@ -50,22 +52,40 @@ def refresh_chroma_snapshot(
         import chromadb
     except ImportError as exc:
         raise RuntimeError("refresh requires `pip install .[rag]") from exc
+    destination.mkdir(parents=True, exist_ok=True)
     client = chromadb.PersistentClient(path=str(destination))
+    collection_version = f"{collection[:40].strip('-_') or 'snapshot'}_{uuid4().hex[:12]}"
+    target = client.create_collection(collection_version)
     try:
-        client.delete_collection(collection)
+        if documents:
+            target.add(ids=ids, documents=documents, metadatas=metadata)
     except Exception:
-        pass  # First refresh has no prior collection; this never hides a logged refresh result.
-    target = client.create_collection(collection)
-    if documents:
-        target.add(ids=ids, documents=documents, metadatas=metadata)
+        try:
+            client.delete_collection(collection_version)
+        finally:
+            raise
     manifest = {
         "version": version,
         "refreshed_at": datetime.now(UTC).isoformat(),
         "record_count": len(documents),
+        "collection": collection_version,
         "source_file": str(Path(source_file)),
     }
-    (destination / "snapshot.json").write_text(json.dumps(manifest, indent=2, sort_keys=True), encoding="utf-8")
+    manifest_path = destination / "snapshot.json"
+    temporary_manifest = destination / f".snapshot-{uuid4().hex}.tmp"
+    try:
+        with temporary_manifest.open("w", encoding="utf-8", newline="\n") as handle:
+            json.dump(manifest, handle, indent=2, sort_keys=True)
+            handle.write("\n")
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.replace(temporary_manifest, manifest_path)
+    except Exception:
+        temporary_manifest.unlink(missing_ok=True)
+        try:
+            client.delete_collection(collection_version)
+        finally:
+            raise
     if logger:
         logger.log("rag_refresh", "ok", {"collection": collection, "path": str(destination), **manifest})
     return manifest
-
