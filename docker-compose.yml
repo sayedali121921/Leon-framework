@@ -1,0 +1,11 @@
+services:
+  cyber-agent:
+    build: .
+    environment:
+      CYBER_AGENT_TOKEN: ${CYBER_AGENT_TOKEN:?Set a private API token in your environment}
+    volumes:
+      - ./data:/app/data
+    ports:
+      - "127.0.0.1:8000:8000"
+    restart: unless-stopped
+
