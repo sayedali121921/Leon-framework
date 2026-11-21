@@ -1,0 +1,6 @@
+[
+  {
+    "input": "Contextualize this suspected command-and-control IOC.",
+    "expected_keywords": ["ioc"]
+  }
+]

@@ -1,0 +1,6 @@
+[
+  {
+    "input": "Review this log event: ERROR failed login for user admin from 10.0.0.7.",
+    "expected_keywords": ["error"]
+  }
+]
