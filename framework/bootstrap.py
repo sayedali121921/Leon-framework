@@ -5,7 +5,7 @@ from __future__ import annotations
 from collections.abc import Callable
 from pathlib import Path
 
-from framework.adapters import ChromaRAG, ModelBackend, OllamaBackend, RAGSource, make_sandbox
+from framework.adapters import ChromaRAG, ModelBackend, OllamaBackend, RAGError, RAGSource, UnavailableRAG, make_sandbox
 from framework.agents import (
     Agent, CodeAuditorAgent, LogAnalystAgent, ReconAgent, ReportWriterAgent,
     ThreatIntelAgent, VulnTriageAgent,
@@ -35,10 +35,12 @@ def build_orchestrator(
     """Create all configured agents, strictly from config plus injected adapters."""
     config.validate()
     models = {alias: model_factory(model_name) for alias, model_name in config.models.items()}
-    rags = {
-        name: rag_factory(source.collection, source.path)
-        for name, source in config.rag_sources.items()
-    }
+    rags: dict[str, RAGSource] = {}
+    for name, source in config.rag_sources.items():
+        try:
+            rags[name] = rag_factory(source.collection, source.path)
+        except RAGError as exc:
+            rags[name] = UnavailableRAG(name, str(exc))
     sandbox = make_sandbox(config.sandbox, logger)
     dispatcher = ToolDispatcher(sandbox)
     orchestrator = Orchestrator(
@@ -69,4 +71,3 @@ def build_orchestrator(
             logger=logger,
         ))
     return orchestrator
-

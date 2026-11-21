@@ -84,3 +84,16 @@ class InMemoryRAG(RAGSource):
     def snapshot_info(self) -> dict[str, object]:
         return {"backend": "memory", "version": self.version, "record_count": len(self.documents)}
 
+
+class UnavailableRAG(RAGSource):
+    """Visible startup-degraded RAG binding; it never substitutes live data."""
+
+    def __init__(self, source_name: str, reason: str) -> None:
+        self.source_name = source_name
+        self.reason = reason
+
+    def query(self, text: str, k: int = 5) -> list[str]:
+        raise RAGError(f"local RAG source {self.source_name!r} is unavailable: {self.reason}")
+
+    def snapshot_info(self) -> dict[str, object]:
+        return {"backend": "unavailable", "source": self.source_name, "version": "unavailable", "reason": self.reason}

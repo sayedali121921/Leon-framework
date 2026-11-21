@@ -74,10 +74,10 @@ class Agent:
         rag_snapshot: dict[str, object] | None = None
         try:
             if self.rag:
-                documents = self.rag.query(task)
-                context = "\n\nRelevant local snapshot context:\n" + "\n---\n".join(documents)
                 snapshot_info = getattr(self.rag, "snapshot_info", None)
                 rag_snapshot = snapshot_info() if callable(snapshot_info) else None
+                documents = self.rag.query(task)
+                context = "\n\nRelevant local snapshot context:\n" + "\n---\n".join(documents)
             tool_context = self._run_tools(tool_requests or [])
             if tool_context:
                 context += "\n\nSandboxed tool results:\n" + tool_context

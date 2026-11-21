@@ -2,7 +2,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from framework.adapters import InMemoryRAG, StaticBackend
+from framework.adapters import InMemoryRAG, RAGError, StaticBackend
 from framework.bootstrap import build_orchestrator
 from framework.config.loader import AgentConfig, AppConfig, RAGConfig
 from framework.orchestrator import EventLogger
@@ -25,7 +25,21 @@ class BootstrapTests(unittest.TestCase):
         self.assertEqual(set(runtime.agents), {"recon", "general"})
         self.assertEqual(runtime.agents["recon"].allowed_tools, ("parse_nmap",))
 
+    def test_keeps_runtime_available_when_a_local_snapshot_is_missing(self) -> None:
+        config = AppConfig(
+            models={"orchestrator": "router", "fast": "fast", "general": "general"},
+            rag_sources={"mitre": RAGConfig("mitre", "chroma", Path("missing"), "mitre")},
+            agents={"recon": AgentConfig("recon", "fast", "mitre")},
+        )
+        with tempfile.TemporaryDirectory() as directory:
+            runtime = build_orchestrator(
+                config, EventLogger(Path(directory) / "events.db"),
+                model_factory=lambda name: StaticBackend("answer"),
+                rag_factory=lambda collection, path: (_ for _ in ()).throw(RAGError("snapshot absent")),
+            )
+            result = runtime.agents["recon"].run("scan")
+        self.assertEqual(result["status"], "error")
+
 
 if __name__ == "__main__":
     unittest.main()
-
