@@ -15,7 +15,13 @@ class TaskStoreTests(unittest.TestCase):
         self.assertEqual(record["status"], "completed")
         self.assertEqual(record["result"]["status"], "ok")
 
+    def test_rejects_unknown_task_status(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            store = TaskStore(Path(directory) / "tasks.db")
+            store.create("task-1")
+            with self.assertRaises(ValueError):
+                store.update("task-1", "unknown")
+
 
 if __name__ == "__main__":
     unittest.main()
-

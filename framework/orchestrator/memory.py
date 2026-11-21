@@ -11,6 +11,9 @@ from pathlib import Path
 from typing import Any
 
 
+TASK_STATUSES = frozenset({"queued", "running", "completed", "error"})
+
+
 class TaskStore:
     def __init__(self, database_path: str | Path) -> None:
         self.database_path = Path(database_path)
@@ -30,6 +33,8 @@ class TaskStore:
             connection.execute("INSERT INTO tasks VALUES (?, ?, ?, ?, NULL)", (task_id, timestamp, timestamp, "queued"))
 
     def update(self, task_id: str, status: str, result: dict[str, Any] | None = None) -> None:
+        if status not in TASK_STATUSES:
+            raise ValueError(f"unsupported task status: {status}")
         timestamp = datetime.now(UTC).isoformat()
         encoded = json.dumps(result, sort_keys=True) if result is not None else None
         with self._lock, closing(sqlite3.connect(self.database_path)) as connection, connection:
@@ -46,4 +51,3 @@ class TaskStore:
         if row is None:
             raise KeyError(task_id)
         return {"task_id": row[0], "created_at": row[1], "updated_at": row[2], "status": row[3], "result": json.loads(row[4]) if row[4] else None}
-

@@ -100,7 +100,14 @@ def create_app(
             task_store.update(task_id, "error", {"status": "error", "error": "invalid_request"})
             raise
         except Exception as exc:
-            result = {"status": "error", "response": "", "error": str(exc)}
+            if orchestrator.logger:
+                orchestrator.logger.log(
+                    "api",
+                    "error",
+                    {"error_type": type(exc).__name__, "detail": str(exc)},
+                    task_id=task_id,
+                )
+            result = {"status": "error", "response": "", "error": "internal processing error"}
         task_store.update(task_id, "completed" if result["status"] != "error" else "error", result)
         return {"task_id": task_id, **result}
 
