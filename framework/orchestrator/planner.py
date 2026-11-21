@@ -42,6 +42,9 @@ class Orchestrator:
         return result
 
     def pipeline(self, task: str, agent_sequence: Sequence[str], task_id: str | None = None) -> list[dict[str, Any]]:
+        if not agent_sequence:
+            self._log("error", {"pipeline": [], "reason": "empty_pipeline"}, task_id)
+            raise ValueError("pipeline must include at least one agent")
         unknown = set(agent_sequence) - set(self.agents)
         if unknown:
             self._log("error", {"pipeline": list(agent_sequence), "unknown_agents": sorted(unknown)}, task_id)

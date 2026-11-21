@@ -92,8 +92,12 @@ def parse_pcap(filepath: str | Path, max_packets: int = 5_000_000) -> dict[str, 
             if len(record) != 16:
                 raise ParseError("truncated PCAP packet header")
             _, _, included_length, _ = struct.unpack(record_format, record)
-            if len(handle.read(included_length)) != included_length:
-                raise ParseError("truncated PCAP packet payload")
+            remaining = included_length
+            while remaining:
+                chunk = handle.read(min(64 * 1024, remaining))
+                if not chunk:
+                    raise ParseError("truncated PCAP packet payload")
+                remaining -= len(chunk)
             packets += 1
             total_bytes += included_length
             if packets > max_packets:

@@ -29,6 +29,10 @@ class PlannerTests(unittest.TestCase):
             events = logger.recent(task_id="pipeline-1")
         self.assertTrue(any(event.detail.get("pipeline") == ["recon"] for event in events))
 
+    def test_rejects_an_empty_pipeline(self) -> None:
+        with self.assertRaises(ValueError):
+            Orchestrator().pipeline("scan", [])
+
 
 if __name__ == "__main__":
     unittest.main()
