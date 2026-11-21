@@ -1,0 +1,72 @@
+"""Construct the configured runtime without embedding deployment choices in code."""
+
+from __future__ import annotations
+
+from collections.abc import Callable
+from pathlib import Path
+
+from framework.adapters import ChromaRAG, ModelBackend, OllamaBackend, RAGSource, make_sandbox
+from framework.agents import (
+    Agent, CodeAuditorAgent, LogAnalystAgent, ReconAgent, ReportWriterAgent,
+    ThreatIntelAgent, VulnTriageAgent,
+)
+from framework.agents.base_agent import ROLE_PROMPTS
+from framework.config import AppConfig
+from framework.orchestrator import EventLogger, Orchestrator
+from framework.tools import ToolDispatcher
+
+
+AGENT_CLASSES: dict[str, type[Agent]] = {
+    "recon": ReconAgent,
+    "log_analyst": LogAnalystAgent,
+    "vuln_triage": VulnTriageAgent,
+    "threat_intel": ThreatIntelAgent,
+    "report_writer": ReportWriterAgent,
+    "code_auditor": CodeAuditorAgent,
+}
+
+
+def build_orchestrator(
+    config: AppConfig,
+    logger: EventLogger,
+    model_factory: Callable[[str], ModelBackend] = OllamaBackend,
+    rag_factory: Callable[[str, Path], RAGSource] = ChromaRAG,
+) -> Orchestrator:
+    """Create all configured agents, strictly from config plus injected adapters."""
+    config.validate()
+    models = {alias: model_factory(model_name) for alias, model_name in config.models.items()}
+    rags = {
+        name: rag_factory(source.collection, source.path)
+        for name, source in config.rag_sources.items()
+    }
+    sandbox = make_sandbox(config.sandbox, logger)
+    dispatcher = ToolDispatcher(sandbox)
+    orchestrator = Orchestrator(
+        logger=logger,
+        router_model=models["orchestrator"],
+        confidence_threshold=config.confidence_threshold,
+    )
+    for name, agent_config in config.agents.items():
+        agent_class = AGENT_CLASSES.get(name, Agent)
+        orchestrator.register(agent_class(
+            name=name,
+            role_prompt=ROLE_PROMPTS.get(name, ROLE_PROMPTS["general"]),
+            model=models[agent_config.model],
+            rag=rags.get(agent_config.rag) if agent_config.rag else None,
+            sandbox=sandbox,
+            allowed_tools=agent_config.tools,
+            tool_dispatcher=dispatcher,
+            logger=logger,
+        ))
+    # The general fallback is an implementation invariant, not a user-routed specialist.
+    if "general" not in orchestrator.agents:
+        orchestrator.register(Agent(
+            name="general",
+            role_prompt=ROLE_PROMPTS["general"],
+            model=models["general"],
+            sandbox=sandbox,
+            tool_dispatcher=dispatcher,
+            logger=logger,
+        ))
+    return orchestrator
+
