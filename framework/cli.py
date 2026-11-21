@@ -1,0 +1,49 @@
+"""Local command-line entry point."""
+
+from __future__ import annotations
+
+import argparse
+from pathlib import Path
+
+from framework.api import create_app
+from framework.bootstrap import build_orchestrator
+from framework.config import load_config
+from framework.eval import load_golden_sets, run_regression_suite
+from framework.orchestrator import EventLogger, TaskStore
+
+
+def _runtime(profile: str):
+    config = load_config(Path(__file__).parent / "config", profile)
+    logger = EventLogger(config.data_dir / "eval_logs.db")
+    return config, logger, build_orchestrator(config, logger)
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(prog="cyber-agent")
+    subcommands = parser.add_subparsers(dest="command", required=True)
+    api_command = subcommands.add_parser("api", help="serve the private authenticated API")
+    api_command.add_argument("--profile", default="local", choices=["local", "hardened"])
+    api_command.add_argument("--port", type=int, default=8000)
+    eval_command = subcommands.add_parser("eval", help="run local golden-set regression checks")
+    eval_command.add_argument("--profile", default="local", choices=["local", "hardened"])
+    arguments = parser.parse_args()
+
+    config, logger, orchestrator = _runtime(arguments.profile)
+    if arguments.command == "eval":
+        scores = run_regression_suite(orchestrator.agents, load_golden_sets(Path(__file__).parent / "eval" / "golden_sets"), logger)
+        for name, score in scores.items():
+            print(f"{name}: {score}")
+        return
+    if config.bind_host == "0.0.0.0":
+        raise RuntimeError("refusing to bind the control API to 0.0.0.0")
+    try:
+        import uvicorn
+    except ImportError as exc:
+        raise RuntimeError("API serving requires `pip install .`") from exc
+    app = create_app(orchestrator, TaskStore(config.data_dir / "tasks.db"))
+    uvicorn.run(app, host=config.bind_host, port=arguments.port)
+
+
+if __name__ == "__main__":
+    main()
+
