@@ -1,0 +1,13 @@
+__pycache__/
+*.py[cod]
+.venv/
+.env
+data/*.db
+data/rag_snapshots/*/
+!data/rag_snapshots/.gitkeep
+build/
+dist/
+*.egg-info/
+*.pyd
+*.so
+
