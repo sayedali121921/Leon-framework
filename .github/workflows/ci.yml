@@ -1,0 +1,71 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  tests:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.11", "3.12", "3.13"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+      - run: python -m pip install -e .
+      - run: python -m unittest discover -s tests -v
+      - run: python -m compileall -q framework ui tests
+
+  native:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: python -m pip install setuptools wheel pybind11
+      - run: python setup.py build_ext --inplace
+        env:
+          CYBER_AGENT_REQUIRE_NATIVE: "1"
+      - run: python -c "import cyber_core"
+      - run: python -m unittest discover -s tests -v
+
+  wheel:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: python -m pip wheel --no-deps . -w dist
+      - name: Verify packaged runtime assets
+        run: |
+          python - <<'PY'
+          from pathlib import Path
+          from zipfile import ZipFile
+
+          wheel = next(Path("dist").glob("*.whl"))
+          with ZipFile(wheel) as archive:
+              files = set(archive.namelist())
+          required = {
+              "framework/config/base.yaml",
+              "ui/app.py",
+              "framework/eval/golden_sets/code_auditor.json",
+              "framework/eval/golden_sets/log_analyst.json",
+              "framework/eval/golden_sets/recon.json",
+              "framework/eval/golden_sets/report_writer.json",
+              "framework/eval/golden_sets/threat_intel.json",
+              "framework/eval/golden_sets/vuln_triage.json",
+          }
+          missing = required - files
+          if missing:
+              raise SystemExit(f"wheel is missing required files: {sorted(missing)}")
+          print(f"Verified {wheel.name}")
+          PY

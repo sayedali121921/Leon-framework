@@ -203,8 +203,9 @@ cyber-agent eval --profile local
 python -m unittest discover -s tests -v
 ```
 
-The project’s CI runs the offline test suite and verifies a distributable wheel
-contains the runtime configuration, golden sets, and UI package.
+CI runs the offline suite on Python 3.11, 3.12, and 3.13, builds the optional
+native extension on Linux, and verifies the wheel contains runtime
+configuration, golden sets, and the UI package.
 
 ## Security model
 

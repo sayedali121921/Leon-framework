@@ -1,7 +1,9 @@
+import importlib.util
 import unittest
 import struct
 import tempfile
 from pathlib import Path
+from unittest.mock import patch
 
 from framework.adapters import PythonFallbackSandbox
 from framework.tools import ToolAccessDenied, ToolDispatcher
@@ -56,7 +58,8 @@ class ToolDispatcherTests(unittest.TestCase):
             capture.write_bytes(
                 b"\xd4\xc3\xb2\xa1" + b"\x00" * 20 + struct.pack("<IIII", 0, 0, 3, 3) + b"abc"
             )
-            result = parse_pcap(capture)
+            with patch("framework.tools.parsers._native", return_value=None):
+                result = parse_pcap(capture)
         self.assertEqual(result["parser"], "python")
         self.assertEqual(result["packet_count"], 1)
         self.assertEqual(result["captured_bytes"], 3)
@@ -66,12 +69,32 @@ class ToolDispatcherTests(unittest.TestCase):
             root = Path(directory)
             truncated = root / "truncated.pcap"
             truncated.write_bytes(b"\xd4\xc3\xb2\xa1" + b"\x00" * 20 + struct.pack("<IIII", 0, 0, 3, 3) + b"ab")
-            with self.assertRaisesRegex(ParseError, "truncated"):
-                parse_pcap(truncated)
+            with patch("framework.tools.parsers._native", return_value=None):
+                with self.assertRaisesRegex(ParseError, "truncated"):
+                    parse_pcap(truncated)
             invalid = root / "invalid.pcap"
             invalid.write_bytes(b"\xd4\xc3\xb2\xa1" + b"\x00" * 20 + struct.pack("<IIII", 0, 0, 3, 2) + b"abc")
-            with self.assertRaisesRegex(ParseError, "captured length"):
-                parse_pcap(invalid)
+            with patch("framework.tools.parsers._native", return_value=None):
+                with self.assertRaisesRegex(ParseError, "captured length"):
+                    parse_pcap(invalid)
+
+    @unittest.skipUnless(importlib.util.find_spec("cyber_core"), "optional native extension is not built")
+    def test_native_pcap_parser_rejects_truncated_payload_and_invalid_lengths(self) -> None:
+        import cyber_core
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            valid = root / "valid.pcap"
+            valid.write_bytes(b"\xd4\xc3\xb2\xa1" + b"\x00" * 20 + struct.pack("<IIII", 0, 0, 3, 3) + b"abc")
+            self.assertEqual(cyber_core.parse_pcap(str(valid))["packet_count"], 1)
+            truncated = root / "truncated.pcap"
+            truncated.write_bytes(b"\xd4\xc3\xb2\xa1" + b"\x00" * 20 + struct.pack("<IIII", 0, 0, 3, 3) + b"ab")
+            with self.assertRaisesRegex(RuntimeError, "truncated"):
+                cyber_core.parse_pcap(str(truncated))
+            invalid = root / "invalid.pcap"
+            invalid.write_bytes(b"\xd4\xc3\xb2\xa1" + b"\x00" * 20 + struct.pack("<IIII", 0, 0, 3, 2) + b"abc")
+            with self.assertRaisesRegex(RuntimeError, "captured length"):
+                cyber_core.parse_pcap(str(invalid))
 
 
 if __name__ == "__main__":
