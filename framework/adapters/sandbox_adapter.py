@@ -1,0 +1,115 @@
+"""Single mandatory process-execution boundary for permitted local tools."""
+
+from __future__ import annotations
+
+import os
+import subprocess
+from abc import ABC, abstractmethod
+from collections.abc import Sequence
+from time import perf_counter
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from framework.orchestrator.event_log import EventLogger
+
+
+class SandboxViolation(RuntimeError):
+    """A timeout, resource violation, or forbidden execution request."""
+
+
+class ToolExecutionError(RuntimeError):
+    """A sandboxed process exited unsuccessfully."""
+
+
+class ToolSandbox(ABC):
+    @abstractmethod
+    def execute(self, cmd: Sequence[str], timeout: int = 10, max_mem_mb: int = 256) -> str:
+        """Run an argv command through the sandbox and return standard output."""
+
+
+class PythonFallbackSandbox(ToolSandbox):
+    """Portable sandbox with POSIX CPU/address-space limits and wall timeout.
+
+    Windows lacks the POSIX `resource` API, so it still enforces argv-only
+    execution and wall-clock timeout but logs that memory/CPU rlimits are
+    unavailable. Deploy `native_rlimit` on supported Linux hosts for full
+    enforcement.
+    """
+
+    def __init__(self, logger: EventLogger | None = None) -> None:
+        self.logger = logger
+
+    @staticmethod
+    def _validate(cmd: Sequence[str], timeout: int, max_mem_mb: int) -> list[str]:
+        if isinstance(cmd, str) or not cmd or any(not isinstance(item, str) or not item for item in cmd):
+            raise SandboxViolation("sandbox accepts a non-empty argv sequence only")
+        if timeout < 1 or max_mem_mb < 16:
+            raise SandboxViolation("timeout must be positive and max_mem_mb must be at least 16")
+        return list(cmd)
+
+    def execute(self, cmd: Sequence[str], timeout: int = 10, max_mem_mb: int = 256) -> str:
+        argv = self._validate(cmd, timeout, max_mem_mb)
+        started = perf_counter()
+        try:
+            kwargs: dict[str, object] = {"capture_output": True, "text": True, "timeout": timeout, "shell": False}
+            if os.name == "posix":
+                import resource
+
+                def apply_limits() -> None:
+                    memory = max_mem_mb * 1024 * 1024
+                    resource.setrlimit(resource.RLIMIT_AS, (memory, memory))
+                    resource.setrlimit(resource.RLIMIT_CPU, (timeout, timeout))
+
+                kwargs["preexec_fn"] = apply_limits
+            result = subprocess.run(argv, **kwargs)  # The only Python process launch point.
+            if result.returncode != 0:
+                raise ToolExecutionError(f"tool exited {result.returncode}: {result.stderr.strip()}")
+            self._log("ok", argv, started, {"backend": "python_fallback", "posix_limits": os.name == "posix"})
+            return result.stdout
+        except subprocess.TimeoutExpired as exc:
+            self._log("sandbox_violation", argv, started, {"reason": "wall_timeout", "timeout_sec": timeout})
+            raise SandboxViolation(f"tool exceeded {timeout}s wall-clock timeout") from exc
+        except (SandboxViolation, ToolExecutionError):
+            self._log("sandbox_violation", argv, started, {"reason": "invalid_or_failed_tool"})
+            raise
+        except OSError as exc:
+            self._log("error", argv, started, {"reason": str(exc)})
+            raise ToolExecutionError(str(exc)) from exc
+
+    def _log(self, status: str, cmd: list[str], started: float, detail: dict[str, object]) -> None:
+        if self.logger:
+            self.logger.log("sandbox", status, {"command": cmd, **detail}, round((perf_counter() - started) * 1000))
+
+
+class NativeRlimitSandbox(ToolSandbox):
+    """pybind11 native sandbox; import failures are explicit rather than silent fallback."""
+
+    def __init__(self, logger: EventLogger | None = None) -> None:
+        try:
+            import cyber_core
+        except ImportError as exc:
+            raise SandboxViolation("native sandbox requested but cyber_core is not installed") from exc
+        self._native = cyber_core.RlimitSandbox()
+        self.logger = logger
+
+    def execute(self, cmd: Sequence[str], timeout: int = 10, max_mem_mb: int = 256) -> str:
+        argv = PythonFallbackSandbox._validate(cmd, timeout, max_mem_mb)
+        started = perf_counter()
+        try:
+            output = self._native.execute(argv, timeout, max_mem_mb)
+        except Exception as exc:
+            if self.logger:
+                self.logger.log("sandbox", "sandbox_violation", {"command": argv, "reason": str(exc)}, round((perf_counter() - started) * 1000))
+            raise SandboxViolation(f"native sandbox rejected tool: {exc}") from exc
+        if self.logger:
+            self.logger.log("sandbox", "ok", {"command": argv, "backend": "native_rlimit"}, round((perf_counter() - started) * 1000))
+        return str(output)
+
+
+def make_sandbox(backend: str, logger: EventLogger | None = None) -> ToolSandbox:
+    if backend == "python_fallback":
+        return PythonFallbackSandbox(logger)
+    if backend == "native_rlimit":
+        return NativeRlimitSandbox(logger)
+    raise ValueError(f"unknown sandbox backend: {backend}")
+
