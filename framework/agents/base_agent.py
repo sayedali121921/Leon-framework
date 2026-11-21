@@ -48,6 +48,46 @@ ROLE_PROMPTS: dict[str, str] = {
 }
 
 
+TOOL_DEFINITIONS: dict[str, dict[str, Any]] = {
+    "parse_nmap": {
+        "type": "function",
+        "function": {
+            "name": "parse_nmap",
+            "description": "Parse supplied Nmap XML into structured scan findings.",
+            "parameters": {
+                "type": "object",
+                "properties": {"xml": {"type": "string"}},
+                "required": ["xml"],
+            },
+        },
+    },
+    "parse_log": {
+        "type": "function",
+        "function": {
+            "name": "parse_log",
+            "description": "Parse an operator-provided local log file path.",
+            "parameters": {
+                "type": "object",
+                "properties": {"path": {"type": "string"}},
+                "required": ["path"],
+            },
+        },
+    },
+    "parse_pcap": {
+        "type": "function",
+        "function": {
+            "name": "parse_pcap",
+            "description": "Parse an operator-provided local PCAP file path.",
+            "parameters": {
+                "type": "object",
+                "properties": {"path": {"type": "string"}},
+                "required": ["path"],
+            },
+        },
+    },
+}
+
+
 @dataclass
 class Agent:
     """Binds one role to a backend, optional local RAG, and explicit capabilities."""
@@ -81,7 +121,15 @@ class Agent:
             tool_context = self._run_tools(tool_requests or [])
             if tool_context:
                 context += "\n\nSandboxed tool results:\n" + tool_context
-            raw = self.model.generate(task, system=f"{self.role_prompt}{context}")
+            system = f"{self.role_prompt}{context}"
+            raw = self.model.generate(task, system=system, tools=self._tool_definitions())
+            model_tool_context = self._run_tools(self._tool_requests_from_model(raw))
+            if model_tool_context:
+                raw = self.model.generate(
+                    task,
+                    system=f"{system}\n\nSandboxed tool results:\n{model_tool_context}",
+                    tools=[],
+                )
             response = raw.get("content", raw)
             if not isinstance(response, str):
                 response = str(response)
@@ -104,6 +152,35 @@ class Agent:
         import json
 
         return json.dumps(results, sort_keys=True)
+
+    def _tool_definitions(self) -> list[dict[str, Any]]:
+        definitions: list[dict[str, Any]] = []
+        for tool_name in self.allowed_tools:
+            if tool_name not in TOOL_DEFINITIONS:
+                raise ValueError(f"unknown configured tool: {tool_name}")
+            definitions.append(TOOL_DEFINITIONS[tool_name])
+        return definitions
+
+    @staticmethod
+    def _tool_requests_from_model(raw: dict[str, Any]) -> list[dict[str, Any]]:
+        calls = raw.get("tool_calls", [])
+        if not calls:
+            return []
+        if not isinstance(calls, list):
+            raise ValueError("model returned invalid tool_calls")
+        requests: list[dict[str, Any]] = []
+        for call in calls:
+            if not isinstance(call, dict):
+                raise ValueError("model returned an invalid tool call")
+            function = call.get("function", call)
+            if not isinstance(function, dict):
+                raise ValueError("model returned an invalid tool function")
+            tool_name = function.get("name")
+            payload = function.get("arguments", function.get("payload"))
+            if not isinstance(tool_name, str) or not isinstance(payload, dict):
+                raise ValueError("model tool call requires a name and object arguments")
+            requests.append({"tool": tool_name, "payload": payload})
+        return requests
 
     def _result(
         self,
