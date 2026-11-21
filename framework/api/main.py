@@ -2,17 +2,50 @@
 
 import os
 import secrets
+import threading
 import uuid
+from collections import defaultdict, deque
+from time import monotonic
 from typing import Annotated, Any
 
 from framework.orchestrator import Orchestrator, TaskStore, UnknownAgent
 
 
-def create_app(orchestrator: Orchestrator, task_store: TaskStore, expected_token: str | None = None):
+class SlidingWindowRateLimiter:
+    """In-memory request limiter for the single-process v1 API deployment."""
+
+    def __init__(self, maximum_requests: int = 60, window_seconds: int = 60) -> None:
+        if maximum_requests < 1 or window_seconds < 1:
+            raise ValueError("rate-limit values must be positive")
+        self.maximum_requests = maximum_requests
+        self.window_seconds = window_seconds
+        self._requests: dict[str, deque[float]] = defaultdict(deque)
+        self._lock = threading.Lock()
+
+    def allow(self, client: str) -> bool:
+        now = monotonic()
+        cutoff = now - self.window_seconds
+        with self._lock:
+            requests = self._requests[client]
+            while requests and requests[0] <= cutoff:
+                requests.popleft()
+            if len(requests) >= self.maximum_requests:
+                return False
+            requests.append(now)
+            return True
+
+
+def create_app(
+    orchestrator: Orchestrator,
+    task_store: TaskStore,
+    expected_token: str | None = None,
+    rate_limit: bool = False,
+):
     """Create an API that requires an environment-supplied static token in v1."""
     try:
-        from fastapi import FastAPI, Header, HTTPException
+        from fastapi import FastAPI, Header, HTTPException, Request
         from pydantic import BaseModel, Field
+        from starlette.responses import JSONResponse
     except ImportError as exc:
         raise RuntimeError("API support requires `pip install .`") from exc
 
@@ -25,6 +58,15 @@ def create_app(orchestrator: Orchestrator, task_store: TaskStore, expected_token
         agent: str | None = None
 
     app = FastAPI(title="Cyber-Agent Framework", version="0.1.0")
+    limiter = SlidingWindowRateLimiter() if rate_limit else None
+
+    if limiter:
+        @app.middleware("http")
+        async def apply_rate_limit(request: Request, call_next):
+            client = request.client.host if request.client else "unknown"
+            if not limiter.allow(client):
+                return JSONResponse(status_code=429, content={"detail": "rate limit exceeded"})
+            return await call_next(request)
 
     def verify_token(x_token: Annotated[str | None, Header()] = None) -> None:
         if x_token is None or not secrets.compare_digest(x_token, token):

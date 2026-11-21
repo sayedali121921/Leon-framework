@@ -58,7 +58,7 @@ def main() -> None:
         import uvicorn
     except ImportError as exc:
         raise RuntimeError("API serving requires `pip install .`") from exc
-    app = create_app(orchestrator, TaskStore(config.data_dir / "tasks.db"))
+    app = create_app(orchestrator, TaskStore(config.data_dir / "tasks.db"), rate_limit=config.rate_limit)
     uvicorn.run(app, host=config.bind_host, port=arguments.port)
 
 

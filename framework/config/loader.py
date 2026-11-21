@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+import ipaddress
 from pathlib import Path
 from typing import Any
 
@@ -42,8 +43,13 @@ class AppConfig:
     pipelines: dict[str, tuple[str, ...]] = field(default_factory=dict)
 
     def validate(self) -> None:
-        if self.bind_host == "0.0.0.0":
-            raise ConfigError("bind_host 0.0.0.0 is prohibited; use loopback or a specific private/VPN address")
+        try:
+            address = ipaddress.ip_address(self.bind_host)
+        except ValueError as exc:
+            raise ConfigError("bind_host must be a numeric loopback, private, or VPN address") from exc
+        tailscale_network = ipaddress.ip_network("100.64.0.0/10")
+        if not (address.is_loopback or address.is_private or address in tailscale_network):
+            raise ConfigError("bind_host must be a loopback, private, or VPN address; public binds are prohibited")
         if not 0.0 <= self.confidence_threshold <= 1.0:
             raise ConfigError("confidence_threshold must be between 0 and 1")
         if self.sandbox not in {"python_fallback", "native_rlimit"}:
@@ -85,7 +91,8 @@ def _merge(base: dict[str, Any], override: dict[str, Any]) -> dict[str, Any]:
 
 def load_config(config_dir: str | Path, profile: str = "local") -> AppConfig:
     """Load `base.yaml` plus a deployment profile without reading secrets."""
-    root = Path(config_dir)
+    root = Path(config_dir).resolve()
+    project_root = root.parent.parent if root.name == "config" and root.parent.name == "framework" else root.parent
     raw = _merge(_read_yaml(root / "base.yaml"), _read_yaml(root / f"{profile}.yaml"))
     models = raw.get("models", {})
     if not models or not isinstance(models, dict):
@@ -96,7 +103,7 @@ def load_config(config_dir: str | Path, profile: str = "local") -> AppConfig:
         name: RAGConfig(
             name=name,
             backend=entry.get("backend", "chroma"),
-            path=Path(entry["path"]),
+            path=(Path(entry["path"]) if Path(entry["path"]).is_absolute() else project_root / entry["path"]),
             collection=entry.get("collection", name),
         )
         for name, entry in raw.get("rag_sources", {}).items()
@@ -119,7 +126,11 @@ def load_config(config_dir: str | Path, profile: str = "local") -> AppConfig:
         bind_host=str(raw.get("bind_host", "127.0.0.1")),
         rate_limit=bool(raw.get("rate_limit", False)),
         confidence_threshold=float(raw.get("confidence_threshold", 0.5)),
-        data_dir=Path(raw.get("data_dir", "data")),
+        data_dir=(
+            Path(raw.get("data_dir", "data"))
+            if Path(raw.get("data_dir", "data")).is_absolute()
+            else project_root / raw.get("data_dir", "data")
+        ),
         profile=profile,
         pipelines={name: tuple(value) for name, value in raw.get("pipelines", {}).items()},
     )

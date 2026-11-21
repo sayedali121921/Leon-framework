@@ -1,0 +1,39 @@
+import tempfile
+import unittest
+from pathlib import Path
+
+from framework.config import ConfigError, load_config
+
+
+class ConfigTests(unittest.TestCase):
+    def test_resolves_data_paths_from_the_project_root(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            project = Path(directory)
+            config_dir = project / "framework" / "config"
+            config_dir.mkdir(parents=True)
+            (config_dir / "base.yaml").write_text(
+                "models: {orchestrator: router, general: general}\n"
+                "rag_sources: {mitre: {path: data/rag, collection: mitre}}\n"
+                "agents: {}\n"
+                "data_dir: data\n",
+                encoding="utf-8",
+            )
+            (config_dir / "local.yaml").write_text("bind_host: 127.0.0.1\n", encoding="utf-8")
+            config = load_config(config_dir)
+        self.assertEqual(config.data_dir, project / "data")
+        self.assertEqual(config.rag_sources["mitre"].path, project / "data" / "rag")
+
+    def test_rejects_public_api_bind_addresses(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            config_dir = Path(directory)
+            (config_dir / "base.yaml").write_text(
+                "models: {orchestrator: router, general: general}\nagents: {}\n",
+                encoding="utf-8",
+            )
+            (config_dir / "local.yaml").write_text("bind_host: 8.8.8.8\n", encoding="utf-8")
+            with self.assertRaises(ConfigError):
+                load_config(config_dir)
+
+
+if __name__ == "__main__":
+    unittest.main()
