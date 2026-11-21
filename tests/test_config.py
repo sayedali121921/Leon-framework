@@ -1,5 +1,6 @@
 import tempfile
 import unittest
+from unittest.mock import patch
 from pathlib import Path
 
 from framework.config import AppConfig, ConfigError, load_config
@@ -34,6 +35,18 @@ class ConfigTests(unittest.TestCase):
             (config_dir / "local.yaml").write_text("bind_host: 8.8.8.8\n", encoding="utf-8")
             with self.assertRaises(ConfigError):
                 load_config(config_dir)
+
+    def test_private_bind_host_can_be_overridden_for_container_networks(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            config_dir = Path(directory)
+            (config_dir / "base.yaml").write_text(
+                "models: {orchestrator: router, general: general}\nagents: {}\n",
+                encoding="utf-8",
+            )
+            (config_dir / "local.yaml").write_text("bind_host: 127.0.0.1\n", encoding="utf-8")
+            with patch.dict("os.environ", {"CYBER_AGENT_BIND_HOST": "172.30.251.2"}):
+                config = load_config(config_dir)
+        self.assertEqual(config.bind_host, "172.30.251.2")
 
     def test_rejects_runtime_configuration_errors_at_startup(self) -> None:
         config = AppConfig(

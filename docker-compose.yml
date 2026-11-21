@@ -3,9 +3,21 @@ services:
     build: .
     environment:
       CYBER_AGENT_TOKEN: ${CYBER_AGENT_TOKEN:?Set a private API token in your environment}
+      CYBER_AGENT_BIND_HOST: 172.30.251.2
+      OLLAMA_HOST: http://host.docker.internal:11434
     volumes:
       - ./data:/app/data
     ports:
       - "127.0.0.1:8000:8000"
     restart: unless-stopped
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    networks:
+      cyber-agent:
+        ipv4_address: 172.30.251.2
 
+networks:
+  cyber-agent:
+    ipam:
+      config:
+        - subnet: 172.30.251.0/24

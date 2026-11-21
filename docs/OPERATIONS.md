@@ -1,0 +1,51 @@
+# Operations Guide
+
+## Before starting the service
+
+1. Set `CYBER_AGENT_TOKEN` to a long random value in the service environment.
+2. Confirm each model alias in `framework/config/base.yaml` exists in the local
+   Ollama installation.
+3. Confirm required local RAG snapshot directories exist, or accept that the
+   corresponding agent will return an explicit unavailable-RAG error.
+4. Select `local` for development or `hardened` for a private/VPN deployment.
+   The hardened profile uses `native_rlimit`, so install the native extension on
+   a supported POSIX host first.
+5. Put only approved log and PCAP files under `data/inputs/`. Parser tool paths
+   are relative to that directory and files larger than 128 MiB are rejected.
+
+For Docker Compose, the API binds to the configured private container address
+and is published only on host loopback. The Compose setup expects Ollama on the
+host at `host.docker.internal:11434`; adjust the private subnet and bind address
+together if the default subnet conflicts with your network.
+
+## Routine maintenance
+
+- Review `data/eval_logs.db` after model, prompt, RAG, or configuration
+  changes. It stores the audit trail and should be backed up as operational
+  data, not committed to Git.
+- Refresh RAG sources only through `cyber-agent refresh-rag`; retain the
+  input source and version label so a snapshot can be traced later.
+- Refresh creates versioned Chroma collections and switches the active
+  `snapshot.json` manifest after indexing completes. Old collections are kept
+  so in-flight readers are not disrupted; review and remove obsolete versions
+  during planned maintenance.
+- Run `cyber-agent eval --profile local` and the unit suite after every change
+  to models, prompts, or snapshots.
+- Rotate `CYBER_AGENT_TOKEN` regularly. This is a single-operator v1 control
+  plane; use a private-network or reverse-proxy boundary for broader use.
+
+## Backup and recovery
+
+Back up `data/tasks.db`, `data/eval_logs.db`, and the required local RAG
+snapshot directories. These files contain task history, audit events, and
+retrieval data. Restoring them to the same relative `data/` layout restores the
+framework state; no remote system of record is required.
+
+## Publishing checklist
+
+- Run `python -m unittest discover -s tests -v`.
+- Build a wheel with `python -m pip wheel --no-deps .`.
+- Confirm no `.env`, token, database, snapshot data, build output, or model
+  artifact is staged.
+- Read the diff and ensure example data is fictional or approved for release.
+- Choose and add a license before making the GitHub repository public.

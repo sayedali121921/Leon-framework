@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 import ipaddress
+import os
 from pathlib import Path
 from typing import Any
 
@@ -140,7 +141,7 @@ def load_config(config_dir: str | Path, profile: str = "local") -> AppConfig:
         agents=agents,
         sandbox=str(raw.get("sandbox", "python_fallback")),
         auth=str(raw.get("auth", "static_token")),
-        bind_host=str(raw.get("bind_host", "127.0.0.1")),
+        bind_host=os.environ.get("CYBER_AGENT_BIND_HOST", str(raw.get("bind_host", "127.0.0.1"))),
         rate_limit=bool(raw.get("rate_limit", False)),
         confidence_threshold=float(raw.get("confidence_threshold", 0.5)),
         data_dir=(
