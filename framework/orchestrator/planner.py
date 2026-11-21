@@ -1,0 +1,59 @@
+"""Explicit multi-agent pipeline execution."""
+
+from __future__ import annotations
+
+from collections.abc import Sequence
+from time import perf_counter
+from typing import TYPE_CHECKING, Any
+
+from framework.agents.base_agent import Agent
+
+if TYPE_CHECKING:
+    from .event_log import EventLogger
+
+
+class UnknownAgent(KeyError):
+    """A task requested an unregistered specialist."""
+
+
+class Orchestrator:
+    """Agent registry plus human-selected dispatch and sequential pipelines."""
+
+    def __init__(self, logger: EventLogger | None = None) -> None:
+        self.agents: dict[str, Agent] = {}
+        self.logger = logger
+
+    def register(self, agent: Agent) -> None:
+        if agent.name in self.agents:
+            raise ValueError(f"agent already registered: {agent.name}")
+        self.agents[agent.name] = agent
+
+    def dispatch(self, task: str, agent_name: str, task_id: str | None = None) -> dict[str, Any]:
+        if agent_name not in self.agents:
+            self._log("error", {"requested_agent": agent_name, "reason": "unknown_agent"}, task_id)
+            raise UnknownAgent(agent_name)
+        started = perf_counter()
+        result = self.agents[agent_name].run(task, task_id=task_id)
+        self._log(result["status"], {"requested_agent": agent_name}, task_id, started)
+        return result
+
+    def pipeline(self, task: str, agent_sequence: Sequence[str], task_id: str | None = None) -> list[dict[str, Any]]:
+        unknown = set(agent_sequence) - set(self.agents)
+        if unknown:
+            self._log("error", {"pipeline": list(agent_sequence), "unknown_agents": sorted(unknown)}, task_id)
+            raise UnknownAgent(", ".join(sorted(unknown)))
+        results: list[dict[str, Any]] = []
+        current_input = task
+        for name in agent_sequence:
+            output = self.dispatch(current_input, name, task_id=task_id)
+            results.append(output)
+            if output["status"] != "ok":
+                break
+            current_input = output["response"]
+        return results
+
+    def _log(self, status: str, detail: dict[str, Any], task_id: str | None, started: float | None = None) -> None:
+        if self.logger:
+            latency = round((perf_counter() - started) * 1000) if started else 0
+            self.logger.log("orchestrator", status, detail, latency, task_id)
+
