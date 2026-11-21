@@ -2,6 +2,7 @@ __pycache__/
 *.py[cod]
 .venv/
 .env
+*.token
 data/*.db
 data/rag_snapshots/*/
 !data/rag_snapshots/.gitkeep
@@ -10,4 +11,3 @@ dist/
 *.egg-info/
 *.pyd
 *.so
-
