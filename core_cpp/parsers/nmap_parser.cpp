@@ -46,6 +46,8 @@ ParsedScan parse_nmap_xml(const std::string& xml_text) {
                 }
                 if (std::regex_search(port_body, element, service_expression)) {
                     port.service = attribute(element.str(), "name", "unknown");
+                    port.product = attribute(element.str(), "product");
+                    port.version = attribute(element.str(), "version");
                 }
                 host.ports.push_back(std::move(port));
             } catch (const std::exception&) {

@@ -10,6 +10,8 @@ struct ParsedPort {
     std::string protocol;
     std::string state;
     std::string service;
+    std::string product = "";
+    std::string version = "";
 };
 
 struct ParsedHost {

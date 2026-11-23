@@ -19,7 +19,7 @@ py::dict as_dict(const ParsedScan& parsed) {
     for (const ParsedHost& host : parsed.hosts) {
         py::list ports;
         for (const ParsedPort& port : host.ports) {
-            ports.append(py::dict("port"_a = port.port, "protocol"_a = port.protocol, "state"_a = port.state, "service"_a = port.service));
+            ports.append(py::dict("port"_a = port.port, "protocol"_a = port.protocol, "state"_a = port.state, "service"_a = port.service, "product"_a = port.product, "version"_a = port.version));
         }
         hosts.append(py::dict("address"_a = host.address, "status"_a = host.status, "ports"_a = ports));
     }

@@ -47,6 +47,8 @@ def parse_nmap_xml(xml_text: str) -> dict[str, Any]:
                 "protocol": port.attrib.get("protocol", "tcp"),
                 "state": state.attrib.get("state", "unknown") if state is not None else "unknown",
                 "service": service.attrib.get("name", "unknown") if service is not None else "unknown",
+                "product": service.attrib.get("product", "") if service is not None else "",
+                "version": service.attrib.get("version", "") if service is not None else "",
             })
         host_status = host.find("status")
         hosts.append({"address": address, "status": host_status.attrib.get("state", "unknown") if host_status is not None else "unknown", "ports": ports})
