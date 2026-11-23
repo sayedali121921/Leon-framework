@@ -52,15 +52,6 @@ class PythonFallbackSandbox(ToolSandbox):
         started = perf_counter()
         try:
             kwargs: dict[str, object] = {"capture_output": True, "text": True, "timeout": timeout, "shell": False}
-            if os.name == "posix":
-                import resource
-
-                def apply_limits() -> None:
-                    memory = max_mem_mb * 1024 * 1024
-                    resource.setrlimit(resource.RLIMIT_AS, (memory, memory))
-                    resource.setrlimit(resource.RLIMIT_CPU, (timeout, timeout))
-
-                kwargs["preexec_fn"] = apply_limits
             result = subprocess.run(argv, input=input_data, **kwargs)  # The only Python process launch point.
             if result.returncode != 0:
                 raise ToolExecutionError(f"tool exited with status {result.returncode}")

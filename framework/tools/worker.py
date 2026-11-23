@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import sys
 from pathlib import Path
 from typing import Any
@@ -39,8 +40,16 @@ def run(tool: str, payload: dict[str, Any], input_root: Path = Path("data/inputs
 def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--tool", required=True)
+    parser.add_argument("--timeout", type=int, default=10)
+    parser.add_argument("--max-mem-mb", type=int, default=256)
     parser.add_argument("--input-root", type=Path, default=Path("data/inputs"))
     arguments = parser.parse_args()
+    if os.name == "posix":
+        import resource
+
+        memory = arguments.max_mem_mb * 1024 * 1024
+        resource.setrlimit(resource.RLIMIT_AS, (memory, memory))
+        resource.setrlimit(resource.RLIMIT_CPU, (arguments.timeout, arguments.timeout))
     print(json.dumps(run(arguments.tool, json.load(sys.stdin), arguments.input_root), sort_keys=True))
 
 
