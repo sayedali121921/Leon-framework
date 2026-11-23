@@ -123,5 +123,7 @@ def make_sandbox(backend: str, logger: EventLogger | None = None) -> ToolSandbox
     if backend == "python_fallback":
         return PythonFallbackSandbox(logger)
     if backend == "native_rlimit":
+        if os.name != "posix":
+            raise SandboxViolation("native_rlimit is POSIX-only; use WSL, Linux, or Docker on Windows")
         return NativeRlimitSandbox(logger)
     raise ValueError(f"unknown sandbox backend: {backend}")
