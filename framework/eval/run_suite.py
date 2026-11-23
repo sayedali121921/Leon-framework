@@ -37,7 +37,13 @@ def eval_agent(agent: Agent, test_cases: list[dict[str, Any]], logger: EventLogg
     for case in test_cases:
         result = agent.run(str(case["input"]))
         expected = [str(keyword).lower() for keyword in case.get("expected_keywords", [])]
-        if result["status"] == "ok" and all(keyword in result["response"].lower() for keyword in expected):
+        prompt = str(case["input"]).lower()
+        if (
+            expected
+            and not any(keyword in prompt for keyword in expected)
+            and result["status"] == "ok"
+            and all(keyword in result["response"].lower() for keyword in expected)
+        ):
             passed += 1
     score = EvalScore(agent.name, passed, len(test_cases))
     if logger:
@@ -57,4 +63,3 @@ def run_regression_suite(
             continue
         results[name] = eval_agent(agents[name], cases, logger).score
     return results
-
