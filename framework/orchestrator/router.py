@@ -51,10 +51,10 @@ class Router:
                 structured = json.loads(str(content))
                 if not isinstance(structured, dict):
                     raise ValueError("router response must be a JSON object")
-                raw_choice = str(structured.get("agent", "")).strip().lower()
+                raw_choice = str(structured.get("agent", "")).strip().lower().strip(" \t\r\n.,:;!?`\"'")
                 confidence_value = structured.get("confidence", 0.0)
             except (ValueError, TypeError):
-                raw_choice = str(content).strip().lower()
+                raw_choice = str(content).strip().lower().strip(" \t\r\n.,:;!?`\"'")
                 confidence_value = response.get("confidence", 0.0)
             try:
                 confidence = float(confidence_value)
