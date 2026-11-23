@@ -76,8 +76,6 @@ class Orchestrator:
         agent_name, confidence, route_status = self.route(task, task_id)
         result = self.dispatch(task, agent_name, task_id)
         result.update({"routed_to": agent_name, "confidence": confidence, "route_status": route_status})
-        if route_status != "ok" and result["status"] == "ok":
-            result["status"] = route_status
         return result
 
     def _log(self, status: str, detail: dict[str, Any], task_id: str | None, started: float | None = None) -> None:
