@@ -20,7 +20,7 @@ rag_sources:
     collection: internal_logs
 
 agents:
-  recon: {model: fast, rag: mitre_attack, tools: [parse_nmap]}
+  recon: {model: fast, rag: mitre_attack, tools: [parse_nmap, parse_pcap]}
   log_analyst: {model: reasoner, rag: internal_logs, tools: [parse_log]}
   vuln_triage: {model: reasoner, rag: cve_db, tools: []}
   threat_intel: {model: general, rag: mitre_attack, tools: []}
@@ -32,4 +32,3 @@ pipelines:
 
 confidence_threshold: 0.5
 data_dir: data
-
