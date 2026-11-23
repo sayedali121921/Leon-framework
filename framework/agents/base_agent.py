@@ -174,6 +174,8 @@ class Agent:
             return ""
         if self.tool_dispatcher is None:
             raise RuntimeError("tool requests were supplied but this agent has no dispatcher")
+        if self.sandbox is not None and not isinstance(self.tool_dispatcher.sandbox, type(self.sandbox)):
+            raise RuntimeError("agent sandbox type does not match its tool dispatcher")
         results = []
         for request in requests:
             tool_name = request.get("tool")
