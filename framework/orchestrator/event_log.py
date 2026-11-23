@@ -139,3 +139,23 @@ class EventLogger:
 
     def export(self, limit: int = 100, task_id: str | None = None) -> list[dict[str, Any]]:
         return [asdict(event) for event in self.recent(limit=limit, task_id=task_id)]
+
+    def verify_chain(self) -> bool:
+        """Check every stored digest and link from the genesis hash onward."""
+        previous_hash = "0" * 64
+        with closing(self._connect()) as connection:
+            rows = connection.execute(
+                "SELECT timestamp, component, status, detail_json, latency_ms, task_id, previous_hash, event_hash FROM events ORDER BY id"
+            ).fetchall()
+        for row in rows:
+            if row[6] != previous_hash:
+                return False
+            event_data = {
+                "timestamp": row[0], "component": row[1], "status": row[2],
+                "detail": json.loads(row[3]), "latency_ms": row[4], "task_id": row[5],
+            }
+            digest = self._digest(previous_hash, event_data)
+            if digest != row[7]:
+                return False
+            previous_hash = digest
+        return True
