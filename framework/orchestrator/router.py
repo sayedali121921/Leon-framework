@@ -12,8 +12,10 @@ if TYPE_CHECKING:
     from .event_log import EventLogger
 
 
-ROUTER_SYSTEM = """You are a routing classifier. Given a user query, respond with ONLY the exact
-name of the best specialist agent, nothing else. Available agents: {agent_list}"""
+ROUTER_SYSTEM = """You are a routing classifier. Choose the best specialist for the user query.
+Return only a JSON object with this shape: {"agent": "agent_name", "confidence": 0.0}.
+Use a confidence from 0.0 to 1.0 to report how certain the selected agent is.
+Available agents: {agent_list}. Use "general" when no specialist clearly fits."""
 
 
 @dataclass(frozen=True)
@@ -42,9 +44,20 @@ class Router:
                 system=ROUTER_SYSTEM.format(agent_list=", ".join(sorted(name for name in agent_names if name != "general"))),
                 keep_alive=-1,
             )
-            raw_choice = str(response.get("content", "")).strip().lower()
+            content = response.get("content", "")
             try:
-                confidence = float(response.get("confidence", 1.0))
+                import json
+
+                structured = json.loads(str(content))
+                if not isinstance(structured, dict):
+                    raise ValueError("router response must be a JSON object")
+                raw_choice = str(structured.get("agent", "")).strip().lower()
+                confidence_value = structured.get("confidence", 0.0)
+            except (ValueError, TypeError):
+                raw_choice = str(content).strip().lower()
+                confidence_value = response.get("confidence", 0.0)
+            try:
+                confidence = float(confidence_value)
             except (TypeError, ValueError):
                 confidence = 0.0
             confidence = min(1.0, max(0.0, confidence))
@@ -65,4 +78,3 @@ class Router:
                 task_id,
             )
         return decision
-
