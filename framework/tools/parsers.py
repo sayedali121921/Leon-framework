@@ -3,10 +3,12 @@
 from __future__ import annotations
 
 import struct
-import xml.etree.ElementTree as ET
 from collections import Counter
 from pathlib import Path
 from typing import Any
+
+from defusedxml import ElementTree as ET
+from defusedxml.common import DefusedXmlException
 
 
 class ParseError(ValueError):
@@ -27,7 +29,7 @@ def parse_nmap_xml(xml_text: str) -> dict[str, Any]:
         return dict(native.parse_nmap_xml(xml_text))
     try:
         root = ET.fromstring(xml_text)
-    except ET.ParseError as exc:
+    except (ET.ParseError, DefusedXmlException) as exc:
         raise ParseError(f"invalid nmap XML: {exc}") from exc
     hosts: list[dict[str, Any]] = []
     for host in root.findall("host"):
