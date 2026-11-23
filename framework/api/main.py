@@ -144,9 +144,9 @@ def create_app(
     @app.get("/status")
     def status(_: None = Depends(verify_token)) -> dict[str, Any]:
         try:
-            loaded_models = orchestrator._router_model.loaded_models() if orchestrator._router_model else []
-        except Exception as exc:
-            loaded_models = [{"status": "unavailable", "detail": str(exc)}]
+            loaded_models = orchestrator.loaded_models()
+        except Exception:
+            loaded_models = [{"status": "unavailable"}]
         return {
             "loaded_models": loaded_models,
             "agents": sorted(orchestrator.agents),

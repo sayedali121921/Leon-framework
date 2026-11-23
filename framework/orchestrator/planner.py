@@ -75,6 +75,10 @@ class Orchestrator:
         decision = Router(self._router_model, self.confidence_threshold, self.logger).route(task, list(self.agents), task_id)
         return decision.agent_name, decision.confidence, decision.status
 
+    def loaded_models(self) -> list[dict[str, Any]]:
+        """Expose router backend state without leaking the backend field."""
+        return self._router_model.loaded_models() if self._router_model else []
+
     def dispatch_auto(self, task: str, task_id: str | None = None) -> dict[str, Any]:
         agent_name, confidence, route_status = self.route(task, task_id)
         result = self.dispatch(task, agent_name, task_id)
