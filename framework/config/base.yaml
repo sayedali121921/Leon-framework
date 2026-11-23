@@ -1,8 +1,8 @@
 models:
   orchestrator: phi-4-mini-instruct-q4_k_m
   fast: phi-4-mini-instruct-q4_k_m
-  reasoner: deepseek-r1-distill-qwen-7b-abliterated-v2-q4_k_m
-  coder: qwen2.5-coder-7b-instruct-abliterated-q4_k_m
+  reasoner: deepseek-r1:7b
+  coder: qwen2.5-coder:7b
   general: mistral-7b-instruct-v0.3-q4_k_m
 
 rag_sources:
