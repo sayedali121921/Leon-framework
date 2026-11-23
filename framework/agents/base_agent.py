@@ -8,6 +8,7 @@ from collections.abc import Sequence
 from typing import TYPE_CHECKING, Any, Protocol
 
 from framework.adapters.model_adapter import ModelBackend, ModelBackendError
+from framework.tools.dispatcher import ToolAccessDenied
 
 if TYPE_CHECKING:
     from framework.orchestrator.event_log import EventLogger
@@ -169,7 +170,11 @@ class Agent:
             payload = request.get("payload")
             if not isinstance(tool_name, str) or not isinstance(payload, dict):
                 raise ValueError("tool request requires string tool and object payload")
-            results.append({"tool": tool_name, "result": self.tool_dispatcher.invoke(tool_name, payload, self.allowed_tools)})
+            try:
+                result = self.tool_dispatcher.invoke(tool_name, payload, self.allowed_tools)
+                results.append({"tool": tool_name, "result": result})
+            except ToolAccessDenied:
+                results.append({"tool": tool_name, "error": "tool is unknown or not available to this agent"})
         import json
 
         return json.dumps(results, sort_keys=True)
