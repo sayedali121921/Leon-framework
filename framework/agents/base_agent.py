@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+import re
 from time import perf_counter
 from collections.abc import Sequence
 from typing import TYPE_CHECKING, Any, Protocol
@@ -137,6 +138,8 @@ class Agent:
             response = raw.get("content", raw)
             if not isinstance(response, str):
                 response = str(response)
+            response = re.sub(r"<think>.*?</think>", "", response, flags=re.IGNORECASE | re.DOTALL)
+            response = re.sub(r"<think>.*$", "", response, flags=re.IGNORECASE | re.DOTALL).strip()
             return self._result(response=response, status="ok", started=started, task_id=task_id, rag_snapshot=rag_snapshot)
         except (ModelBackendError, OSError, RuntimeError, ValueError) as exc:
             return self._result(response="", status="error", started=started, error=str(exc), task_id=task_id, rag_snapshot=rag_snapshot)
