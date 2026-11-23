@@ -32,9 +32,12 @@ class ModelBackend(ABC):
 class OllamaBackend(ModelBackend):
     """Ollama chat adapter. Import is lazy so non-Ollama tests stay lightweight."""
 
-    def __init__(self, model_name: str, host: str | None = None) -> None:
+    def __init__(self, model_name: str, host: str | None = None, num_ctx: int = 8192) -> None:
+        if num_ctx < 2048:
+            raise ValueError("num_ctx must be at least 2048")
         self.model_name = model_name
         self.host = host
+        self.num_ctx = num_ctx
 
     def _client(self) -> Any:
         try:
@@ -59,6 +62,7 @@ class OllamaBackend(ModelBackend):
                 ],
                 tools=tools or [],
                 keep_alive=keep_alive,
+                options={"num_ctx": self.num_ctx},
             )
         except Exception as exc:  # Backend-specific exceptions are normalized here.
             raise ModelBackendError(f"Ollama generation failed for {self.model_name}: {exc}") from exc
