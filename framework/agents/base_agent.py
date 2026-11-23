@@ -120,7 +120,8 @@ class Agent:
             if self.rag:
                 snapshot_info = getattr(self.rag, "snapshot_info", None)
                 rag_snapshot = snapshot_info() if callable(snapshot_info) else None
-                documents = self.rag.query(task)
+                retrieval_query = re.sub(r"\s+", " ", re.sub(r"<[^>]*>", " ", task)).strip()[:2_000]
+                documents = self.rag.query(retrieval_query)
                 context = "\n\nRelevant local snapshot context:\n" + "\n---\n".join(documents)
             tool_context = self._run_tools(tool_requests or [])
             if tool_context:
