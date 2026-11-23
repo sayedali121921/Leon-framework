@@ -60,7 +60,10 @@ class PythonFallbackSandbox(ToolSandbox):
         except subprocess.TimeoutExpired as exc:
             self._log("sandbox_violation", argv, started, {"reason": "wall_timeout", "timeout_sec": timeout})
             raise SandboxViolation(f"tool exceeded {timeout}s wall-clock timeout") from exc
-        except (SandboxViolation, ToolExecutionError):
+        except ToolExecutionError:
+            self._log("error", argv, started, {"reason": "nonzero_exit"})
+            raise
+        except SandboxViolation:
             self._log("sandbox_violation", argv, started, {"reason": "invalid_or_failed_tool"})
             raise
         except OSError as exc:
