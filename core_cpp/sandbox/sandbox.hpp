@@ -9,7 +9,8 @@ public:
     virtual std::string execute(
         const std::vector<std::string>& cmd,
         int timeout_sec,
-        long max_mem_mb
+        long max_mem_mb,
+        const std::string& input_data = ""
     ) = 0;
 };
 
@@ -18,6 +19,7 @@ public:
     std::string execute(
         const std::vector<std::string>& cmd,
         int timeout_sec,
-        long max_mem_mb
+        long max_mem_mb,
+        const std::string& input_data = ""
     ) override;
 };

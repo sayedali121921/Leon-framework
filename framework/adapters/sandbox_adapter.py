@@ -23,7 +23,7 @@ class ToolExecutionError(RuntimeError):
 
 class ToolSandbox(ABC):
     @abstractmethod
-    def execute(self, cmd: Sequence[str], timeout: int = 10, max_mem_mb: int = 256) -> str:
+    def execute(self, cmd: Sequence[str], timeout: int = 10, max_mem_mb: int = 256, input_data: str | None = None) -> str:
         """Run an argv command through the sandbox and return standard output."""
 
 
@@ -47,7 +47,7 @@ class PythonFallbackSandbox(ToolSandbox):
             raise SandboxViolation("timeout must be positive and max_mem_mb must be at least 16")
         return list(cmd)
 
-    def execute(self, cmd: Sequence[str], timeout: int = 10, max_mem_mb: int = 256) -> str:
+    def execute(self, cmd: Sequence[str], timeout: int = 10, max_mem_mb: int = 256, input_data: str | None = None) -> str:
         argv = self._validate(cmd, timeout, max_mem_mb)
         started = perf_counter()
         try:
@@ -61,7 +61,7 @@ class PythonFallbackSandbox(ToolSandbox):
                     resource.setrlimit(resource.RLIMIT_CPU, (timeout, timeout))
 
                 kwargs["preexec_fn"] = apply_limits
-            result = subprocess.run(argv, **kwargs)  # The only Python process launch point.
+            result = subprocess.run(argv, input=input_data, **kwargs)  # The only Python process launch point.
             if result.returncode != 0:
                 raise ToolExecutionError(f"tool exited with status {result.returncode}")
             self._log("ok", argv, started, {"backend": "python_fallback", "posix_limits": os.name == "posix"})
@@ -97,11 +97,11 @@ class NativeRlimitSandbox(ToolSandbox):
         self._native = cyber_core.RlimitSandbox()
         self.logger = logger
 
-    def execute(self, cmd: Sequence[str], timeout: int = 10, max_mem_mb: int = 256) -> str:
+    def execute(self, cmd: Sequence[str], timeout: int = 10, max_mem_mb: int = 256, input_data: str | None = None) -> str:
         argv = PythonFallbackSandbox._validate(cmd, timeout, max_mem_mb)
         started = perf_counter()
         try:
-            output = self._native.execute(argv, timeout, max_mem_mb)
+            output = self._native.execute(argv, timeout, max_mem_mb, input_data or "")
         except Exception as exc:
             if self.logger:
                 self.logger.log(

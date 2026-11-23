@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import sys
 from pathlib import Path
 from typing import Any
 
@@ -38,10 +39,9 @@ def run(tool: str, payload: dict[str, Any], input_root: Path = Path("data/inputs
 def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--tool", required=True)
-    parser.add_argument("--payload", required=True)
     parser.add_argument("--input-root", type=Path, default=Path("data/inputs"))
     arguments = parser.parse_args()
-    print(json.dumps(run(arguments.tool, json.loads(arguments.payload), arguments.input_root), sort_keys=True))
+    print(json.dumps(run(arguments.tool, json.load(sys.stdin), arguments.input_root), sort_keys=True))
 
 
 if __name__ == "__main__":

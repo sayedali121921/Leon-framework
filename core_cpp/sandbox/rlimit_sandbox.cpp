@@ -31,7 +31,8 @@ void set_limits(int timeout_sec, long max_mem_mb) {
 std::string RlimitSandbox::execute(
     const std::vector<std::string>& cmd,
     int timeout_sec,
-    long max_mem_mb
+    long max_mem_mb,
+    const std::string& input_data
 ) {
     if (cmd.empty() || timeout_sec < 1 || max_mem_mb < 16) {
         throw std::invalid_argument("invalid sandbox command or limits");
@@ -41,15 +42,28 @@ std::string RlimitSandbox::execute(
     if (pipe(pipe_fd) != 0) {
         throw std::runtime_error("unable to create sandbox output pipe");
     }
+    int input_pipe[2];
+    if (pipe(input_pipe) != 0) {
+        close(pipe_fd[0]);
+        close(pipe_fd[1]);
+        throw std::runtime_error("unable to create sandbox input pipe");
+    }
 
     const pid_t child = fork();
     if (child < 0) {
         close(pipe_fd[0]);
         close(pipe_fd[1]);
+        close(input_pipe[0]);
+        close(input_pipe[1]);
         throw std::runtime_error("unable to fork sandbox child");
     }
     if (child == 0) {
         close(pipe_fd[0]);
+        close(input_pipe[1]);
+        if (dup2(input_pipe[0], STDIN_FILENO) < 0) {
+            _exit(126);
+        }
+        close(input_pipe[0]);
         if (dup2(pipe_fd[1], STDOUT_FILENO) < 0) {
             _exit(126);
         }
@@ -66,6 +80,20 @@ std::string RlimitSandbox::execute(
     }
 
     close(pipe_fd[1]);
+    close(input_pipe[0]);
+    std::size_t input_offset = 0;
+    while (input_offset < input_data.size()) {
+        const ssize_t count = write(input_pipe[1], input_data.data() + input_offset, input_data.size() - input_offset);
+        if (count <= 0) {
+            close(input_pipe[1]);
+            kill(child, SIGKILL);
+            waitpid(child, nullptr, 0);
+            close(pipe_fd[0]);
+            throw std::runtime_error("unable to write sandbox input");
+        }
+        input_offset += static_cast<std::size_t>(count);
+    }
+    close(input_pipe[1]);
     const int existing_flags = fcntl(pipe_fd[0], F_GETFL, 0);
     if (existing_flags >= 0) {
         fcntl(pipe_fd[0], F_SETFL, existing_flags | O_NONBLOCK);
@@ -120,7 +148,8 @@ std::string RlimitSandbox::execute(
 std::string RlimitSandbox::execute(
     const std::vector<std::string>&,
     int,
-    long
+    long,
+    const std::string&
 ) {
     throw std::runtime_error("native rlimit sandbox is supported only on POSIX hosts");
 }

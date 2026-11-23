@@ -49,13 +49,12 @@ class ToolDispatcher:
                 "framework.tools.worker",
                 "--tool",
                 tool_name,
-                "--payload",
-                encoded,
                 "--input-root",
                 str(self.input_root),
             ],
             timeout=timeout,
             max_mem_mb=max_mem_mb,
+            input_data=encoded,
         )
         parsed = json.loads(output)
         if not isinstance(parsed, dict):
