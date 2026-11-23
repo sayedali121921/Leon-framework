@@ -58,11 +58,12 @@ def refresh_chroma_snapshot(
     try:
         if documents:
             target.add(ids=ids, documents=documents, metadatas=metadata)
-    except Exception:
+    except Exception as exc:
         try:
             client.delete_collection(collection_version)
-        finally:
-            raise
+        except Exception as cleanup_error:
+            exc.add_note(f"cleanup also failed: {type(cleanup_error).__name__}")
+        raise
     manifest = {
         "version": version,
         "refreshed_at": datetime.now(UTC).isoformat(),
@@ -79,12 +80,13 @@ def refresh_chroma_snapshot(
             handle.flush()
             os.fsync(handle.fileno())
         os.replace(temporary_manifest, manifest_path)
-    except Exception:
+    except Exception as exc:
         temporary_manifest.unlink(missing_ok=True)
         try:
             client.delete_collection(collection_version)
-        finally:
-            raise
+        except Exception as cleanup_error:
+            exc.add_note(f"cleanup also failed: {type(cleanup_error).__name__}")
+        raise
     if logger:
         logger.log("rag_refresh", "ok", {"collection": collection, "path": str(destination), **manifest})
     return manifest
