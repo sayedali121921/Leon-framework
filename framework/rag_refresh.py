@@ -51,7 +51,7 @@ def refresh_chroma_snapshot(
     try:
         import chromadb
     except ImportError as exc:
-        raise RuntimeError("refresh requires `pip install .[rag]") from exc
+        raise RuntimeError("refresh requires `pip install .[rag]`") from exc
     destination.mkdir(parents=True, exist_ok=True)
     client = chromadb.PersistentClient(path=str(destination))
     collection_version = f"{collection[:40].strip('-_') or 'snapshot'}_{uuid4().hex[:12]}"
