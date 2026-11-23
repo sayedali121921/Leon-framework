@@ -10,6 +10,7 @@ from typing import Any
 from uuid import uuid4
 
 from framework.orchestrator import EventLogger
+from framework.adapters.local_embeddings import LocalHashEmbedding
 
 
 def load_jsonl_documents(source_file: str | Path) -> tuple[list[str], list[str], list[dict[str, Any]]]:
@@ -54,7 +55,11 @@ def refresh_chroma_snapshot(
         raise RuntimeError("refresh requires `pip install .[rag]`") from exc
     client = chromadb.PersistentClient(path=str(destination))
     collection_version = f"{collection[:40].strip('-_') or 'snapshot'}_{uuid4().hex[:12]}"
-    target = client.create_collection(collection_version)
+    target = client.create_collection(
+        collection_version,
+        embedding_function=LocalHashEmbedding(),
+        metadata={"hnsw:space": "cosine"},
+    )
     try:
         if documents:
             target.add(ids=ids, documents=documents, metadatas=metadata)
@@ -69,6 +74,7 @@ def refresh_chroma_snapshot(
         "refreshed_at": datetime.now(UTC).isoformat(),
         "record_count": len(documents),
         "collection": collection_version,
+        "embedding": LocalHashEmbedding().name(),
         "source_file": str(Path(source_file)),
     }
     manifest_path = destination / "snapshot.json"

@@ -6,6 +6,8 @@ import json
 from abc import ABC, abstractmethod
 from pathlib import Path
 
+from framework.adapters.local_embeddings import LocalHashEmbedding
+
 
 class RAGError(RuntimeError):
     """A local vector-store or snapshot metadata error."""
@@ -42,11 +44,15 @@ class ChromaRAG(RAGSource):
             raise RAGError("Chroma support requires `pip install .[rag]`") from exc
         self._client = chromadb.PersistentClient(path=str(self.persist_dir))
         manifest = self._snapshot_manifest()
+        if manifest.get("embedding") != LocalHashEmbedding().name():
+            raise RAGError("snapshot embedding is unspecified or incompatible; rebuild it with cyber-agent rag-refresh")
         self._active_manifest = manifest
         self.active_collection_name = str(manifest.get("collection", collection_name))
         # Query execution must not create or mutate collections.
         try:
-            self.collection = self._client.get_collection(self.active_collection_name)
+            self.collection = self._client.get_collection(
+                self.active_collection_name, embedding_function=LocalHashEmbedding()
+            )
         except Exception as exc:
             raise RAGError(f"local collection {self.active_collection_name!r} is unavailable") from exc
 
