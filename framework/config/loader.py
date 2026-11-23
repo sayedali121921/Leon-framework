@@ -117,6 +117,18 @@ def load_config(config_dir: str | Path, profile: str = "local") -> AppConfig:
     models = raw.get("models", {})
     if not models or not isinstance(models, dict):
         raise ConfigError("models must define at least an orchestrator model")
+    raw_sources = raw.get("rag_sources", {})
+    if not isinstance(raw_sources, dict):
+        raise ConfigError("rag_sources must be a mapping")
+    for name, entry in raw_sources.items():
+        if not isinstance(entry, dict) or not isinstance(entry.get("path"), str) or not entry["path"].strip():
+            raise ConfigError(f"RAG source {name} requires a non-empty path")
+    raw_agents = raw.get("agents", {})
+    if not isinstance(raw_agents, dict):
+        raise ConfigError("agents must be a mapping")
+    for name, entry in raw_agents.items():
+        if not isinstance(entry, dict) or not isinstance(entry.get("model"), str) or not entry["model"].strip():
+            raise ConfigError(f"agent {name} requires a model alias")
     sources = {
         name: RAGConfig(
             name=name,
@@ -124,7 +136,7 @@ def load_config(config_dir: str | Path, profile: str = "local") -> AppConfig:
             path=(Path(entry["path"]) if Path(entry["path"]).is_absolute() else project_root / entry["path"]),
             collection=entry.get("collection", name),
         )
-        for name, entry in raw.get("rag_sources", {}).items()
+        for name, entry in raw_sources.items()
     }
     agents = {
         name: AgentConfig(
@@ -133,7 +145,7 @@ def load_config(config_dir: str | Path, profile: str = "local") -> AppConfig:
             rag=entry.get("rag"),
             tools=tuple(entry.get("tools", [])),
         )
-        for name, entry in raw.get("agents", {}).items()
+        for name, entry in raw_agents.items()
     }
     config = AppConfig(
         models={str(k): str(v) for k, v in models.items()},
