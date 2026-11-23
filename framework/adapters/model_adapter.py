@@ -63,6 +63,8 @@ class OllamaBackend(ModelBackend):
         except Exception as exc:  # Backend-specific exceptions are normalized here.
             raise ModelBackendError(f"Ollama generation failed for {self.model_name}: {exc}") from exc
         message = response.get("message") if isinstance(response, Mapping) else getattr(response, "message", None)
+        if not isinstance(message, Mapping) and callable(getattr(message, "model_dump", None)):
+            message = message.model_dump()
         if not isinstance(message, Mapping) or "content" not in message:
             raise ModelBackendError("Ollama returned no message content")
         return dict(message)
@@ -73,7 +75,12 @@ class OllamaBackend(ModelBackend):
         except Exception as exc:
             raise ModelBackendError(f"unable to query Ollama state: {exc}") from exc
         models = response.get("models", []) if isinstance(response, Mapping) else getattr(response, "models", [])
-        return [dict(item) if isinstance(item, Mapping) else {"name": str(item)} for item in models]
+        return [
+            dict(item) if isinstance(item, Mapping)
+            else item.model_dump() if callable(getattr(item, "model_dump", None))
+            else {"name": str(item)}
+            for item in models
+        ]
 
 
 class StaticBackend(ModelBackend):
@@ -92,4 +99,3 @@ class StaticBackend(ModelBackend):
     ) -> dict[str, Any]:
         self.calls.append({"prompt": prompt, "system": system, "tools": tools or [], "keep_alive": keep_alive})
         return {"content": self.response} if isinstance(self.response, str) else dict(self.response)
-
