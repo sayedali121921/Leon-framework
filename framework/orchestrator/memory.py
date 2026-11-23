@@ -14,6 +14,10 @@ from typing import Any
 TASK_STATUSES = frozenset({"queued", "running", "completed", "error"})
 
 
+class DuplicateTaskError(ValueError):
+    """A task identifier is already present in the store."""
+
+
 class TaskStore:
     def __init__(self, database_path: str | Path) -> None:
         self.database_path = Path(database_path)
@@ -29,8 +33,11 @@ class TaskStore:
 
     def create(self, task_id: str) -> None:
         timestamp = datetime.now(UTC).isoformat()
-        with self._lock, closing(sqlite3.connect(self.database_path)) as connection, connection:
-            connection.execute("INSERT INTO tasks VALUES (?, ?, ?, ?, NULL)", (task_id, timestamp, timestamp, "queued"))
+        try:
+            with self._lock, closing(sqlite3.connect(self.database_path)) as connection, connection:
+                connection.execute("INSERT INTO tasks VALUES (?, ?, ?, ?, NULL)", (task_id, timestamp, timestamp, "queued"))
+        except sqlite3.IntegrityError as exc:
+            raise DuplicateTaskError(f"task ID already exists: {task_id}") from exc
 
     def update(self, task_id: str, status: str, result: dict[str, Any] | None = None) -> None:
         if status not in TASK_STATUSES:
