@@ -1,6 +1,8 @@
 [
   {
     "input": "Review code that builds a SQL query with untrusted string concatenation.",
-    "expected_keywords": ["sql"]
+    "expected_keywords": [
+      "parameterized"
+    ]
   }
 ]

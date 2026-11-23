@@ -1,6 +1,8 @@
 [
   {
     "input": "Write a concise report for a public HTTPS service with an outdated component.",
-    "expected_keywords": ["report"]
+    "expected_keywords": [
+      "findings"
+    ]
   }
 ]
