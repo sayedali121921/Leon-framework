@@ -7,7 +7,7 @@ def main() -> None:
     try:
         import streamlit as st
     except ImportError as exc:
-        raise RuntimeError("UI support requires `pip install .[ui]") from exc
+        raise RuntimeError("UI support requires `pip install .[ui]`") from exc
 
     from framework.bootstrap import build_orchestrator
     from framework.config import load_config
