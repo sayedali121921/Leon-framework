@@ -110,7 +110,7 @@ def create_app(
             result = {"status": "error", "response": "", "error": "internal processing error"}
         task_store.update(task_id, "completed" if result["status"] != "error" else "error", result)
 
-    @app.post("/task")
+    @app.post("/task", status_code=202)
     def submit_task(request: TaskRequest, background_tasks: BackgroundTasks, _: None = Depends(verify_token)) -> dict[str, Any]:
         if request.agent and request.pipeline:
             raise HTTPException(status_code=422, detail="agent and pipeline cannot be requested together")
