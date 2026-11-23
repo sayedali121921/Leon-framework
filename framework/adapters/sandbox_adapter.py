@@ -51,7 +51,11 @@ class PythonFallbackSandbox(ToolSandbox):
         argv = self._validate(cmd, timeout, max_mem_mb)
         started = perf_counter()
         try:
-            kwargs: dict[str, object] = {"capture_output": True, "text": True, "timeout": timeout, "shell": False}
+            environment = {
+                key: value for key in ("PATH", "SYSTEMROOT", "WINDIR", "TEMP", "TMP", "PATHEXT", "COMSPEC", "LANG", "LC_ALL")
+                if (value := os.environ.get(key)) is not None
+            }
+            kwargs: dict[str, object] = {"capture_output": True, "text": True, "timeout": timeout, "shell": False, "env": environment}
             result = subprocess.run(argv, input=input_data, **kwargs)  # The only Python process launch point.
             if result.returncode != 0:
                 raise ToolExecutionError(f"tool exited with status {result.returncode}")
