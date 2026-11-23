@@ -11,6 +11,13 @@ class RAGError(RuntimeError):
     """A local vector-store or snapshot metadata error."""
 
 
+def _relevant_documents(query: str, documents: list[str]) -> list[str]:
+    terms = {term.strip(".,:;()[]{}") for term in query.casefold().split() if len(term) >= 3}
+    if not terms:
+        return []
+    return [document for document in documents if terms.intersection(document.casefold().split())]
+
+
 class RAGSource(ABC):
     @abstractmethod
     def query(self, text: str, k: int = 5) -> list[str]:
@@ -53,7 +60,7 @@ class ChromaRAG(RAGSource):
             documents = results.get("documents", [[]])[0]
         except Exception as exc:
             raise RAGError(f"local Chroma query failed: {exc}") from exc
-        return [str(document) for document in documents if document is not None]
+        return _relevant_documents(text, [str(document) for document in documents if document is not None])
 
     def snapshot_info(self) -> dict[str, object]:
         manifest = self._active_manifest
@@ -89,7 +96,7 @@ class InMemoryRAG(RAGSource):
     def query(self, text: str, k: int = 5) -> list[str]:
         query_terms = set(text.lower().split())
         ranked = sorted(self.documents, key=lambda doc: len(query_terms & set(doc.lower().split())), reverse=True)
-        return ranked[:k]
+        return [doc for doc in ranked if query_terms & set(doc.lower().split())][:k]
 
     def snapshot_info(self) -> dict[str, object]:
         return {"backend": "memory", "version": self.version, "record_count": len(self.documents)}
