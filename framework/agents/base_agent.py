@@ -162,6 +162,8 @@ class Agent:
             return task
         opening = "\n\n--- BEGIN UNTRUSTED DATA ---\n"
         closing = "\n--- END UNTRUSTED DATA ---"
+        context = context.replace("--- BEGIN UNTRUSTED DATA ---", "[escaped untrusted-data boundary]")
+        context = context.replace("--- END UNTRUSTED DATA ---", "[escaped untrusted-data boundary]")
         remaining = MAX_PROMPT_CHARS - len(task) - len(opening) - len(closing)
         if remaining <= 0:
             return task
