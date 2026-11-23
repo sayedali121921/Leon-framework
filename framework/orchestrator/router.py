@@ -13,7 +13,7 @@ if TYPE_CHECKING:
 
 
 ROUTER_SYSTEM = """You are a routing classifier. Choose the best specialist for the user query.
-Return only a JSON object with this shape: {"agent": "agent_name", "confidence": 0.0}.
+Return only a JSON object with this shape: {{"agent": "agent_name", "confidence": 0.0}}.
 Use a confidence from 0.0 to 1.0 to report how certain the selected agent is.
 Available agents: {agent_list}. Use "general" when no specialist clearly fits."""
 
