@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import hashlib
 import sqlite3
 import threading
 from contextlib import closing
@@ -23,6 +24,8 @@ class Event:
     detail: dict[str, Any]
     latency_ms: int
     task_id: str | None = None
+    previous_hash: str = ""
+    event_hash: str = ""
 
 
 class EventLogger:
@@ -48,11 +51,41 @@ class EventLogger:
                     status TEXT NOT NULL,
                     detail_json TEXT NOT NULL,
                     latency_ms INTEGER NOT NULL,
-                    task_id TEXT
+                    task_id TEXT,
+                    previous_hash TEXT NOT NULL DEFAULT '',
+                    event_hash TEXT NOT NULL DEFAULT ''
                 )
                 """
             )
             connection.execute("CREATE INDEX IF NOT EXISTS idx_events_task_id ON events(task_id)")
+            columns = {row[1] for row in connection.execute("PRAGMA table_info(events)")}
+            if "previous_hash" not in columns:
+                connection.execute("ALTER TABLE events ADD COLUMN previous_hash TEXT NOT NULL DEFAULT ''")
+            if "event_hash" not in columns:
+                connection.execute("ALTER TABLE events ADD COLUMN event_hash TEXT NOT NULL DEFAULT ''")
+            previous_hash = "0" * 64
+            rows = connection.execute(
+                "SELECT id, timestamp, component, status, detail_json, latency_ms, task_id, event_hash FROM events ORDER BY id"
+            ).fetchall()
+            for row in rows:
+                event_data = {
+                    "timestamp": row[1], "component": row[2], "status": row[3],
+                    "detail": json.loads(row[4]), "latency_ms": row[5], "task_id": row[6],
+                }
+                digest = row[7] or self._digest(previous_hash, event_data)
+                if not row[7]:
+                    connection.execute(
+                        "UPDATE events SET previous_hash = ?, event_hash = ? WHERE id = ?",
+                        (previous_hash, digest, row[0]),
+                    )
+                previous_hash = digest
+            connection.execute("CREATE TRIGGER IF NOT EXISTS events_no_update BEFORE UPDATE ON events BEGIN SELECT RAISE(ABORT, 'events are append-only'); END")
+            connection.execute("CREATE TRIGGER IF NOT EXISTS events_no_delete BEFORE DELETE ON events BEGIN SELECT RAISE(ABORT, 'events are append-only'); END")
+
+    @staticmethod
+    def _digest(previous_hash: str, event_data: dict[str, Any]) -> str:
+        canonical = json.dumps(event_data, sort_keys=True, separators=(",", ":"))
+        return hashlib.sha256((previous_hash + canonical).encode("utf-8")).hexdigest()
 
     def log(
         self,
@@ -73,16 +106,24 @@ class EventLogger:
             task_id=task_id,
         )
         with self._lock, closing(self._connect()) as connection, connection:
+            row = connection.execute("SELECT event_hash FROM events ORDER BY id DESC LIMIT 1").fetchone()
+            previous_hash = row[0] if row and row[0] else "0" * 64
+            event_data = {
+                "timestamp": event.timestamp, "component": event.component, "status": event.status,
+                "detail": event.detail, "latency_ms": event.latency_ms, "task_id": event.task_id,
+            }
+            digest = self._digest(previous_hash, event_data)
+            event = Event(**event_data, previous_hash=previous_hash, event_hash=digest)
             connection.execute(
-                "INSERT INTO events(timestamp, component, status, detail_json, latency_ms, task_id) VALUES (?, ?, ?, ?, ?, ?)",
-                (event.timestamp, event.component, event.status, json.dumps(event.detail, sort_keys=True), event.latency_ms, event.task_id),
+                "INSERT INTO events(timestamp, component, status, detail_json, latency_ms, task_id, previous_hash, event_hash) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                (event.timestamp, event.component, event.status, json.dumps(event.detail, sort_keys=True), event.latency_ms, event.task_id, previous_hash, digest),
             )
         return event
 
     def recent(self, limit: int = 100, task_id: str | None = None) -> list[Event]:
         if limit < 1 or limit > 10_000:
             raise ValueError("limit must be between 1 and 10000")
-        sql = "SELECT timestamp, component, status, detail_json, latency_ms, task_id FROM events"
+        sql = "SELECT timestamp, component, status, detail_json, latency_ms, task_id, previous_hash, event_hash FROM events"
         values: tuple[Any, ...] = ()
         if task_id is not None:
             sql += " WHERE task_id = ?"
@@ -92,7 +133,7 @@ class EventLogger:
         with closing(self._connect()) as connection:
             rows = connection.execute(sql, values).fetchall()
         return [
-            Event(timestamp=row[0], component=row[1], status=row[2], detail=json.loads(row[3]), latency_ms=row[4], task_id=row[5])
+            Event(timestamp=row[0], component=row[1], status=row[2], detail=json.loads(row[3]), latency_ms=row[4], task_id=row[5], previous_hash=row[6], event_hash=row[7])
             for row in rows
         ]
 
