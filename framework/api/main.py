@@ -61,7 +61,7 @@ def create_app(
 ):
     """Create an API that requires an environment-supplied static token in v1."""
     try:
-        from fastapi import Depends, FastAPI, Header, HTTPException, Request
+        from fastapi import BackgroundTasks, Depends, FastAPI, Header, HTTPException, Request
         from pydantic import BaseModel, Field
         from starlette.responses import JSONResponse
     except ImportError as exc:
@@ -92,39 +92,36 @@ def create_app(
         if x_token is None or not secrets.compare_digest(x_token.encode("utf-8"), token.encode("utf-8")):
             raise HTTPException(status_code=401, detail="invalid token")
 
-    @app.post("/task")
-    def submit_task(request: TaskRequest, _: None = Depends(verify_token)) -> dict[str, Any]:
-        task_id = str(uuid.uuid4())
-        task_store.create(task_id)
+    def execute_task(task_id: str, request: TaskRequest) -> None:
         task_store.update(task_id, "running")
         try:
-            if request.agent and request.pipeline:
-                raise HTTPException(status_code=422, detail="agent and pipeline cannot be requested together")
             if request.pipeline:
-                stages = configured_pipelines.get(request.pipeline)
-                if stages is None:
-                    raise HTTPException(status_code=404, detail="unknown pipeline")
-                steps = orchestrator.pipeline(request.task, stages, task_id)
+                steps = orchestrator.pipeline(request.task, configured_pipelines[request.pipeline], task_id)
                 result = {**steps[-1], "pipeline": request.pipeline, "steps": steps}
             else:
                 result = orchestrator.dispatch(request.task, request.agent, task_id) if request.agent else orchestrator.dispatch_auto(request.task, task_id)
         except UnknownAgent:
-            task_store.update(task_id, "error", {"status": "error", "error": "unknown_agent"})
-            raise HTTPException(status_code=404, detail="unknown agent") from None
-        except HTTPException:
-            task_store.update(task_id, "error", {"status": "error", "error": "invalid_request"})
-            raise
+            result = {"status": "error", "response": "", "error": "unknown_agent"}
         except Exception as exc:
             if orchestrator.logger:
                 orchestrator.logger.log(
-                    "api",
-                    "error",
-                    {"error_type": type(exc).__name__, "detail": str(exc)},
-                    task_id=task_id,
+                    "api", "error", {"error_type": type(exc).__name__}, task_id=task_id,
                 )
             result = {"status": "error", "response": "", "error": "internal processing error"}
         task_store.update(task_id, "completed" if result["status"] != "error" else "error", result)
-        return {"task_id": task_id, **result}
+
+    @app.post("/task")
+    def submit_task(request: TaskRequest, background_tasks: BackgroundTasks, _: None = Depends(verify_token)) -> dict[str, Any]:
+        if request.agent and request.pipeline:
+            raise HTTPException(status_code=422, detail="agent and pipeline cannot be requested together")
+        if request.pipeline and request.pipeline not in configured_pipelines:
+            raise HTTPException(status_code=404, detail="unknown pipeline")
+        if request.agent and request.agent not in orchestrator.agents:
+            raise HTTPException(status_code=404, detail="unknown agent")
+        task_id = str(uuid.uuid4())
+        task_store.create(task_id)
+        background_tasks.add_task(execute_task, task_id, request)
+        return {"task_id": task_id, "status": "queued"}
 
     @app.get("/task/{task_id}/status")
     def task_status(task_id: str, _: None = Depends(verify_token)) -> dict[str, Any]:
