@@ -47,7 +47,8 @@ def eval_agent(agent: Agent, test_cases: list[dict[str, Any]], logger: EventLogg
             passed += 1
     score = EvalScore(agent.name, passed, len(test_cases))
     if logger:
-        logger.log("eval", "ok", {"agent": agent.name, "score": score.score})
+        status = "ok" if score.total > 0 and score.passed == score.total else "error"
+        logger.log("eval", status, {"agent": agent.name, "score": score.score})
     return score
 
 
