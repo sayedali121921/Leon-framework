@@ -36,10 +36,14 @@ def parse_nmap_xml(xml_text: str) -> dict[str, Any]:
         address = next((item.attrib.get("addr") for item in host.findall("address") if item.attrib.get("addr")), None)
         ports = []
         for port in host.findall("./ports/port"):
+            try:
+                port_number = int(port.attrib["portid"])
+            except (KeyError, ValueError) as exc:
+                raise ParseError("nmap port requires a numeric portid") from exc
             state = port.find("state")
             service = port.find("service")
             ports.append({
-                "port": int(port.attrib["portid"]),
+                "port": port_number,
                 "protocol": port.attrib.get("protocol", "tcp"),
                 "state": state.attrib.get("state", "unknown") if state is not None else "unknown",
                 "service": service.attrib.get("name", "unknown") if service is not None else "unknown",
