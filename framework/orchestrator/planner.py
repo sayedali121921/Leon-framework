@@ -50,13 +50,16 @@ class Orchestrator:
             self._log("error", {"pipeline": list(agent_sequence), "unknown_agents": sorted(unknown)}, task_id)
             raise UnknownAgent(", ".join(sorted(unknown)))
         results: list[dict[str, Any]] = []
-        current_input = task
+        prior_outputs: list[str] = []
         for name in agent_sequence:
+            current_input = task
+            if prior_outputs:
+                current_input += "\n\nPrior pipeline findings:\n" + "\n\n".join(prior_outputs)
             output = self.dispatch(current_input, name, task_id=task_id)
             results.append(output)
             if output["status"] != "ok":
                 break
-            current_input = output["response"]
+            prior_outputs.append(f"{output['agent']}:\n{output['response']}")
         self._log(
             results[-1]["status"] if results else "error",
             {"pipeline": list(agent_sequence), "completed_agents": [result["agent"] for result in results]},
