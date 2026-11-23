@@ -35,6 +35,7 @@ class ChromaRAG(RAGSource):
             raise RAGError("Chroma support requires `pip install .[rag]`") from exc
         self._client = chromadb.PersistentClient(path=str(self.persist_dir))
         manifest = self._snapshot_manifest()
+        self._active_manifest = manifest
         self.active_collection_name = str(manifest.get("collection", collection_name))
         # Query execution must not create or mutate collections.
         try:
@@ -55,7 +56,7 @@ class ChromaRAG(RAGSource):
         return [str(document) for document in documents if document is not None]
 
     def snapshot_info(self) -> dict[str, object]:
-        manifest = self._snapshot_manifest()
+        manifest = self._active_manifest
         info: dict[str, object] = {
             "backend": "chroma",
             "collection": self.active_collection_name,
