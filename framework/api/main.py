@@ -61,7 +61,7 @@ def create_app(
 ):
     """Create an API that requires an environment-supplied static token in v1."""
     try:
-        from fastapi import FastAPI, Header, HTTPException, Request
+        from fastapi import Depends, FastAPI, Header, HTTPException, Request
         from pydantic import BaseModel, Field
         from starlette.responses import JSONResponse
     except ImportError as exc:
@@ -89,12 +89,11 @@ def create_app(
             return await call_next(request)
 
     def verify_token(x_token: Annotated[str | None, Header()] = None) -> None:
-        if x_token is None or not secrets.compare_digest(x_token, token):
+        if x_token is None or not secrets.compare_digest(x_token.encode("utf-8"), token.encode("utf-8")):
             raise HTTPException(status_code=401, detail="invalid token")
 
     @app.post("/task")
-    def submit_task(request: TaskRequest, x_token: Annotated[str | None, Header()] = None) -> dict[str, Any]:
-        verify_token(x_token)
+    def submit_task(request: TaskRequest, _: None = Depends(verify_token)) -> dict[str, Any]:
         task_id = str(uuid.uuid4())
         task_store.create(task_id)
         task_store.update(task_id, "running")
@@ -128,8 +127,7 @@ def create_app(
         return {"task_id": task_id, **result}
 
     @app.get("/task/{task_id}/status")
-    def task_status(task_id: str, x_token: Annotated[str | None, Header()] = None) -> dict[str, Any]:
-        verify_token(x_token)
+    def task_status(task_id: str, _: None = Depends(verify_token)) -> dict[str, Any]:
         try:
             record = task_store.get(task_id)
         except KeyError:
@@ -137,16 +135,14 @@ def create_app(
         return {key: record[key] for key in ("task_id", "created_at", "updated_at", "status")}
 
     @app.get("/task/{task_id}")
-    def task_result(task_id: str, x_token: Annotated[str | None, Header()] = None) -> dict[str, Any]:
-        verify_token(x_token)
+    def task_result(task_id: str, _: None = Depends(verify_token)) -> dict[str, Any]:
         try:
             return task_store.get(task_id)
         except KeyError:
             raise HTTPException(status_code=404, detail="task not found") from None
 
     @app.get("/status")
-    def status(x_token: Annotated[str | None, Header()] = None) -> dict[str, Any]:
-        verify_token(x_token)
+    def status(_: None = Depends(verify_token)) -> dict[str, Any]:
         try:
             loaded_models = orchestrator._router_model.loaded_models() if orchestrator._router_model else []
         except Exception as exc:
