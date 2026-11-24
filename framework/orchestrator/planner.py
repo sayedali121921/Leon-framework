@@ -32,12 +32,18 @@ class Orchestrator:
             raise ValueError(f"agent already registered: {agent.name}")
         self.agents[agent.name] = agent
 
-    def dispatch(self, task: str, agent_name: str, task_id: str | None = None) -> dict[str, Any]:
+    def dispatch(
+        self,
+        task: str,
+        agent_name: str,
+        task_id: str | None = None,
+        allowed_tools: Sequence[str] | None = None,
+    ) -> dict[str, Any]:
         if agent_name not in self.agents:
             self._log("error", {"requested_agent": agent_name, "reason": "unknown_agent"}, task_id)
             raise UnknownAgent(agent_name)
         started = perf_counter()
-        result = self.agents[agent_name].run(task, task_id=task_id)
+        result = self.agents[agent_name].run(task, task_id=task_id, allowed_tools=allowed_tools)
         self._log(result["status"], {"requested_agent": agent_name}, task_id, started)
         return result
 

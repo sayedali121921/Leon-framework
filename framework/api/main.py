@@ -75,6 +75,7 @@ def create_app(
         task: str = Field(min_length=1, max_length=100_000)
         agent: str | None = None
         pipeline: str | None = None
+        tools: list[str] | None = Field(default=None, max_length=32)
 
     app = FastAPI(title="Cyber-Agent Framework", version="0.1.0")
     limiter = SlidingWindowRateLimiter() if rate_limit else None
@@ -99,7 +100,10 @@ def create_app(
                 steps = orchestrator.pipeline(request.task, configured_pipelines[request.pipeline], task_id)
                 result = {**steps[-1], "pipeline": request.pipeline, "steps": steps}
             else:
-                result = orchestrator.dispatch(request.task, request.agent, task_id) if request.agent else orchestrator.dispatch_auto(request.task, task_id)
+                result = (
+                    orchestrator.dispatch(request.task, request.agent, task_id, request.tools)
+                    if request.agent else orchestrator.dispatch_auto(request.task, task_id)
+                )
         except UnknownAgent:
             result = {"status": "error", "response": "", "error": "unknown_agent"}
         except Exception as exc:
@@ -114,10 +118,19 @@ def create_app(
     def submit_task(request: TaskRequest, background_tasks: BackgroundTasks, _: None = Depends(verify_token)) -> dict[str, Any]:
         if request.agent and request.pipeline:
             raise HTTPException(status_code=422, detail="agent and pipeline cannot be requested together")
+        if request.tools is not None and not request.agent:
+            raise HTTPException(status_code=422, detail="tool selection requires a directly selected agent")
         if request.pipeline and request.pipeline not in configured_pipelines:
             raise HTTPException(status_code=404, detail="unknown pipeline")
         if request.agent and request.agent not in orchestrator.agents:
             raise HTTPException(status_code=404, detail="unknown agent")
+        if request.tools is not None:
+            granted_tools = set(orchestrator.agents[request.agent].allowed_tools)
+            if len(request.tools) != len(set(request.tools)):
+                raise HTTPException(status_code=422, detail="tool selection cannot contain duplicates")
+            denied_tools = set(request.tools) - granted_tools
+            if denied_tools:
+                raise HTTPException(status_code=403, detail={"detail": "agent is not configured for selected tools", "tools": sorted(denied_tools)})
         task_id = str(uuid.uuid4())
         task_store.create(task_id)
         background_tasks.add_task(execute_task, task_id, request)
@@ -147,6 +160,7 @@ def create_app(
         return {
             "loaded_models": loaded_models,
             "agents": sorted(orchestrator.agents),
+            "agent_tools": {name: list(agent.allowed_tools) for name, agent in sorted(orchestrator.agents.items())},
             "pipelines": sorted(configured_pipelines),
         }
 

@@ -39,6 +39,13 @@ def main() -> None:
             ["configured", "none", *sorted(config.rag_sources)],
             help="Configured preserves the selected specialist's configured local snapshot.",
         )
+        st.caption("Tool access is limited by the agent's configured grants. Selection here can only remove grants for this run.")
+        selected_tools = tuple(
+            tool for tool in configured_agent.allowed_tools
+            if st.checkbox(tool, value=True, key=f"tool_{choice}_{tool}")
+        )
+    else:
+        selected_tools = ()
     task = st.text_area("Task", placeholder="Paste scan output, a log question, or code to review.")
     if st.button("Run analysis", disabled=not task.strip()):
         with st.spinner("Running the controlled pipeline..."):
@@ -68,7 +75,7 @@ def main() -> None:
                     model=selected_model,
                     rag=selected_rag,
                     sandbox=configured_agent.sandbox,
-                    allowed_tools=configured_agent.allowed_tools,
+                    allowed_tools=selected_tools,
                     tool_dispatcher=configured_agent.tool_dispatcher,
                     logger=configured_agent.logger,
                 )
