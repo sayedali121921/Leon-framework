@@ -7,7 +7,7 @@ from unittest.mock import patch
 from framework.adapters import ModelBackend, PythonFallbackSandbox
 from framework.agents import make_role_agent
 from framework.tools import ToolDispatcher
-from framework.orchestrator import EventLogger
+from framework.orchestrator import EventLogger, TaskStateStore
 
 
 NMAP_XML = """<nmaprun><host><status state="up"/><address addr="10.0.0.7"/>
@@ -41,6 +41,7 @@ class ModelToolCallTests(unittest.TestCase):
             with patch.object(dispatcher, "invoke", return_value=parser_result):
                 result = agent.run("summarize this scan", task_id="tool-task")
             events = logger.recent(task_id="tool-task")
+            state = TaskStateStore(Path(directory) / "events.db").recent("tool-task")
 
         self.assertEqual(result["status"], "ok")
         self.assertEqual(result["response"], "443/tcp is open")
@@ -49,6 +50,8 @@ class ModelToolCallTests(unittest.TestCase):
         tool_event = next(event for event in events if event.component == "tool:parse_nmap")
         self.assertEqual(tool_event.status, "ok")
         self.assertEqual(tool_event.detail["result"]["hosts"][0]["ports"][0]["service"], "https")
+        tool_state = [event for event in state if event["kind"] == "tool_result"]
+        self.assertEqual(tool_state[0]["detail"]["result"]["hosts"][0]["ports"][0]["service"], "https")
 
     def test_duplicate_identical_tool_requests_are_blocked(self) -> None:
         dispatcher = ToolDispatcher(PythonFallbackSandbox())

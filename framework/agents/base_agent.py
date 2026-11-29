@@ -244,14 +244,29 @@ class Agent:
                 raise ValueError("repeated identical tool call blocked")
             seen.add(signature)
             started = perf_counter()
+            state_store = None
+            if task_id and self.logger:
+                from framework.orchestrator.memory import TaskStateStore
+
+                state_store = TaskStateStore(self.logger.database_path)
+                state_store.append(task_id, "tool_call", {"tool": tool_name, "payload": payload})
             try:
                 result = self.tool_dispatcher.invoke(tool_name, payload, capabilities)
+                if state_store:
+                    state_store.append(task_id, "tool_result", {"tool": tool_name, "result": result})
                 self._log_tool_event(tool_name, "ok", {"result": result}, started, task_id)
                 results.append({"tool": tool_name, "result": result})
             except ToolAccessDenied:
+                if state_store:
+                    state_store.append(task_id, "tool_result", {"tool": tool_name, "error": "tool_not_allowed"})
                 self._log_tool_event(tool_name, "sandbox_violation", {"failure_class": "tool_not_allowed"}, started, task_id)
                 results.append({"tool": tool_name, "error": "tool is unknown or not available to this agent"})
             except Exception as exc:
+                if state_store:
+                    state_store.append(task_id, "tool_result", {
+                        "tool": tool_name, "error": str(exc),
+                        "failure_class": self._classify_tool_failure(exc),
+                    })
                 self._log_tool_event(tool_name, "error", {"failure_class": self._classify_tool_failure(exc)}, started, task_id)
                 raise
         return "\n".join(
