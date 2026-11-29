@@ -1,0 +1,58 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Cyber-Agent Framework</title><link rel="stylesheet" href="/assets/style.css">
+</head>
+<body>
+  <section id="setup" class="setup hidden" aria-live="polite">
+    <div class="setup-card">
+      <div class="eyebrow">FIRST RUN · SYSTEM CHECK</div>
+      <h1>Preparing your workspace</h1>
+      <p class="muted">We check this computer before starting. Available components pass quietly; missing items explain what to do next.</p>
+      <div id="check-list" class="checks"><p>Checking system…</p></div>
+      <p id="setup-progress" class="muted"></p>
+      <div class="setup-actions">
+        <button id="recheck" class="quiet">Re-check system</button>
+        <button id="reduced" class="quiet hidden">Continue anyway, with reduced functionality</button>
+        <button id="continue" class="primary" disabled>Continue</button>
+      </div>
+      <details><summary>Advanced details</summary><pre id="setup-details"></pre></details>
+    </div>
+  </section>
+
+  <div id="app" class="shell hidden">
+    <header class="topbar">
+      <div><div class="eyebrow">LOCAL CONTROL CENTER</div><h1>Cyber-Agent Framework</h1></div>
+      <div class="header-status"><span id="safe-pill" class="pill">Safe Mode on</span><span id="connection" class="connection">Connecting…</span><button id="safe-toggle" class="quiet">Change Safe Mode</button><button id="settings-recheck" class="quiet">Re-check system</button></div>
+    </header>
+    <div id="degraded-banner" class="banner warning hidden">Search is using reduced hash embeddings. Retrieval quality may be lower. Re-check the system to restore Nomic embeddings.</div>
+    <main class="layout">
+      <aside class="sidebar"><div class="section-head"><h2>Session history</h2><button id="refresh-history" class="quiet">Refresh</button></div><div id="history" class="history"></div></aside>
+      <section class="work-area">
+        <div class="metrics">
+          <div class="metric"><span>Active agent</span><strong id="active-agent">Idle</strong></div>
+          <div class="metric"><span>RAM</span><strong id="ram">Unavailable</strong><div class="meter"><i id="ram-meter"></i></div></div>
+          <div class="metric"><span>GPU memory</span><strong id="vram">Unavailable</strong><div class="meter"><i id="vram-meter"></i></div></div>
+          <div class="metric"><span>Running tasks</span><strong id="elapsed">0</strong></div>
+        </div>
+        <section class="panel composer">
+          <h2>Start a task</h2>
+          <label for="target">Target or scope <span class="required">Required</span></label>
+          <input id="target" maxlength="2048" placeholder="Example: lab.local or 192.0.2.10">
+          <label for="preset">Preset</label>
+          <select id="preset"><option value="">General task</option><option value="web">Web</option><option value="crypto">Crypto</option><option value="pwn">Pwn</option><option value="forensics">Forensics</option></select>
+          <label for="task">Task description</label>
+          <textarea id="task" rows="3" placeholder="Describe what you want analyzed"></textarea>
+          <div class="form-actions"><span id="form-error" class="error"></span><button id="submit" class="primary">Submit task</button></div>
+        </section>
+        <section class="panel live-panel"><div class="section-head"><h2>Live activity</h2><span id="stream-state" class="muted">Connecting…</span></div><div id="logs" class="logs" aria-live="polite"></div></section>
+      </section>
+    </main>
+  </div>
+  <div id="approval" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="approval-title">
+    <section class="modal"><div class="eyebrow">ACTION NEEDS REVIEW</div><h2 id="approval-title">Approval required</h2><p id="approval-text"></p><div id="approval-risk" class="risk"></div><div class="form-actions"><button id="reject" class="quiet">Reject</button><button id="approve" class="primary">Approve</button></div></section>
+  </div>
+  <script src="/assets/app.js"></script>
+</body>
+</html>

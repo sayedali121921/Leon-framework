@@ -1,27 +1,51 @@
-import sys
-import types
+import tempfile
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
-from ui.launcher import main
+from framework.interface.connection import APIConnection
+from ui.launcher import SetupBridge, main
 
 
 class UILauncherTests(unittest.TestCase):
-    def test_starts_streamlit_with_loopback_binding(self) -> None:
-        cli = types.ModuleType("streamlit.web.cli")
-        cli.main = Mock(return_value=0)
-        web = types.ModuleType("streamlit.web")
-        web.__path__ = []
-        web.cli = cli
-        streamlit = types.ModuleType("streamlit")
-        streamlit.__path__ = []
-        with patch.dict(sys.modules, {"streamlit": streamlit, "streamlit.web": web, "streamlit.web.cli": cli}):
-            with patch.object(sys, "argv", ["cyber-agent-ui"]):
-                self.assertEqual(main(), 0)
-                self.assertEqual(sys.argv[1:3], ["run", str((Path(__file__).parents[1] / "ui" / "app.py").resolve())])
-                self.assertIn("--server.address=127.0.0.1", sys.argv)
-        cli.main.assert_called_once_with()
+    def test_source_run_skips_system_check_entirely(self):
+        with tempfile.TemporaryDirectory() as directory:
+            bridge = SetupBridge(APIConnection("http://127.0.0.1:8000", "token"), False, Path(directory))
+            with patch("ui.launcher.run_system_check") as check:
+                result = bridge.get_client_config()
+            check.assert_not_called()
+            self.assertNotIn("show_setup", result)
+
+    def test_packaged_run_shows_setup_until_completion(self):
+        report = SimpleNamespace(
+            checks=(SimpleNamespace(key="llama_server", status="fail"),),
+            continue_enabled=False,
+            as_dict=lambda: {"checks": [{"key": "llama_server", "status": "fail"}], "continue_enabled": False},
+        )
+        with tempfile.TemporaryDirectory() as directory:
+            bridge = SetupBridge(APIConnection("http://127.0.0.1:8000", "token"), True, Path(directory))
+            with patch("ui.launcher.run_system_check", return_value=report):
+                result = bridge.get_client_config()
+            self.assertTrue(result["show_setup"])
+
+    def test_shell_uses_shared_backend_page_and_bridge(self):
+        class Event:
+            def __iadd__(self, handler):
+                self.handler = handler
+                return self
+
+        fake_window = SimpleNamespace(events=SimpleNamespace(closed=Event()))
+        fake_webview = SimpleNamespace(create_window=Mock(return_value=fake_window), start=Mock(return_value=0))
+        with patch("ui.launcher.load_connection", return_value=APIConnection("http://127.0.0.1:8000", "secret")), \
+                patch("ui.launcher._health", return_value=True), \
+                patch("sys.frozen", False, create=True), \
+                patch.dict("sys.modules", {"webview": fake_webview}):
+            self.assertEqual(main(), 0)
+        args, kwargs = fake_webview.create_window.call_args
+        self.assertEqual(args[1], "http://127.0.0.1:8000/")
+        self.assertIsInstance(kwargs["js_api"], SetupBridge)
+        fake_webview.start.assert_called_once_with()
 
 
 if __name__ == "__main__":

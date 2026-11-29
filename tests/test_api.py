@@ -56,6 +56,18 @@ class ApiInterfaceTests(unittest.TestCase):
                 self.assertEqual(client.post("/task", headers=headers, json={"task": "  ", "target": "lab.local"}).status_code, 422)
                 self.assertEqual(client.post("/task", headers=headers, json={"task": "check", "target": "   "}).status_code, 422)
 
+    def test_operator_interface_assets_are_served_by_the_backend(self):
+        with tempfile.TemporaryDirectory() as directory:
+            app, _ = self.make_stub_app(Path(directory), lambda *_: {"status": "ok"})
+            with TestClient(app) as client:
+                page = client.get("/")
+                script = client.get("/assets/app.js")
+                missing = client.get("/assets/unknown.js")
+            self.assertEqual(page.status_code, 200)
+            self.assertIn("FIRST RUN", page.text)
+            self.assertEqual(script.status_code, 200)
+            self.assertEqual(missing.status_code, 404)
+
     def test_task_status_history_and_websocket_use_one_persisted_record(self):
         with tempfile.TemporaryDirectory() as directory:
             received = []

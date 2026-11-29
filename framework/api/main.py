@@ -5,6 +5,7 @@ from contextlib import asynccontextmanager
 from dataclasses import asdict
 from datetime import UTC, datetime
 import os
+from pathlib import Path
 import secrets
 import threading
 import uuid
@@ -106,7 +107,7 @@ def create_app(
     try:
         from fastapi import Depends, FastAPI, Header, HTTPException, Request, WebSocket, WebSocketDisconnect
         from pydantic import BaseModel, Field, field_validator
-        from starlette.responses import JSONResponse
+        from starlette.responses import FileResponse, JSONResponse
     except ImportError as exc:
         raise RuntimeError("API support requires `pip install .`") from exc
 
@@ -247,6 +248,22 @@ def create_app(
     def health() -> dict[str, str]:
         return {"status": "ok", "service": "cyber-agent-api"}
 
+    @app.get("/")
+    def operator_interface():
+        page = Path(__file__).parents[1] / "interface" / "web" / "index.html"
+        if not page.is_file():
+            raise HTTPException(status_code=404, detail="operator interface is not installed")
+        return FileResponse(page)
+
+    @app.get("/assets/{asset_name}")
+    def interface_asset(asset_name: str):
+        if asset_name not in {"style.css", "app.js"}:
+            raise HTTPException(status_code=404, detail="asset not found")
+        asset = Path(__file__).parents[1] / "interface" / "web" / asset_name
+        if not asset.is_file():
+            raise HTTPException(status_code=404, detail="asset not found")
+        return FileResponse(asset)
+
     @app.post("/task", status_code=202)
     async def submit_task(request: TaskRequest, _: None = Depends(verify_token)) -> dict[str, Any]:
         if sum(bool(value) for value in (request.agent, request.pipeline, request.agents)) > 1:
@@ -344,6 +361,7 @@ def create_app(
             "agents": sorted(orchestrator.agents),
             "agent_tools": {name: list(agent.allowed_tools) for name, agent in sorted(orchestrator.agents.items())},
             "pipelines": sorted(configured_pipelines),
+            "degraded_embeddings": os.environ.get("CYBER_AGENT_EMBEDDING_MODE") == "hash",
         }
 
     @app.get("/history")
