@@ -107,6 +107,8 @@ def status_command(ctx: click.Context, as_json: bool) -> None:
         if as_json:
             click.echo(json.dumps(status, indent=2, sort_keys=True))
         else:
+            if status.get("degraded_embeddings"):
+                click.echo("WARNING: reduced hash embeddings are active; retrieval quality may be lower.")
             click.echo(f"Active agent: {status.get('active_agent') or 'idle'}")
             resources = status.get("resources") or {}
             click.echo(f"RAM: {resources.get('ram_used_gb') or 'unknown'} / {resources.get('ram_total_gb') or 'unknown'} GB")

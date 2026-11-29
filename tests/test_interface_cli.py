@@ -1,4 +1,5 @@
 import unittest
+from unittest.mock import patch
 
 from click.testing import CliRunner
 
@@ -19,6 +20,20 @@ class InterfaceCliTests(unittest.TestCase):
         result = CliRunner().invoke(agentctl, ["run", "--task", " ", "--target", "lab.local"])
         self.assertNotEqual(result.exit_code, 0)
         self.assertIn("task description cannot be empty", result.output)
+
+    def test_status_warns_when_degraded_embeddings_are_active(self):
+        class FakeClient:
+            def status(self):
+                return {"degraded_embeddings": True, "active_agent": "idle"}
+
+            def close(self):
+                pass
+
+        with patch("framework.interface.cli._with_client", return_value=FakeClient()):
+            result = CliRunner().invoke(agentctl, ["status"])
+
+        self.assertEqual(result.exit_code, 0, result.output)
+        self.assertIn("WARNING: reduced hash embeddings are active", result.output)
 
 
 if __name__ == "__main__":
