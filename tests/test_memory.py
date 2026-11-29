@@ -24,6 +24,15 @@ class TaskStoreTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 store.update("task-1", "unknown")
 
+    def test_persists_request_for_restart_recovery(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            store = TaskStore(Path(directory) / "tasks.db")
+            request = {"task": "review logs", "agent": "log_analyst", "tools": []}
+            store.create("task-1", request)
+            store.update("task-1", "running")
+            recovered = TaskStore(Path(directory) / "tasks.db").recoverable()
+        self.assertEqual(recovered, [{"task_id": "task-1", "status": "running", "request": request}])
+
     def test_task_state_is_append_only_persistent_and_summarized(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "events.db"

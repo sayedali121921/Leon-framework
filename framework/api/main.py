@@ -1,6 +1,7 @@
 """Authenticated private-network FastAPI interface."""
 
 import os
+import asyncio
 import secrets
 import threading
 import uuid
@@ -78,6 +79,7 @@ def create_app(
         tools: list[str] | None = Field(default=None, max_length=32)
 
     app = FastAPI(title="Cyber-Agent Framework", version="0.1.0")
+    app.state.recovery_tasks = []
     limiter = SlidingWindowRateLimiter() if rate_limit else None
     configured_pipelines = {name: tuple(stages) for name, stages in (pipelines or {}).items()}
 
@@ -114,6 +116,21 @@ def create_app(
             result = {"status": "error", "response": "", "error": "internal processing error"}
         task_store.update(task_id, "completed" if result["status"] != "error" else "error", result)
 
+    @app.on_event("startup")
+    async def resume_unfinished_tasks() -> None:
+        for record in task_store.recoverable():
+            if record["status"] == "running":
+                task_store.update(record["task_id"], "queued")
+            try:
+                request = TaskRequest(**record["request"])
+            except Exception:
+                task_store.update(record["task_id"], "error", {
+                    "status": "error", "error": "saved task request is invalid",
+                })
+                continue
+            task = asyncio.create_task(asyncio.to_thread(execute_task, record["task_id"], request))
+            app.state.recovery_tasks.append(task)
+
     @app.post("/task", status_code=202)
     def submit_task(request: TaskRequest, background_tasks: BackgroundTasks, _: None = Depends(verify_token)) -> dict[str, Any]:
         if request.agent and request.pipeline:
@@ -132,7 +149,7 @@ def create_app(
             if denied_tools:
                 raise HTTPException(status_code=403, detail={"detail": "agent is not configured for selected tools", "tools": sorted(denied_tools)})
         task_id = str(uuid.uuid4())
-        task_store.create(task_id)
+        task_store.create(task_id, request.model_dump())
         background_tasks.add_task(execute_task, task_id, request)
         return {"task_id": task_id, "status": "queued"}
 

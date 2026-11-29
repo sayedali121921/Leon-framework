@@ -30,15 +30,22 @@ class TaskStore:
             connection.execute(
                 """CREATE TABLE IF NOT EXISTS tasks (
                     task_id TEXT PRIMARY KEY, created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
-                    status TEXT NOT NULL, result_json TEXT
+                    status TEXT NOT NULL, result_json TEXT, request_json TEXT
                 )"""
             )
+            columns = {row[1] for row in connection.execute("PRAGMA table_info(tasks)")}
+            if "request_json" not in columns:
+                connection.execute("ALTER TABLE tasks ADD COLUMN request_json TEXT")
 
-    def create(self, task_id: str) -> None:
+    def create(self, task_id: str, request: dict[str, Any] | None = None) -> None:
         timestamp = datetime.now(UTC).isoformat()
+        encoded_request = json.dumps(request, sort_keys=True) if request is not None else None
         try:
             with self._lock, closing(sqlite3.connect(self.database_path)) as connection, connection:
-                connection.execute("INSERT INTO tasks VALUES (?, ?, ?, ?, NULL)", (task_id, timestamp, timestamp, "queued"))
+                connection.execute(
+                    "INSERT INTO tasks(task_id, created_at, updated_at, status, result_json, request_json) VALUES (?, ?, ?, ?, NULL, ?)",
+                    (task_id, timestamp, timestamp, "queued", encoded_request),
+                )
         except sqlite3.IntegrityError as exc:
             raise DuplicateTaskError(f"task ID already exists: {task_id}") from exc
 
@@ -57,10 +64,22 @@ class TaskStore:
 
     def get(self, task_id: str) -> dict[str, Any]:
         with closing(sqlite3.connect(self.database_path)) as connection:
-            row = connection.execute("SELECT task_id, created_at, updated_at, status, result_json FROM tasks WHERE task_id = ?", (task_id,)).fetchone()
+            row = connection.execute("SELECT task_id, created_at, updated_at, status, result_json, request_json FROM tasks WHERE task_id = ?", (task_id,)).fetchone()
         if row is None:
             raise KeyError(task_id)
-        return {"task_id": row[0], "created_at": row[1], "updated_at": row[2], "status": row[3], "result": json.loads(row[4]) if row[4] else None}
+        return {
+            "task_id": row[0], "created_at": row[1], "updated_at": row[2],
+            "status": row[3], "result": json.loads(row[4]) if row[4] else None,
+            "request": json.loads(row[5]) if row[5] else None,
+        }
+
+    def recoverable(self) -> list[dict[str, Any]]:
+        """Return unfinished requests so an API process can resume them at startup."""
+        with closing(sqlite3.connect(self.database_path)) as connection:
+            rows = connection.execute(
+                "SELECT task_id, status, request_json FROM tasks WHERE status IN ('queued', 'running') AND request_json IS NOT NULL ORDER BY created_at"
+            ).fetchall()
+        return [{"task_id": row[0], "status": row[1], "request": json.loads(row[2])} for row in rows]
 
 
 class TaskStateStore:
