@@ -16,6 +16,7 @@ from urllib.parse import urlparse
 
 from framework.interface.connection import APIConnection, load_connection
 from framework.system_check import (
+    CheckItem,
     app_data_dir,
     download_embedding_model,
     install_embedding_binding,
@@ -46,6 +47,22 @@ class SetupBridge:
         except Exception:
             pass
 
+    def _check_progress(self, check: CheckItem) -> None:
+        if self.window is None:
+            return
+        try:
+            payload = json.dumps({
+                "key": check.key,
+                "label": check.label,
+                "status": check.status,
+                "message": check.message,
+                "optional": check.optional,
+                "fix_available": check.fix_available,
+            }, ensure_ascii=True)
+            self.window.evaluate_js(f"window.setupCheckUpdate({payload})")
+        except Exception:
+            pass
+
     def _state(self) -> dict[str, Any]:
         try:
             value = json.loads(self.state_path.read_text(encoding="utf-8"))
@@ -54,7 +71,7 @@ class SetupBridge:
             return {}
 
     def _report(self) -> dict[str, Any]:
-        report = run_system_check(self.root)
+        report = run_system_check(self.root, progress=self._check_progress)
         state = self._state()
         checks = {check.key: check for check in report.checks}
         return {

@@ -158,7 +158,11 @@ def _disk_free(path: Path) -> int | None:
         return None
 
 
-def run_system_check(root: str | Path | None = None, log: bool = True) -> SystemReport:
+def run_system_check(
+    root: str | Path | None = None,
+    log: bool = True,
+    progress: Callable[[CheckItem], None] | None = None,
+) -> SystemReport:
     """Run the checks in onboarding order without changing the machine."""
     root_path = Path(root) if root else app_data_dir()
     model_dir = root_path / "models"
@@ -166,11 +170,32 @@ def run_system_check(root: str | Path | None = None, log: bool = True) -> System
     log_path = root_path / "logs" / "setup.log"
     checks: list[CheckItem] = []
 
+    def update(item: CheckItem) -> None:
+        if progress is not None:
+            try:
+                progress(item)
+            except Exception:
+                # A closed GUI must not interrupt local diagnostics.
+                pass
+
+    check_plan = (
+        ("gpu", "GPU and VRAM"),
+        ("ram", "System memory"),
+        ("cpu", "CPU instruction support"),
+        ("llama_server", "llama-server"),
+        ("embedding_binding", "Nomic embedding runtime"),
+        ("models", "Required model files"),
+        ("disk", "Download disk space"),
+    )
+    for key, label in check_plan:
+        update(CheckItem(key, label, "checking", "Checking…"))
+
     def add(key: str, label: str, status: str, message: str, optional: bool = False, fix: bool = False) -> None:
         item = CheckItem(key, label, status, message, optional, fix)
         checks.append(item)
         if log:
             _log(log_path, key, status, message)
+        update(item)
 
     gpu_name, vram = _gpu()
     add("gpu", "GPU and VRAM", "pass" if gpu_name else "warning",

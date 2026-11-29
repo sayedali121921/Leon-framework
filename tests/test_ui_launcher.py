@@ -5,6 +5,7 @@ from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
 from framework.interface.connection import APIConnection
+from framework.system_check import CheckItem
 from ui.launcher import SetupBridge, main
 
 
@@ -28,6 +29,17 @@ class UILauncherTests(unittest.TestCase):
             with patch("ui.launcher.run_system_check", return_value=report):
                 result = bridge.get_client_config()
             self.assertTrue(result["show_setup"])
+
+    def test_check_progress_is_sent_to_the_visible_setup_screen(self):
+        window = SimpleNamespace(evaluate_js=Mock())
+        with tempfile.TemporaryDirectory() as directory:
+            bridge = SetupBridge(APIConnection("http://127.0.0.1:8000", "token"), True, Path(directory))
+            bridge.attach_window(window)
+            bridge._check_progress(CheckItem("cpu", "CPU instruction support", "checking", "Checking…"))
+        script = window.evaluate_js.call_args.args[0]
+        self.assertIn("window.setupCheckUpdate", script)
+        self.assertIn('"key": "cpu"', script)
+        self.assertIn('"status": "checking"', script)
 
     def test_shell_uses_shared_backend_page_and_bridge(self):
         class Event:

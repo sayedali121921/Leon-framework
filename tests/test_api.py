@@ -71,6 +71,8 @@ class ApiInterfaceTests(unittest.TestCase):
             self.assertEqual(page.status_code, 200)
             self.assertIn("FIRST RUN", page.text)
             self.assertEqual(script.status_code, 200)
+            self.assertIn("setupCheckUpdate", script.text)
+            self.assertIn("check.status === 'checking'", script.text)
             self.assertEqual(missing.status_code, 404)
 
     def test_task_status_history_and_websocket_use_one_persisted_record(self):

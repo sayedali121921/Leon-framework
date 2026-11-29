@@ -2,6 +2,33 @@ const $ = (id) => document.getElementById(id);
 const state = {base: location.origin, token: '', safe: true, selectedTask: null, degraded: false, ws: null};
 const terminal = new Set(['completed','error','rejected','timed_out']);
 window.setupProgress = (message) => { if ($('setup-progress')) $('setup-progress').textContent = message; };
+function renderCheck(check) {
+  const list = $('check-list');
+  let row = Array.from(list.children).find(item => item.dataset.checkKey === check.key);
+  if (!row) {
+    row = document.createElement('div');
+    row.dataset.checkKey = check.key;
+    const icon = document.createElement('b'); icon.className = 'check-icon';
+    const label = document.createElement('span'); label.className = 'check-label';
+    const message = document.createElement('span'); message.className = 'check-message';
+    row.append(icon, label, message);
+    list.append(row);
+  }
+  row.className = `check ${check.status}`;
+  row.querySelector('.check-icon').textContent = check.status === 'pass' ? '✓' : check.status === 'warning' ? '!' : check.status === 'checking' ? '…' : '×';
+  row.querySelector('.check-label').textContent = check.label;
+  row.querySelector('.check-message').textContent = check.message;
+  const oldButton = row.querySelector('button');
+  if (oldButton) oldButton.remove();
+  if (check.fix_available) {
+    const fix = document.createElement('button'); fix.className = 'quiet'; fix.textContent = 'Fix this';
+    fix.onclick = () => fixCheck(check.key); row.append(fix);
+  }
+}
+window.setupCheckUpdate = (check) => {
+  $('setup').classList.remove('hidden'); $('app').classList.add('hidden');
+  renderCheck(check);
+};
 
 function api(path, options={}) {
   return fetch(state.base + path, {...options, headers:{'Content-Type':'application/json','X-Token':state.token,...(options.headers||{})}}).then(async response => {

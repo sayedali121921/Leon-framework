@@ -10,14 +10,18 @@ from framework.system_check import CheckItem, SystemReport, install_embedding_bi
 class SystemCheckTests(unittest.TestCase):
     def test_reports_order_and_blocks_missing_hard_requirements(self):
         with tempfile.TemporaryDirectory() as directory:
+            updates = []
             with patch("framework.system_check._gpu", return_value=(None, None)), \
                     patch("framework.system_check._ram_gb", return_value=7.5), \
                     patch("framework.system_check._cpu_flags", return_value=set()), \
                     patch("framework.system_check._binary_check", return_value=(False, "binary missing")), \
                     patch("framework.system_check._binding_probe", return_value=(False, "binding missing", 1)), \
                     patch("framework.system_check._disk_free", return_value=4_000_000_000):
-                report = run_system_check(directory)
+                report = run_system_check(directory, progress=updates.append)
             self.assertEqual([item.key for item in report.checks], ["gpu", "ram", "cpu", "llama_server", "embedding_binding", "models", "disk"])
+            self.assertEqual([item.status for item in updates[:7]], ["checking"] * 7)
+            self.assertEqual([item.key for item in updates[7:]], [item.key for item in report.checks])
+            self.assertEqual([item.status for item in updates[7:]], [item.status for item in report.checks])
             self.assertEqual(report.checks[0].status, "warning")
             self.assertEqual(report.checks[1].status, "warning")
             self.assertFalse(report.continue_enabled)
