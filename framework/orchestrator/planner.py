@@ -29,6 +29,7 @@ class Orchestrator:
         router_model: ModelBackend | None = None,
         confidence_threshold: float = 0.5,
         fallback_chains: dict[str, Sequence[str]] | None = None,
+        max_steps_per_task: int = 12,
     ) -> None:
         self.agents: dict[str, Agent] = {}
         self.logger = logger
@@ -36,6 +37,9 @@ class Orchestrator:
         self.confidence_threshold = confidence_threshold
         self.state = TaskStateStore(logger.database_path) if logger else None
         self.fallback_chains = {name: tuple(chain) for name, chain in (fallback_chains or {}).items()}
+        if not 1 <= max_steps_per_task <= 24:
+            raise ValueError("max_steps_per_task must be between 1 and the hard limit of 24")
+        self.max_steps_per_task = max_steps_per_task
         self._active_lock = threading.Lock()
         self._active_tasks: dict[str, dict[str, Any]] = {}
 
@@ -61,6 +65,17 @@ class Orchestrator:
         for index, candidate in enumerate(chain):
             if candidate not in self.agents:
                 continue
+            steps_used = self.state.count_kind(task_id, "agent_started") if task_id and self.state else index
+            if steps_used >= self.max_steps_per_task:
+                result = {
+                    "agent": candidate,
+                    "response": "",
+                    "status": "error",
+                    "error": "task step limit reached",
+                    "review_required": True,
+                    "failure_class": "step_limit_exceeded",
+                }
+                break
             current_task = task
             if task_id and self.state:
                 prior_state = self.state.summary(task_id)
@@ -78,7 +93,7 @@ class Orchestrator:
                     self.state.append(task_id, "fallback_selected", {"from": agent_name, "to": candidate, "attempt": index + 1})
             elif index:
                 current_task = f"An earlier configured agent failed. Provide an independent review.\n\nTask:\n{task}"
-            self._set_active(tracking_id, candidate, index + 1)
+            self._set_active(tracking_id, candidate, steps_used + 1)
             try:
                 result = self.agents[candidate].run(
                     current_task,
@@ -109,6 +124,8 @@ class Orchestrator:
         if not agent_sequence:
             self._log("error", {"pipeline": [], "reason": "empty_pipeline"}, task_id)
             raise ValueError("pipeline must include at least one agent")
+        if len(agent_sequence) > self.max_steps_per_task:
+            raise ValueError(f"pipeline exceeds the {self.max_steps_per_task}-step task limit")
         unknown = set(agent_sequence) - set(self.agents)
         if unknown:
             self._log("error", {"pipeline": list(agent_sequence), "unknown_agents": sorted(unknown)}, task_id)

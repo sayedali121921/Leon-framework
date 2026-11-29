@@ -45,6 +45,7 @@ def build_orchestrator(
         router_model=models["orchestrator"],
         confidence_threshold=config.confidence_threshold,
         fallback_chains=config.fallback_chains,
+        max_steps_per_task=config.max_steps_per_task,
     )
     for name, agent_config in config.agents.items():
         role = agent_config.role or name

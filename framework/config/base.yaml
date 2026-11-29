@@ -47,4 +47,5 @@ fallback_chains:
   code_auditor: [general]
 
 confidence_threshold: 0.5
+max_steps_per_task: 12
 data_dir: data

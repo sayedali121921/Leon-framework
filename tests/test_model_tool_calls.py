@@ -50,6 +50,19 @@ class ModelToolCallTests(unittest.TestCase):
         self.assertEqual(tool_event.status, "ok")
         self.assertEqual(tool_event.detail["result"]["hosts"][0]["ports"][0]["service"], "https")
 
+    def test_duplicate_identical_tool_requests_are_blocked(self) -> None:
+        dispatcher = ToolDispatcher(PythonFallbackSandbox())
+        agent = make_role_agent(
+            "recon", ToolCallingBackend(), allowed_tools=("parse_nmap",),
+            sandbox=PythonFallbackSandbox(), tool_dispatcher=dispatcher,
+        )
+        parser_result = {"parser": "python", "host_count": 0, "hosts": []}
+        request = {"tool": "parse_nmap", "payload": {"xml": "<nmaprun/>"}}
+        with patch.object(dispatcher, "invoke", return_value=parser_result) as invoke:
+            result = agent.run("scan", tool_requests=[request, request])
+        self.assertEqual(invoke.call_count, 1)
+        self.assertEqual(result["failure_class"], "repetition_limit")
+
     def test_deterministic_tool_result_verifier_rejects_invalid_counts(self) -> None:
         with self.assertRaisesRegex(ValueError, "invalid result shape"):
             ToolDispatcher._verify_result("parse_pcap", {"packet_count": -1, "captured_bytes": 3})

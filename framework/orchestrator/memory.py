@@ -136,6 +136,13 @@ class TaskStateStore:
             for row in reversed(rows)
         ]
 
+    def count_kind(self, task_id: str, kind: str) -> int:
+        with closing(sqlite3.connect(self.database_path)) as connection:
+            row = connection.execute(
+                "SELECT COUNT(*) FROM task_state WHERE task_id = ? AND kind = ?", (task_id, kind)
+            ).fetchone()
+        return int(row[0])
+
     def summary(self, task_id: str, max_events: int = STATE_SUMMARY_EVENTS) -> str:
         """Render recent structured facts as bounded, explicitly untrusted context."""
         events = self.recent(task_id, limit=max_events)

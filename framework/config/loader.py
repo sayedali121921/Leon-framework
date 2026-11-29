@@ -47,6 +47,7 @@ class AppConfig:
     bind_host: str = "127.0.0.1"
     rate_limit: bool = False
     confidence_threshold: float = 0.5
+    max_steps_per_task: int = 12
     data_dir: Path = Path("data")
     profile: str = "local"
     pipelines: dict[str, tuple[str, ...]] = field(default_factory=dict)
@@ -64,6 +65,8 @@ class AppConfig:
             raise ConfigError("bind_host must be a loopback, private, or VPN address; public binds are prohibited")
         if not 0.0 <= self.confidence_threshold <= 1.0:
             raise ConfigError("confidence_threshold must be between 0 and 1")
+        if not 1 <= self.max_steps_per_task <= 24:
+            raise ConfigError("max_steps_per_task must be between 1 and the hard limit of 24")
         if self.sandbox not in SUPPORTED_SANDBOXES:
             raise ConfigError(f"unsupported sandbox backend: {self.sandbox}")
         if self.auth not in SUPPORTED_AUTH_METHODS:
@@ -178,6 +181,7 @@ def load_config(config_dir: str | Path, profile: str = "local") -> AppConfig:
         bind_host=os.environ.get("CYBER_AGENT_BIND_HOST", str(raw.get("bind_host", "127.0.0.1"))),
         rate_limit=bool(raw.get("rate_limit", False)),
         confidence_threshold=float(raw.get("confidence_threshold", 0.5)),
+        max_steps_per_task=int(raw.get("max_steps_per_task", 12)),
         data_dir=(
             Path(raw.get("data_dir", "data"))
             if Path(raw.get("data_dir", "data")).is_absolute()

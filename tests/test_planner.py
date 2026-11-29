@@ -61,6 +61,23 @@ class PlannerTests(unittest.TestCase):
         self.assertTrue(result["review_required"])
         self.assertEqual(result["failure_class"], "fallback_chain_exhausted")
 
+    def test_hard_step_limit_stops_fallback_before_second_agent(self) -> None:
+        class FailingBackend(ModelBackend):
+            def generate(self, prompt, system="", tools=None, keep_alive="5m"):
+                raise ModelBackendError("offline")
+
+        with tempfile.TemporaryDirectory() as directory:
+            logger = EventLogger(Path(directory) / "events.db")
+            orchestrator = Orchestrator(
+                logger=logger, fallback_chains={"recon": ("general",)}, max_steps_per_task=1,
+            )
+            orchestrator.register(make_role_agent("recon", FailingBackend()))
+            orchestrator.register(make_role_agent("general", StaticBackend("must not run")))
+            result = orchestrator.dispatch("review", "recon", task_id="limited")
+
+        self.assertTrue(result["review_required"])
+        self.assertEqual(result["failure_class"], "step_limit_exceeded")
+
     def test_manual_pipeline_passes_each_output_to_the_next_agent(self) -> None:
         recon_model = StaticBackend("port 443 open")
         writer_model = StaticBackend("report complete")
