@@ -2,6 +2,7 @@
 
 import os
 import asyncio
+from contextlib import asynccontextmanager
 import secrets
 import threading
 import uuid
@@ -120,8 +121,8 @@ def create_app(
             result = {"status": "error", "response": "", "error": "internal processing error"}
         task_store.update(task_id, "completed" if result["status"] != "error" else "error", result)
 
-    @app.on_event("startup")
-    async def resume_unfinished_tasks() -> None:
+    @asynccontextmanager
+    async def lifespan(_app):
         await asyncio.to_thread(orchestrator.prewarm_resident)
         for record in task_store.recoverable():
             if record["status"] == "running":
@@ -135,6 +136,9 @@ def create_app(
                 continue
             task = asyncio.create_task(asyncio.to_thread(execute_task, record["task_id"], request))
             app.state.recovery_tasks.append(task)
+        yield
+
+    app.router.lifespan_context = lifespan
 
     @app.post("/task", status_code=202)
     def submit_task(request: TaskRequest, background_tasks: BackgroundTasks, _: None = Depends(verify_token)) -> dict[str, Any]:
