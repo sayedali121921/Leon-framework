@@ -3,7 +3,9 @@ import threading
 import time
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
+from click.testing import CliRunner
 from fastapi.testclient import TestClient
 
 from framework.adapters import StaticBackend
@@ -11,6 +13,7 @@ from framework.api import create_app
 from framework.orchestrator import EventLogger, Orchestrator, TaskStore
 from framework.agents import make_role_agent
 from framework.interface.client import InterfaceClient
+from framework.interface.cli import agentctl
 from framework.interface.connection import APIConnection
 
 
@@ -144,6 +147,9 @@ class ApiInterfaceTests(unittest.TestCase):
                     self._http = transport
                     self._http.headers.update({"X-Token": self.connection.token})
 
+                def close(self):
+                    pass
+
             with TestClient(app) as transport:
                 submitter = TestInterfaceClient(transport)
                 approver = TestInterfaceClient(transport)
@@ -162,7 +168,10 @@ class ApiInterfaceTests(unittest.TestCase):
                 self.assertIsNotNone(pending)
                 self.assertEqual(pending["approval"]["risk"], "high")
                 self.assertFalse(progressed.is_set())
-                self.assertEqual(approver.approve(task_id)["status"], "approved")
+                with patch("framework.interface.cli._client", return_value=approver):
+                    approval = CliRunner().invoke(agentctl, ["approve", task_id])
+                self.assertEqual(approval.exit_code, 0, approval.output)
+                self.assertIn(f"Task approved: {task_id}", approval.output)
 
                 deadline = time.monotonic() + 2
                 while time.monotonic() < deadline and not progressed.is_set():
