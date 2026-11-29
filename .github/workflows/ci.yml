@@ -19,8 +19,9 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: ${{ matrix.python-version }}
-      - run: python -m pip install -e .
-      - run: python -m unittest discover -s tests -v
+      - run: python -m pip install -e ".[dev]"
+      - run: python -m pytest tests/test_prompt_templates.py -q
+      - run: python -m pytest -q
       - run: python -m compileall -q framework ui tests
 
   native:
@@ -59,6 +60,10 @@ jobs:
               raise SystemExit(f"pure Python wheel has an unexpected platform tag: {wheel.name}")
           required = {
               "framework/config/base.yaml",
+              "framework/config/prompt_templates/orchestrator.md",
+              "framework/config/prompt_templates/whiterabbitneo.md",
+              "framework/config/prompt_templates/planner.md",
+              "framework/config/prompt_templates/cleaner.md",
               "ui/app.py",
               "framework/eval/golden_sets/code_auditor.json",
               "framework/eval/golden_sets/log_analyst.json",

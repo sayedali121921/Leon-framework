@@ -73,7 +73,7 @@ class RouterTests(unittest.TestCase):
 
         orchestrator.route("summarize the supplied Nmap scan")
 
-        self.assertIn("reconnaissance", backend.calls[0]["system"].casefold())
+        self.assertIn("reconnaissance", backend.calls[0]["prompt"].casefold())
 
     def test_router_bounds_ollama_generation(self) -> None:
         class FakeClient:

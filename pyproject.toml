@@ -37,7 +37,7 @@ agenttui = "framework.interface.tui:main"
 include = ["framework*", "ui*"]
 
 [tool.setuptools.package-data]
-"framework.config" = ["*.yaml", "agent_templates/*.md"]
+"framework.config" = ["*.yaml", "agent_templates/*.md", "prompt_templates/*.md"]
 "framework.interface" = ["web/*.html", "web/*.css", "web/*.js"]
 "framework.eval" = ["golden_sets/*.json"]
 

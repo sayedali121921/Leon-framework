@@ -8,6 +8,7 @@ from time import perf_counter
 from typing import TYPE_CHECKING, Mapping
 
 from framework.adapters.model_adapter import ModelBackend, ModelBackendError
+from framework.prompts import AGENT_SCHEMAS, render_prompt
 
 if TYPE_CHECKING:
     from .event_log import EventLogger
@@ -27,6 +28,7 @@ ROUTE_SCHEMA = {
     "required": ["agent", "confidence"],
     "additionalProperties": False,
 }
+assert ROUTE_SCHEMA == AGENT_SCHEMAS["orchestrator"]
 
 
 @dataclass(frozen=True)
@@ -58,12 +60,14 @@ class Router:
             raise ValueError("routing requires a general fallback agent")
         started = perf_counter()
         try:
-            response = self.model.generate_structured(
-                task,
-                system=ROUTER_SYSTEM.format(agent_list="; ".join(
+            available = "; ".join(
                     f"{name}: {agent_descriptions[name][:240]}" if agent_descriptions and name in agent_descriptions else name
                     for name in sorted(name for name in agent_names if name != "general")
-                )),
+                )
+            rendered = render_prompt("orchestrator", task=task + "\nAvailable agents: " + available)
+            response = self.model.generate_structured(
+                rendered.dynamic_tail,
+                system=rendered.static_prefix,
                 schema=ROUTE_SCHEMA,
                 keep_alive=-1,
                 options={"num_predict": 64, "temperature": 0},
