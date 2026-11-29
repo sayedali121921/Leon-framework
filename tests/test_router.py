@@ -1,6 +1,7 @@
 import unittest
+from unittest.mock import patch
 
-from framework.adapters import StaticBackend
+from framework.adapters import OllamaBackend, StaticBackend
 from framework.agents import make_role_agent
 from framework.orchestrator import Orchestrator
 
@@ -20,14 +21,28 @@ class RouterTests(unittest.TestCase):
     def test_falls_back_on_low_confidence(self) -> None:
         result = self._orchestrator({"content": "recon", "confidence": 0.1}).dispatch_auto("ambiguous input")
         self.assertEqual(result["routed_to"], "general")
-        self.assertEqual(result["status"], "low_confidence")
+        self.assertEqual(result["route_status"], "low_confidence")
 
     def test_falls_back_on_invalid_model_output(self) -> None:
         result = self._orchestrator({"content": "untrusted", "confidence": 1.0}).dispatch_auto("anything")
         self.assertEqual(result["routed_to"], "general")
-        self.assertEqual(result["status"], "fallback")
+        self.assertEqual(result["route_status"], "fallback")
+
+    def test_ollama_router_requests_schema_constrained_json(self) -> None:
+        class FakeClient:
+            parameters = None
+
+            def chat(self, **parameters):
+                self.parameters = parameters
+                return {"message": {"content": '{"agent":"recon","confidence":0.9}'}}
+
+        client = FakeClient()
+        backend = OllamaBackend("router", num_ctx=4096)
+        with patch.object(backend, "_client", return_value=client):
+            result = backend.generate_structured("task", "system", {"type": "object"})
+        self.assertEqual(result["content"], '{"agent":"recon","confidence":0.9}')
+        self.assertEqual(client.parameters["format"], {"type": "object"})
 
 
 if __name__ == "__main__":
     unittest.main()
-

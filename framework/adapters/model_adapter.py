@@ -28,6 +28,16 @@ class ModelBackend(ABC):
         """Return backend model state when available; safe default for mocks."""
         return []
 
+    def generate_structured(
+        self,
+        prompt: str,
+        system: str,
+        schema: dict[str, Any],
+        keep_alive: str | int = "5m",
+    ) -> dict[str, Any]:
+        """Request schema-constrained output where a backend supports it."""
+        return self.generate(prompt, system=system, keep_alive=keep_alive)
+
 
 class OllamaBackend(ModelBackend):
     """Ollama chat adapter. Import is lazy so non-Ollama tests stay lightweight."""
@@ -53,17 +63,39 @@ class OllamaBackend(ModelBackend):
         tools: list[dict[str, Any]] | None = None,
         keep_alive: str | int = "5m",
     ) -> dict[str, Any]:
+        return self._generate(prompt, system, tools, keep_alive)
+
+    def generate_structured(
+        self,
+        prompt: str,
+        system: str,
+        schema: dict[str, Any],
+        keep_alive: str | int = "5m",
+    ) -> dict[str, Any]:
+        return self._generate(prompt, system, None, keep_alive, response_format=schema)
+
+    def _generate(
+        self,
+        prompt: str,
+        system: str,
+        tools: list[dict[str, Any]] | None,
+        keep_alive: str | int,
+        response_format: dict[str, Any] | None = None,
+    ) -> dict[str, Any]:
         try:
-            response = self._client().chat(
-                model=self.model_name,
-                messages=[
+            parameters: dict[str, Any] = {
+                "model": self.model_name,
+                "messages": [
                     {"role": "system", "content": system},
                     {"role": "user", "content": prompt},
                 ],
-                tools=tools or [],
-                keep_alive=keep_alive,
-                options={"num_ctx": self.num_ctx},
-            )
+                "tools": tools or [],
+                "keep_alive": keep_alive,
+                "options": {"num_ctx": self.num_ctx},
+            }
+            if response_format is not None:
+                parameters["format"] = response_format
+            response = self._client().chat(**parameters)
         except Exception as exc:  # Backend-specific exceptions are normalized here.
             raise ModelBackendError(f"Ollama generation failed for {self.model_name}: {exc}") from exc
         message = response.get("message") if isinstance(response, Mapping) else getattr(response, "message", None)

@@ -17,6 +17,16 @@ Return only a JSON object with this shape: {{"agent": "agent_name", "confidence"
 Use a confidence from 0.0 to 1.0 to report how certain the selected agent is.
 Available agents: {agent_list}. Use "general" when no specialist clearly fits."""
 
+ROUTE_SCHEMA = {
+    "type": "object",
+    "properties": {
+        "agent": {"type": "string"},
+        "confidence": {"type": "number", "minimum": 0, "maximum": 1},
+    },
+    "required": ["agent", "confidence"],
+    "additionalProperties": False,
+}
+
 
 @dataclass(frozen=True)
 class RouteDecision:
@@ -39,9 +49,10 @@ class Router:
             raise ValueError("routing requires a general fallback agent")
         started = perf_counter()
         try:
-            response = self.model.generate(
+            response = self.model.generate_structured(
                 task,
                 system=ROUTER_SYSTEM.format(agent_list=", ".join(sorted(name for name in agent_names if name != "general"))),
+                schema=ROUTE_SCHEMA,
                 keep_alive=-1,
             )
             content = response.get("content", "")
