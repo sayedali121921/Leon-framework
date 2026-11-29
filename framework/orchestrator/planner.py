@@ -9,7 +9,7 @@ import threading
 from time import perf_counter
 from typing import TYPE_CHECKING, Any
 
-from framework.agents.base_agent import Agent
+from framework.agents.base_agent import Agent, wrap_tool_output
 from framework.adapters.model_adapter import ModelBackend
 from framework.prompts import AGENT_SCHEMAS, render_prompt
 from .memory import TaskStateStore
@@ -21,6 +21,21 @@ if TYPE_CHECKING:
 
 class UnknownAgent(KeyError):
     """A task requested an unregistered specialist."""
+
+
+def _render_state_events(events: list[dict[str, Any]]) -> str:
+    """Keep tool-originated values inside literal, escaped data tags in model prompts."""
+    lines = []
+    for event in events:
+        safe_event = dict(event)
+        if event.get("event_type") == "command_result":
+            tool_name = str(event.get("metadata", {}).get("tool") or event.get("agent") or "tool")
+            safe_event.pop("content", None)
+            lines.append(json.dumps(safe_event, ensure_ascii=False, sort_keys=True))
+            lines.append(wrap_tool_output(tool_name, {"result": event.get("content", "")}))
+        else:
+            lines.append(json.dumps(safe_event, ensure_ascii=False, sort_keys=True))
+    return "\n".join(lines)
 
 
 class Orchestrator:
@@ -108,11 +123,12 @@ class Orchestrator:
                 # Read the durable shared history immediately before the agent acts.
                 prior_state = self.state.get_agent_context(task_id)
                 if prior_state:
-                    prior_state = str(prior_state).replace("--- BEGIN UNTRUSTED DATA ---", "[escaped state boundary]")
-                    prior_state = prior_state.replace("--- END UNTRUSTED DATA ---", "[escaped state boundary]")
+                    prior_state_text = _render_state_events(prior_state)
+                    prior_state_text = prior_state_text.replace("--- BEGIN UNTRUSTED DATA ---", "[escaped state boundary]")
+                    prior_state_text = prior_state_text.replace("--- END UNTRUSTED DATA ---", "[escaped state boundary]")
                     current_task = (
                         "--- BEGIN UNTRUSTED DATA ---\nShared task state from prior steps:\n"
-                        + json.dumps(prior_state, ensure_ascii=False, sort_keys=True)
+                        + prior_state_text
                         + "\n--- END UNTRUSTED DATA ---\n\nCurrent task:\n"
                         + task
                     )
@@ -318,7 +334,7 @@ class Orchestrator:
         schema = AGENT_SCHEMAS["cleaner"]
 
         def compact(events: list[dict[str, Any]]) -> dict[str, Any]:
-            rendered = render_prompt("cleaner", task="Compact the supplied event history.", state=json.dumps(events, ensure_ascii=False, sort_keys=True))
+            rendered = render_prompt("cleaner", task="Compact the supplied event history.", state=_render_state_events(events))
             response = model.generate_structured(
                 rendered.dynamic_tail,
                 system=rendered.static_prefix,
