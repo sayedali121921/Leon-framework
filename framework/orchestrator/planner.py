@@ -22,12 +22,19 @@ class UnknownAgent(KeyError):
 class Orchestrator:
     """Agent registry plus human-selected dispatch and sequential pipelines."""
 
-    def __init__(self, logger: EventLogger | None = None, router_model: ModelBackend | None = None, confidence_threshold: float = 0.5) -> None:
+    def __init__(
+        self,
+        logger: EventLogger | None = None,
+        router_model: ModelBackend | None = None,
+        confidence_threshold: float = 0.5,
+        fallback_chains: dict[str, Sequence[str]] | None = None,
+    ) -> None:
         self.agents: dict[str, Agent] = {}
         self.logger = logger
         self._router_model = router_model
         self.confidence_threshold = confidence_threshold
         self.state = TaskStateStore(logger.database_path) if logger else None
+        self.fallback_chains = {name: tuple(chain) for name, chain in (fallback_chains or {}).items()}
 
     def register(self, agent: Agent) -> None:
         if agent.name in self.agents:
@@ -45,27 +52,48 @@ class Orchestrator:
             self._log("error", {"requested_agent": agent_name, "reason": "unknown_agent"}, task_id)
             raise UnknownAgent(agent_name)
         started = perf_counter()
-        agent_task = task
-        if task_id and self.state:
-            prior_state = self.state.summary(task_id)
-            self.state.append(task_id, "agent_started", {"agent": agent_name, "task": task})
-            if prior_state:
-                prior_state = prior_state.replace("--- BEGIN UNTRUSTED DATA ---", "[escaped state boundary]")
-                prior_state = prior_state.replace("--- END UNTRUSTED DATA ---", "[escaped state boundary]")
-                agent_task = (
-                    "--- BEGIN UNTRUSTED DATA ---\nShared task state from prior steps:\n"
-                    + prior_state
-                    + "\n--- END UNTRUSTED DATA ---\n\nCurrent task:\n"
-                    + task
-                )
-        result = self.agents[agent_name].run(agent_task, task_id=task_id, allowed_tools=allowed_tools)
-        if task_id and self.state:
-            self.state.append(task_id, "agent_result", {
-                "agent": agent_name,
-                "status": result.get("status"),
-                "response": result.get("response", ""),
-                "error": result.get("error"),
-            })
+        result: dict[str, Any] = {}
+        chain = (agent_name, *self.fallback_chains.get(agent_name, ()))
+        for index, candidate in enumerate(chain):
+            if candidate not in self.agents:
+                continue
+            current_task = task
+            if task_id and self.state:
+                prior_state = self.state.summary(task_id)
+                self.state.append(task_id, "agent_started", {"agent": candidate, "attempt": index + 1})
+                if prior_state:
+                    prior_state = prior_state.replace("--- BEGIN UNTRUSTED DATA ---", "[escaped state boundary]")
+                    prior_state = prior_state.replace("--- END UNTRUSTED DATA ---", "[escaped state boundary]")
+                    current_task = (
+                        "--- BEGIN UNTRUSTED DATA ---\nShared task state from prior steps:\n"
+                        + prior_state
+                        + "\n--- END UNTRUSTED DATA ---\n\nCurrent task:\n"
+                        + task
+                    )
+                if index:
+                    self.state.append(task_id, "fallback_selected", {"from": agent_name, "to": candidate, "attempt": index + 1})
+            elif index:
+                current_task = f"An earlier configured agent failed. Provide an independent review.\n\nTask:\n{task}"
+            result = self.agents[candidate].run(
+                current_task,
+                task_id=task_id,
+                allowed_tools=allowed_tools if candidate == agent_name else None,
+            )
+            if task_id and self.state:
+                self.state.append(task_id, "agent_result", {
+                    "agent": candidate,
+                    "status": result.get("status"),
+                    "response": result.get("response", ""),
+                    "error": result.get("error"),
+                })
+            if result.get("status") == "ok":
+                if index:
+                    result["fallback_from"] = agent_name
+                    result["fallback_agent"] = candidate
+                break
+            if index == len(chain) - 1:
+                result["review_required"] = True
+                result["failure_class"] = "fallback_chain_exhausted"
         self._log(result["status"], {"requested_agent": agent_name}, task_id, started)
         return result
 

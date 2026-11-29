@@ -88,6 +88,20 @@ class ConfigTests(unittest.TestCase):
                 models={"orchestrator": "router", "general": "general"},
                 rag_sources={}, agents={}, model_contexts={"orchestrator": 1024},
             ).validate()
+
+    def test_validates_fallback_targets_and_cycles(self) -> None:
+        config = AppConfig(
+            models={"orchestrator": "router", "general": "general"},
+            rag_sources={},
+            agents={"recon": AgentConfig("recon", "general"), "review": AgentConfig("review", "general")},
+            fallback_chains={"recon": ("review", "general")},
+        )
+        config.validate()
+        with self.assertRaisesRegex(ConfigError, "must not repeat"):
+            AppConfig(
+                models=config.models, rag_sources={}, agents=config.agents,
+                fallback_chains={"recon": ("recon",)},
+            ).validate()
         with self.assertRaisesRegex(ConfigError, "unknown model alias"):
             AppConfig(
                 models={"orchestrator": "router", "general": "general"},

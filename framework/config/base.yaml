@@ -38,5 +38,13 @@ agents:
 pipelines:
   scan_triage_report: [recon, vuln_triage, report_writer]
 
+fallback_chains:
+  recon: [general]
+  log_analyst: [general]
+  vuln_triage: [threat_intel, general]
+  threat_intel: [general]
+  report_writer: [general]
+  code_auditor: [general]
+
 confidence_threshold: 0.5
 data_dir: data

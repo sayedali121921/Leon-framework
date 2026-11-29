@@ -55,6 +55,7 @@ def build_orchestrator(
         logger=logger,
         router_model=models["orchestrator"],
         confidence_threshold=config.confidence_threshold,
+        fallback_chains=config.fallback_chains,
     )
     for name, agent_config in config.agents.items():
         agent_class = AGENT_CLASSES.get(name, Agent)

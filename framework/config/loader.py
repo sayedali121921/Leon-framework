@@ -49,6 +49,7 @@ class AppConfig:
     data_dir: Path = Path("data")
     profile: str = "local"
     pipelines: dict[str, tuple[str, ...]] = field(default_factory=dict)
+    fallback_chains: dict[str, tuple[str, ...]] = field(default_factory=dict)
 
     def validate(self) -> None:
         try:
@@ -91,6 +92,14 @@ class AppConfig:
             unknown = set(stages) - set(self.agents)
             if unknown:
                 raise ConfigError(f"pipeline {name} references unknown agents: {sorted(unknown)}")
+        for name, chain in self.fallback_chains.items():
+            if name not in self.agents:
+                raise ConfigError(f"fallback chain references unknown agent {name}")
+            if len(chain) != len(set(chain)) or name in chain:
+                raise ConfigError(f"fallback chain for {name} must not repeat itself or contain cycles")
+            unknown = set(chain) - (set(self.agents) | {"general"})
+            if unknown:
+                raise ConfigError(f"fallback chain for {name} references unknown agents: {sorted(unknown)}")
 
 
 def _read_yaml(path: Path) -> dict[str, Any]:
@@ -172,6 +181,7 @@ def load_config(config_dir: str | Path, profile: str = "local") -> AppConfig:
         ),
         profile=profile,
         pipelines={name: tuple(value) for name, value in raw.get("pipelines", {}).items()},
+        fallback_chains={name: tuple(value) for name, value in raw.get("fallback_chains", {}).items()},
     )
     config.validate()
     return config

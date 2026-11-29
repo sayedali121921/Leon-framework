@@ -2,12 +2,41 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from framework.adapters import StaticBackend
+from framework.adapters import ModelBackend, ModelBackendError, StaticBackend
 from framework.agents import make_role_agent
 from framework.orchestrator import EventLogger, Orchestrator
 
 
 class PlannerTests(unittest.TestCase):
+    def test_configured_fallback_chain_uses_distinct_agent_after_failure(self) -> None:
+        class FailingBackend(ModelBackend):
+            def generate(self, prompt, system="", tools=None, keep_alive="5m"):
+                raise ModelBackendError("offline")
+
+        orchestrator = Orchestrator(fallback_chains={"recon": ("general",)})
+        orchestrator.register(make_role_agent("recon", FailingBackend()))
+        orchestrator.register(make_role_agent("general", StaticBackend("independent result")))
+
+        result = orchestrator.dispatch("review this input", "recon")
+
+        self.assertEqual(result["status"], "ok")
+        self.assertEqual(result["fallback_from"], "recon")
+        self.assertEqual(result["fallback_agent"], "general")
+
+    def test_exhausted_fallback_chain_requires_human_review(self) -> None:
+        class FailingBackend(ModelBackend):
+            def generate(self, prompt, system="", tools=None, keep_alive="5m"):
+                raise ModelBackendError("offline")
+
+        orchestrator = Orchestrator(fallback_chains={"recon": ("general",)})
+        orchestrator.register(make_role_agent("recon", FailingBackend()))
+        orchestrator.register(make_role_agent("general", FailingBackend()))
+
+        result = orchestrator.dispatch("review this input", "recon")
+
+        self.assertTrue(result["review_required"])
+        self.assertEqual(result["failure_class"], "fallback_chain_exhausted")
+
     def test_manual_pipeline_passes_each_output_to_the_next_agent(self) -> None:
         recon_model = StaticBackend("port 443 open")
         writer_model = StaticBackend("report complete")
