@@ -2,7 +2,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from framework.adapters import InMemoryRAG, RAGError, StaticBackend
+from framework.adapters import InMemoryRAG, OllamaBackend, RAGError, StaticBackend
 from framework.adapters import LlamaServerBackend
 from framework.bootstrap import build_orchestrator
 from framework.config.loader import AgentConfig, AppConfig, RAGConfig, load_config
@@ -18,6 +18,16 @@ class BootstrapTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             runtime = build_orchestrator(config, EventLogger(Path(directory) / "events.db"))
         self.assertIsInstance(runtime._router_model, LlamaServerBackend)
+
+    def test_ollama_backend_uses_explicit_local_endpoint(self) -> None:
+        config = AppConfig(
+            models={"orchestrator": "router", "general": "general"},
+            rag_sources={}, agents={}, ollama_url="http://localhost:11434",
+        )
+        with tempfile.TemporaryDirectory() as directory:
+            runtime = build_orchestrator(config, EventLogger(Path(directory) / "events.db"))
+        self.assertIsInstance(runtime._router_model, OllamaBackend)
+        self.assertEqual(runtime._router_model.host, "http://localhost:11434")
 
     def test_shipped_agent_registry_supplies_templates_tools_and_fallbacks(self) -> None:
         config = load_config(Path(__file__).parents[1] / "framework" / "config")

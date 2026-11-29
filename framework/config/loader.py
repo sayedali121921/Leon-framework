@@ -76,6 +76,7 @@ class AppConfig:
     max_command_retries: int = 3
     repetition_window: int = 5
     model_backend: str = "ollama"
+    ollama_url: str = "http://127.0.0.1:11434"
     llama_server_url: str = "http://127.0.0.1:8080"
     low_confidence_agent: str | None = None
     command_allowlist: dict[str, dict[str, Any]] = field(default_factory=lambda: dict(DEFAULT_COMMAND_ALLOWLIST))
@@ -86,11 +87,10 @@ class AppConfig:
             address = ipaddress.ip_address(self.bind_host)
         except ValueError as exc:
             raise ConfigError("bind_host must be a numeric loopback, private, or VPN address") from exc
-        tailscale_network = ipaddress.ip_network("100.64.0.0/10")
         if address.is_unspecified:
             raise ConfigError("bind_host must name a specific interface; wildcard binds are prohibited")
-        if not (address.is_loopback or address.is_private or address in tailscale_network):
-            raise ConfigError("bind_host must be a loopback, private, or VPN address; public binds are prohibited")
+        if not address.is_loopback:
+            raise ConfigError("bind_host must be loopback; this application and its model runtime are local-only")
         if not 0.0 <= self.confidence_threshold <= 1.0:
             raise ConfigError("confidence_threshold must be between 0 and 1")
         if not 1 <= self.max_steps_per_task <= 24:
@@ -107,6 +107,14 @@ class AppConfig:
             raise ConfigError("repetition_window must be between 3 and 10")
         if self.model_backend not in {"ollama", "llama_server"}:
             raise ConfigError("model_backend must be ollama or llama_server")
+        parsed_ollama = urlsplit(self.ollama_url)
+        if (
+            parsed_ollama.scheme != "http"
+            or parsed_ollama.hostname not in {"127.0.0.1", "localhost", "::1"}
+            or parsed_ollama.username
+            or parsed_ollama.password
+        ):
+            raise ConfigError("ollama_url must use the local loopback interface")
         if self.model_backend == "llama_server":
             parsed_server = urlsplit(self.llama_server_url)
             if parsed_server.scheme != "http" or parsed_server.hostname not in {"127.0.0.1", "localhost", "::1"} or parsed_server.username:
@@ -326,6 +334,7 @@ def load_config(config_dir: str | Path, profile: str = "local") -> AppConfig:
         max_command_retries=int(raw.get("max_command_retries", 3)),
         repetition_window=int(raw.get("repetition_window", 5)),
         model_backend=str(raw.get("model_backend", "ollama")),
+        ollama_url=os.environ.get("CYBER_AGENT_OLLAMA_URL", str(raw.get("ollama_url", "http://127.0.0.1:11434"))),
         llama_server_url=str(raw.get("llama_server_url", "http://127.0.0.1:8080")),
         low_confidence_agent=str(raw["low_confidence_agent"]) if raw.get("low_confidence_agent") else None,
         command_allowlist={name: dict(policy) for name, policy in raw.get("command_allowlist", DEFAULT_COMMAND_ALLOWLIST).items()},

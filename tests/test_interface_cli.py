@@ -4,9 +4,19 @@ from unittest.mock import patch
 from click.testing import CliRunner
 
 from framework.interface.cli import agentctl
+from framework.interface.connection import load_connection
 
 
 class InterfaceCliTests(unittest.TestCase):
+    def test_rejects_remote_backend_urls(self):
+        with patch.dict("os.environ", {"CYBER_AGENT_API_URL": "http://api.example.com"}):
+            with self.assertRaisesRegex(ValueError, "must run on this computer"):
+                load_connection()
+
+    def test_accepts_local_backend_urls(self):
+        with patch.dict("os.environ", {"CYBER_AGENT_API_URL": "http://127.0.0.1:8000"}):
+            self.assertEqual(load_connection().base_url, "http://127.0.0.1:8000")
+
     def test_run_requires_safe_nonempty_target_before_connecting(self):
         runner = CliRunner()
         missing = runner.invoke(agentctl, ["run", "--task", "inspect", "--target", "*"])

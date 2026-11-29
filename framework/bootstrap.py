@@ -32,7 +32,7 @@ def build_orchestrator(
             }
         else:
             models = {
-                alias: OllamaBackend(model_name, num_ctx=config.model_contexts.get(alias, 8192))
+                alias: OllamaBackend(model_name, host=config.ollama_url, num_ctx=config.model_contexts.get(alias, 8192))
                 for alias, model_name in config.models.items()
             }
     else:

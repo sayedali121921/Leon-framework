@@ -48,7 +48,7 @@ class ConfigTests(unittest.TestCase):
                 with self.assertRaisesRegex(ConfigError, "wildcard"):
                     config.validate()
 
-    def test_private_bind_host_can_be_overridden_for_container_networks(self) -> None:
+    def test_non_loopback_bind_host_is_rejected_for_local_deployment(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             config_dir = Path(directory)
             (config_dir / "base.yaml").write_text(
@@ -57,8 +57,16 @@ class ConfigTests(unittest.TestCase):
             )
             (config_dir / "local.yaml").write_text("bind_host: 127.0.0.1\n", encoding="utf-8")
             with patch.dict("os.environ", {"CYBER_AGENT_BIND_HOST": "172.30.251.2"}):
-                config = load_config(config_dir)
-        self.assertEqual(config.bind_host, "172.30.251.2")
+                with self.assertRaisesRegex(ConfigError, "must be loopback"):
+                    load_config(config_dir)
+
+    def test_rejects_remote_ollama_endpoint(self) -> None:
+        config = AppConfig(
+            models={"orchestrator": "router", "general": "general"},
+            rag_sources={}, agents={}, ollama_url="http://192.0.2.20:11434",
+        )
+        with self.assertRaisesRegex(ConfigError, "ollama_url.*loopback"):
+            config.validate()
 
     def test_rejects_runtime_configuration_errors_at_startup(self) -> None:
         config = AppConfig(
