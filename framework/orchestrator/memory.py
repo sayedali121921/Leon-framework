@@ -147,6 +147,26 @@ class TaskStateStore:
             ).fetchone()
         return int(row[0])
 
+    def reserve_step(self, task_id: str, agent: str, maximum: int) -> int | None:
+        """Atomically count and append a step reservation for concurrent dispatches."""
+        from datetime import UTC, datetime
+
+        with self._lock, closing(sqlite3.connect(self.database_path)) as connection, connection:
+            connection.execute("BEGIN IMMEDIATE")
+            count = connection.execute(
+                "SELECT COUNT(*) FROM task_state WHERE task_id = ? AND kind = 'agent_started'", (task_id,)
+            ).fetchone()[0]
+            if count >= maximum:
+                return None
+            timestamp = datetime.now(UTC).isoformat()
+            detail = {"agent": agent, "step": count + 1}
+            connection.execute(
+                "INSERT INTO task_state(event_id, task_id, timestamp, kind, detail_json) VALUES (?, ?, ?, 'agent_started', ?)",
+                (str(uuid.uuid4()), task_id, timestamp, json.dumps(detail, sort_keys=True)),
+            )
+        self.compact_if_due(task_id)
+        return int(count) + 1
+
     def compact_if_due(self, task_id: str) -> bool:
         """Fold each 12 new events into a bounded deterministic state snapshot."""
         with self._lock, closing(sqlite3.connect(self.database_path)) as connection, connection:

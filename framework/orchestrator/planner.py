@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Sequence
+from concurrent.futures import ThreadPoolExecutor
 import threading
 from time import perf_counter
 from typing import TYPE_CHECKING, Any
@@ -61,12 +62,16 @@ class Orchestrator:
         started = perf_counter()
         result: dict[str, Any] = {}
         chain = (agent_name, *self.fallback_chains.get(agent_name, ()))
-        tracking_id = task_id or f"thread-{threading.get_ident()}"
+        tracking_id = f"{task_id or 'anonymous'}:{threading.get_ident()}"
         for index, candidate in enumerate(chain):
             if candidate not in self.agents:
                 continue
-            steps_used = self.state.count_kind(task_id, "agent_started") if task_id and self.state else index
-            if steps_used >= self.max_steps_per_task:
+            prior_state = self.state.summary(task_id) if task_id and self.state else ""
+            if task_id and self.state:
+                step_number = self.state.reserve_step(task_id, candidate, self.max_steps_per_task)
+            else:
+                step_number = index + 1 if index < self.max_steps_per_task else None
+            if step_number is None:
                 result = {
                     "agent": candidate,
                     "response": "",
@@ -78,8 +83,6 @@ class Orchestrator:
                 break
             current_task = task
             if task_id and self.state:
-                prior_state = self.state.summary(task_id)
-                self.state.append(task_id, "agent_started", {"agent": candidate, "attempt": index + 1})
                 if prior_state:
                     prior_state = prior_state.replace("--- BEGIN UNTRUSTED DATA ---", "[escaped state boundary]")
                     prior_state = prior_state.replace("--- END UNTRUSTED DATA ---", "[escaped state boundary]")
@@ -93,7 +96,7 @@ class Orchestrator:
                     self.state.append(task_id, "fallback_selected", {"from": agent_name, "to": candidate, "attempt": index + 1})
             elif index:
                 current_task = f"An earlier configured agent failed. Provide an independent review.\n\nTask:\n{task}"
-            self._set_active(tracking_id, candidate, steps_used + 1)
+            self._set_active(tracking_id, task_id, candidate, step_number)
             try:
                 result = self.agents[candidate].run(
                     current_task,
@@ -149,6 +152,27 @@ class Orchestrator:
         )
         return results
 
+    def parallel(self, task: str, agent_names: Sequence[str], task_id: str | None = None) -> list[dict[str, Any]]:
+        """Run independent defensive analyses concurrently and preserve input order."""
+        if not agent_names:
+            raise ValueError("parallel analysis requires at least one agent")
+        if len(agent_names) != len(set(agent_names)):
+            raise ValueError("parallel agent list cannot contain duplicates")
+        if len(agent_names) > self.max_steps_per_task:
+            raise ValueError(f"parallel analysis exceeds the {self.max_steps_per_task}-step task limit")
+        unknown = set(agent_names) - set(self.agents)
+        if unknown:
+            raise UnknownAgent(", ".join(sorted(unknown)))
+        with ThreadPoolExecutor(max_workers=min(4, len(agent_names))) as executor:
+            futures = [executor.submit(self.dispatch, task, name, task_id) for name in agent_names]
+            results = [future.result() for future in futures]
+        self._log(
+            "ok" if all(result.get("status") == "ok" for result in results) else "error",
+            {"parallel_agents": list(agent_names), "completed_agents": [result.get("agent") for result in results]},
+            task_id,
+        )
+        return results
+
     def route(self, task: str, task_id: str | None = None) -> tuple[str, float, str]:
         if self._router_model is None:
             raise RuntimeError("automatic routing requires a router model")
@@ -164,11 +188,11 @@ class Orchestrator:
     def runtime_status(self) -> dict[str, Any]:
         """Snapshot in-flight agent and step information for the local status API."""
         with self._active_lock:
-            return {"active_tasks": [dict(task_id=key, **value) for key, value in self._active_tasks.items()]}
+            return {"active_tasks": [dict(value) for value in self._active_tasks.values()]}
 
-    def _set_active(self, task_id: str, agent_name: str, step: int) -> None:
+    def _set_active(self, tracking_id: str, task_id: str | None, agent_name: str, step: int) -> None:
         with self._active_lock:
-            self._active_tasks[task_id] = {"agent": agent_name, "step": step}
+            self._active_tasks[tracking_id] = {"task_id": task_id, "agent": agent_name, "step": step}
 
     def _clear_active(self, task_id: str) -> None:
         with self._active_lock:

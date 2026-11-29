@@ -76,6 +76,7 @@ def create_app(
         task: str = Field(min_length=1, max_length=100_000)
         agent: str | None = None
         pipeline: str | None = None
+        agents: list[str] | None = Field(default=None, min_length=1, max_length=24)
         tools: list[str] | None = Field(default=None, max_length=32)
 
     app = FastAPI(title="Cyber-Agent Framework", version="0.1.0")
@@ -101,6 +102,9 @@ def create_app(
             if request.pipeline:
                 steps = orchestrator.pipeline(request.task, configured_pipelines[request.pipeline], task_id)
                 result = {**steps[-1], "pipeline": request.pipeline, "steps": steps}
+            elif request.agents:
+                steps = orchestrator.parallel(request.task, request.agents, task_id)
+                result = {**steps[-1], "parallel_agents": request.agents, "steps": steps}
             else:
                 result = (
                     orchestrator.dispatch(request.task, request.agent, task_id, request.tools)
@@ -133,12 +137,18 @@ def create_app(
 
     @app.post("/task", status_code=202)
     def submit_task(request: TaskRequest, background_tasks: BackgroundTasks, _: None = Depends(verify_token)) -> dict[str, Any]:
-        if request.agent and request.pipeline:
-            raise HTTPException(status_code=422, detail="agent and pipeline cannot be requested together")
+        if sum(bool(value) for value in (request.agent, request.pipeline, request.agents)) > 1:
+            raise HTTPException(status_code=422, detail="agent, pipeline, and parallel agents are mutually exclusive")
         if request.tools is not None and not request.agent:
             raise HTTPException(status_code=422, detail="tool selection requires a directly selected agent")
         if request.pipeline and request.pipeline not in configured_pipelines:
             raise HTTPException(status_code=404, detail="unknown pipeline")
+        if request.agents:
+            if len(request.agents) != len(set(request.agents)):
+                raise HTTPException(status_code=422, detail="parallel agent list cannot contain duplicates")
+            unknown_agents = set(request.agents) - set(orchestrator.agents)
+            if unknown_agents:
+                raise HTTPException(status_code=404, detail={"unknown_agents": sorted(unknown_agents)})
         if request.agent and request.agent not in orchestrator.agents:
             raise HTTPException(status_code=404, detail="unknown agent")
         if request.tools is not None:

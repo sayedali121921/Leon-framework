@@ -32,6 +32,26 @@ class PlannerTests(unittest.TestCase):
         worker.join(timeout=2)
         self.assertEqual(orchestrator.runtime_status()["active_tasks"], [])
 
+    def test_parallel_dispatch_runs_independent_agents_concurrently(self) -> None:
+        barrier = threading.Barrier(2)
+
+        class BarrierBackend(ModelBackend):
+            def __init__(self, answer):
+                self.answer = answer
+
+            def generate(self, prompt, system="", tools=None, keep_alive="5m"):
+                barrier.wait(timeout=2)
+                return {"content": self.answer}
+
+        with tempfile.TemporaryDirectory() as directory:
+            logger = EventLogger(Path(directory) / "events.db")
+            orchestrator = Orchestrator(logger=logger, max_steps_per_task=2)
+            orchestrator.register(make_role_agent("recon", BarrierBackend("scan facts")))
+            orchestrator.register(make_role_agent("log_analyst", BarrierBackend("log facts")))
+            results = orchestrator.parallel("analyze evidence", ["recon", "log_analyst"], task_id="parallel")
+
+        self.assertEqual([result["response"] for result in results], ["scan facts", "log facts"])
+
     def test_configured_fallback_chain_uses_distinct_agent_after_failure(self) -> None:
         class FailingBackend(ModelBackend):
             def generate(self, prompt, system="", tools=None, keep_alive="5m"):
