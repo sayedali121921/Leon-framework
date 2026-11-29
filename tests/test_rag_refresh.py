@@ -28,12 +28,12 @@ class FakeClient:
         self.collections = {"legacy": FakeCollection()}
         self.fail_add = fail_add
 
-    def create_collection(self, name):
+    def create_collection(self, name, **kwargs):
         collection = FakeCollection(self.fail_add)
         self.collections[name] = collection
         return collection
 
-    def get_collection(self, name):
+    def get_collection(self, name, **kwargs):
         return self.collections[name]
 
     def delete_collection(self, name):
@@ -64,7 +64,7 @@ class RAGRefreshTests(unittest.TestCase):
                 rag = ChromaRAG("legacy", persist)
             self.assertNotEqual(manifest["collection"], "legacy")
             self.assertIn("legacy", client.collections)
-            self.assertEqual(rag.query("query"), ["new document"])
+            self.assertEqual(rag.query("new"), ["new document"])
             self.assertEqual(rag.snapshot_info()["version"], "v2")
 
     def test_failed_refresh_keeps_the_active_manifest(self) -> None:
