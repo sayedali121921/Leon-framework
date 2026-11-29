@@ -10,6 +10,8 @@ from framework.adapters import StaticBackend
 from framework.api import create_app
 from framework.orchestrator import EventLogger, Orchestrator, TaskStore
 from framework.agents import make_role_agent
+from framework.interface.client import InterfaceClient
+from framework.interface.connection import APIConnection
 
 
 class ApiRecoveryTests(unittest.TestCase):
@@ -124,6 +126,50 @@ class ApiInterfaceTests(unittest.TestCase):
                 while time.monotonic() < deadline and not progressed.is_set():
                     time.sleep(0.01)
                 self.assertTrue(progressed.is_set())
+
+    def test_shared_client_can_submit_and_another_client_can_approve_checkpoint(self):
+        with tempfile.TemporaryDirectory() as directory:
+            progressed = threading.Event()
+
+            def runner(_request, task_id, checkpoint):
+                checkpoint(task_id, "Review this checkpoint", "high", False)
+                progressed.set()
+                return {"status": "ok", "response": "continued"}
+
+            app, _ = self.make_stub_app(Path(directory), runner)
+
+            class TestInterfaceClient(InterfaceClient):
+                def __init__(self, transport):
+                    self.connection = APIConnection("http://testserver", "test-token")
+                    self._http = transport
+                    self._http.headers.update({"X-Token": self.connection.token})
+
+            with TestClient(app) as transport:
+                submitter = TestInterfaceClient(transport)
+                approver = TestInterfaceClient(transport)
+                created = submitter.submit("Review", "lab.local")
+                task_id = created["task_id"]
+
+                deadline = time.monotonic() + 2
+                pending = None
+                while time.monotonic() < deadline:
+                    status = approver.status()
+                    pending = next((task for task in status["running_tasks"] if task["task_id"] == task_id), None)
+                    if pending and pending["status"] == "pending_approval":
+                        break
+                    time.sleep(0.01)
+
+                self.assertIsNotNone(pending)
+                self.assertEqual(pending["approval"]["risk"], "high")
+                self.assertFalse(progressed.is_set())
+                self.assertEqual(approver.approve(task_id)["status"], "approved")
+
+                deadline = time.monotonic() + 2
+                while time.monotonic() < deadline and not progressed.is_set():
+                    time.sleep(0.01)
+
+                self.assertTrue(progressed.is_set())
+                self.assertEqual(submitter.task(task_id)["result"]["response"], "continued")
 
     def test_rejecting_checkpoint_stops_runner(self):
         with tempfile.TemporaryDirectory() as directory:
