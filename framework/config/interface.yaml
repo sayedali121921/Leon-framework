@@ -1,0 +1,4 @@
+# One shared endpoint for every client. Environment values override this file.
+host: 127.0.0.1
+port: 8000
+timeout_seconds: 10
