@@ -1,21 +1,24 @@
-"""Authenticated private-network FastAPI interface."""
+"""Authenticated FastAPI interface shared by all operator clients."""
 
-import os
 import asyncio
 from contextlib import asynccontextmanager
+from dataclasses import asdict
+from datetime import UTC, datetime
+import os
 import secrets
 import threading
 import uuid
 from collections import deque
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from time import monotonic
-from typing import Annotated, Any
+from typing import Any
 
+from framework.api.approval import ApprovalGate, ApprovalUnavailable, TaskRejected
 from framework.orchestrator import Orchestrator, TaskStore, UnknownAgent
 
 
 class SlidingWindowRateLimiter:
-    """In-memory request limiter for the single-process v1 API deployment."""
+    """In-memory request limiter for the single-process API deployment."""
 
     def __init__(self, maximum_requests: int = 60, window_seconds: int = 60, maximum_clients: int = 10_000) -> None:
         if maximum_requests < 1 or window_seconds < 1 or maximum_clients < 1:
@@ -32,13 +35,13 @@ class SlidingWindowRateLimiter:
         cutoff = now - self.window_seconds
         with self._lock:
             if now >= self._next_cleanup:
-                stale_clients = []
+                stale = []
                 for address, timestamps in self._requests.items():
                     while timestamps and timestamps[0] <= cutoff:
                         timestamps.popleft()
                     if not timestamps:
-                        stale_clients.append(address)
-                for address in stale_clients:
+                        stale.append(address)
+                for address in stale:
                     del self._requests[address]
                 self._next_cleanup = now + self.window_seconds
             requests = self._requests.get(client)
@@ -54,17 +57,55 @@ class SlidingWindowRateLimiter:
             return True
 
 
+def _safe_target(target: str) -> str:
+    value = target.strip()
+    if not value or len(value) > 2048:
+        raise ValueError("target/scope is required and must be at most 2048 characters")
+    if "*" in value or value.casefold() in {"all", "any", "anywhere", "0.0.0.0", "0.0.0.0/0", "::", "::/0"}:
+        raise ValueError("wildcard or unrestricted target scopes are not allowed")
+    return value
+
+
+def _plain_message(event: Mapping[str, Any]) -> str:
+    detail = event.get("detail") if isinstance(event.get("detail"), Mapping) else {}
+    explicit = detail.get("message")
+    if isinstance(explicit, str) and explicit:
+        return explicit
+    event_type = detail.get("event")
+    messages = {
+        "task_queued": "Task queued.",
+        "task_started": "Task started.",
+        "task_completed": "Task finished.",
+        "approval_required": "This task is waiting for your approval.",
+        "approval_granted": "Approval received. The task is continuing.",
+        "approval_rejected": "The approval request was rejected.",
+    }
+    if event_type in messages:
+        return messages[event_type]
+    component = str(event.get("component", "activity"))
+    if component.startswith("agent:"):
+        return f"{component.split(':', 1)[1].replace('_', ' ').title()} is working."
+    if component.startswith("router"):
+        return "Selecting the best agent for this task."
+    if component.startswith("tool") or "tool" in str(detail.get("event", "")):
+        return "A permitted analysis tool is running."
+    if event.get("status") == "error":
+        return "An analysis step could not be completed."
+    return "Task activity recorded."
+
+
 def create_app(
     orchestrator: Orchestrator,
     task_store: TaskStore,
     expected_token: str | None = None,
     rate_limit: bool = False,
     pipelines: Mapping[str, Sequence[str]] | None = None,
+    task_runner: Callable[[dict[str, Any], str, Callable[..., None]], dict[str, Any]] | None = None,
 ):
-    """Create an API that requires an environment-supplied static token in v1."""
+    """Create the shared authenticated API; task_runner supports service adapters and test stubs."""
     try:
-        from fastapi import BackgroundTasks, Depends, FastAPI, Header, HTTPException, Request
-        from pydantic import BaseModel, Field
+        from fastapi import Depends, FastAPI, Header, HTTPException, Request, WebSocket, WebSocketDisconnect
+        from pydantic import BaseModel, Field, field_validator
         from starlette.responses import JSONResponse
     except ImportError as exc:
         raise RuntimeError("API support requires `pip install .`") from exc
@@ -75,15 +116,56 @@ def create_app(
 
     class TaskRequest(BaseModel):
         task: str = Field(min_length=1, max_length=100_000)
+        target: str = Field(min_length=1, max_length=2048)
+        preset: str | None = None
+        safe_mode: bool = True
         agent: str | None = None
         pipeline: str | None = None
         agents: list[str] | None = Field(default=None, min_length=1, max_length=24)
         tools: list[str] | None = Field(default=None, max_length=32)
 
-    app = FastAPI(title="Cyber-Agent Framework", version="0.1.0")
+        @field_validator("task")
+        @classmethod
+        def validate_task(cls, value: str) -> str:
+            if not value.strip():
+                raise ValueError("task description cannot be empty")
+            return value.strip()
+
+        @field_validator("target")
+        @classmethod
+        def validate_target(cls, value: str) -> str:
+            return _safe_target(value)
+
+        @field_validator("preset")
+        @classmethod
+        def validate_preset(cls, value: str | None) -> str | None:
+            if value is not None and value not in {"web", "crypto", "pwn", "forensics"}:
+                raise ValueError("preset must be web, crypto, pwn, or forensics")
+            return value
+
+    app = FastAPI(title="Cyber-Agent Framework API", version="0.2.0")
     app.state.recovery_tasks = []
+    app.state.running_tasks = []
     limiter = SlidingWindowRateLimiter() if rate_limit else None
     configured_pipelines = {name: tuple(stages) for name, stages in (pipelines or {}).items()}
+    fallback_events: deque[dict[str, Any]] = deque(maxlen=10_000)
+    event_lock = threading.Lock()
+
+    def publish(task_id: str, event_type: str, raw: dict[str, Any], message: str | None = None) -> None:
+        detail = {"event": event_type, "message": message or _plain_message({"detail": {"event": event_type}}), **raw}
+        logger = getattr(orchestrator, "logger", None)
+        if logger:
+            logger.log("interface", "ok", detail, task_id=task_id)
+        else:
+            with event_lock:
+                fallback_events.append({
+                    "timestamp": datetime.now(UTC).isoformat(), "component": "interface", "status": "ok",
+                    "detail": detail, "task_id": task_id, "latency_ms": 0,
+                    "previous_hash": "", "event_hash": str(uuid.uuid4()),
+                })
+
+    approval_gate = ApprovalGate(task_store, publish)
+    app.state.approval_gate = approval_gate
 
     if limiter:
         @app.middleware("http")
@@ -93,37 +175,58 @@ def create_app(
                 return JSONResponse(status_code=429, content={"detail": "rate limit exceeded"})
             return await call_next(request)
 
-    def verify_token(x_token: Annotated[str | None, Header()] = None) -> None:
+    def verify_token(x_token: str | None = Header(default=None, alias="X-Token")) -> None:
         if x_token is None or not secrets.compare_digest(x_token.encode("utf-8"), token.encode("utf-8")):
             raise HTTPException(status_code=401, detail="invalid token")
 
+    def default_runner(request: dict[str, Any], task_id: str, checkpoint: Callable[..., None]) -> dict[str, Any]:
+        prompt = f"Target/scope: {request['target']}\nPreset: {request.get('preset') or 'general'}\n\nTask: {request['task']}"
+        if request.get("pipeline"):
+            steps = orchestrator.pipeline(prompt, configured_pipelines[request["pipeline"]], task_id)
+            return {**steps[-1], "pipeline": request["pipeline"], "steps": steps}
+        if request.get("agents"):
+            steps = orchestrator.parallel(prompt, request["agents"], task_id)
+            return {**steps[-1], "parallel_agents": request["agents"], "steps": steps}
+        if request.get("agent"):
+            return orchestrator.dispatch(prompt, request["agent"], task_id, request.get("tools"))
+        return orchestrator.dispatch_auto(prompt, task_id)
+
+    runner = task_runner or default_runner
+
     def execute_task(task_id: str, request: TaskRequest) -> None:
         task_store.update(task_id, "running")
+        publish(task_id, "task_started", {"target": request.target}, "Task started.")
         try:
-            if request.pipeline:
-                steps = orchestrator.pipeline(request.task, configured_pipelines[request.pipeline], task_id)
-                result = {**steps[-1], "pipeline": request.pipeline, "steps": steps}
-            elif request.agents:
-                steps = orchestrator.parallel(request.task, request.agents, task_id)
-                result = {**steps[-1], "parallel_agents": request.agents, "steps": steps}
-            else:
-                result = (
-                    orchestrator.dispatch(request.task, request.agent, task_id, request.tools)
-                    if request.agent else orchestrator.dispatch_auto(request.task, task_id)
-                )
+            result = runner(request.model_dump(), task_id, approval_gate.checkpoint)
+            failed = result.get("status") == "error"
+            status = "error" if failed else "completed"
+            task_store.update(task_id, status, result)
+            publish(task_id, "task_completed", {"status": status}, "Task finished." if not failed else "Task finished with an error.")
+        except TaskRejected:
+            task_store.update(task_id, "rejected", {"status": "rejected", "error": "human approval was rejected"})
+            publish(task_id, "task_rejected", {}, "Task stopped because approval was rejected.")
+        except TimeoutError:
+            try:
+                task_store.update(task_id, "timed_out", {"status": "timed_out", "error": "approval timed out"})
+            except ValueError:
+                pass
+            publish(task_id, "task_timed_out", {}, "Task stopped because approval timed out.")
         except UnknownAgent:
             result = {"status": "error", "response": "", "error": "unknown_agent"}
+            task_store.update(task_id, "error", result)
+            publish(task_id, "task_error", {"error": "unknown_agent"}, "The selected agent is unavailable.")
         except Exception as exc:
-            if orchestrator.logger:
-                orchestrator.logger.log(
-                    "api", "error", {"error_type": type(exc).__name__}, task_id=task_id,
-                )
+            logger = getattr(orchestrator, "logger", None)
+            if logger:
+                logger.log("api", "error", {"error_type": type(exc).__name__}, task_id=task_id)
             result = {"status": "error", "response": "", "error": "internal processing error"}
-        task_store.update(task_id, "completed" if result["status"] != "error" else "error", result)
+            task_store.update(task_id, "error", result)
+            publish(task_id, "task_error", {"error_type": type(exc).__name__}, "The task failed. Open advanced details for the recorded error.")
 
     @asynccontextmanager
     async def lifespan(_app):
-        await asyncio.to_thread(orchestrator.prewarm_resident)
+        if task_runner is None:
+            await asyncio.to_thread(orchestrator.prewarm_resident)
         for record in task_store.recoverable():
             if record["status"] == "running":
                 task_store.update(record["task_id"], "queued")
@@ -140,8 +243,12 @@ def create_app(
 
     app.router.lifespan_context = lifespan
 
+    @app.get("/healthz")
+    def health() -> dict[str, str]:
+        return {"status": "ok", "service": "cyber-agent-api"}
+
     @app.post("/task", status_code=202)
-    def submit_task(request: TaskRequest, background_tasks: BackgroundTasks, _: None = Depends(verify_token)) -> dict[str, Any]:
+    async def submit_task(request: TaskRequest, _: None = Depends(verify_token)) -> dict[str, Any]:
         if sum(bool(value) for value in (request.agent, request.pipeline, request.agents)) > 1:
             raise HTTPException(status_code=422, detail="agent, pipeline, and parallel agents are mutually exclusive")
         if request.tools is not None and not request.agent:
@@ -165,7 +272,8 @@ def create_app(
                 raise HTTPException(status_code=403, detail={"detail": "agent is not configured for selected tools", "tools": sorted(denied_tools)})
         task_id = str(uuid.uuid4())
         task_store.create(task_id, request.model_dump())
-        background_tasks.add_task(execute_task, task_id, request)
+        publish(task_id, "task_queued", {"target": request.target}, "Task queued.")
+        app.state.running_tasks.append(asyncio.create_task(asyncio.to_thread(execute_task, task_id, request)))
         return {"task_id": task_id, "status": "queued"}
 
     @app.get("/task/{task_id}/status")
@@ -183,18 +291,127 @@ def create_app(
         except KeyError:
             raise HTTPException(status_code=404, detail="task not found") from None
 
+    @app.post("/approve/{task_id}")
+    def approve_task(task_id: str, auto_safe: bool = False, _: None = Depends(verify_token)) -> dict[str, Any]:
+        try:
+            checkpoint = approval_gate.resolve(task_id, "approve", auto_safe)
+        except ApprovalUnavailable:
+            raise HTTPException(status_code=409, detail="task is not waiting for approval") from None
+        except PermissionError as exc:
+            raise HTTPException(status_code=403, detail=str(exc)) from None
+        return {"task_id": task_id, "status": "approved", "checkpoint": checkpoint}
+
+    @app.post("/reject/{task_id}")
+    def reject_task(task_id: str, _: None = Depends(verify_token)) -> dict[str, str]:
+        try:
+            approval_gate.resolve(task_id, "reject")
+        except ApprovalUnavailable:
+            raise HTTPException(status_code=409, detail="task is not waiting for approval") from None
+        return {"task_id": task_id, "status": "rejected"}
+
     @app.get("/status")
     def status(_: None = Depends(verify_token)) -> dict[str, Any]:
         try:
             loaded_models = orchestrator.loaded_models()
         except Exception:
             loaded_models = [{"status": "unavailable"}]
+        try:
+            from framework.onboarding import read_resource_usage
+
+            resources = asdict(read_resource_usage())
+        except Exception:
+            resources = {"ram_used_gb": None, "ram_total_gb": None, "vram_used_gb": None, "vram_total_gb": None, "gpu_name": None}
+        active = orchestrator.runtime_status() if hasattr(orchestrator, "runtime_status") else {"active_tasks": []}
+        running = []
+        now = datetime.now(UTC)
+        for record in task_store.list(limit=1000):
+            if record["status"] not in {"queued", "running", "pending_approval"}:
+                continue
+            created = datetime.fromisoformat(record["created_at"])
+            running.append({
+                "task_id": record["task_id"], "status": record["status"],
+                "elapsed_seconds": max(0.0, (now - created).total_seconds()),
+                "target": (record.get("request") or {}).get("target"),
+                "approval": approval_gate.pending().get(record["task_id"]),
+            })
+        active_tasks = active.get("active_tasks", [])
         return {
+            "active_agent": active_tasks[0].get("agent") if active_tasks else None,
+            "active_tasks": active_tasks,
+            "running_tasks": running,
             "loaded_models": loaded_models,
-            **orchestrator.runtime_status(),
+            "resources": resources,
             "agents": sorted(orchestrator.agents),
             "agent_tools": {name: list(agent.allowed_tools) for name, agent in sorted(orchestrator.agents.items())},
             "pipelines": sorted(configured_pipelines),
         }
+
+    @app.get("/history")
+    def history(last: int = 50, target: str | None = None, _: None = Depends(verify_token)) -> list[dict[str, Any]]:
+        if not 1 <= last <= 1000:
+            raise HTTPException(status_code=422, detail="last must be between 1 and 1000")
+        result = []
+        for record in task_store.list(last, target):
+            request_data = record.get("request") or {}
+            started = datetime.fromisoformat(record["created_at"])
+            ended = datetime.fromisoformat(record["updated_at"])
+            payload = record.get("result") or {}
+            result.append({
+                "task_id": record["task_id"], "description": request_data.get("task", ""),
+                "target": request_data.get("target", ""), "preset": request_data.get("preset"),
+                "status": record["status"], "result": payload.get("response", payload.get("error")),
+                "created_at": record["created_at"], "time_taken_seconds": max(0.0, (ended - started).total_seconds()),
+            })
+        return result
+
+    @app.get("/history/{task_id}/logs")
+    def task_logs(task_id: str, _: None = Depends(verify_token)) -> dict[str, Any]:
+        try:
+            task_store.get(task_id)
+        except KeyError:
+            raise HTTPException(status_code=404, detail="task not found") from None
+        logger = getattr(orchestrator, "logger", None)
+        if logger:
+            events = logger.export(limit=10_000, task_id=task_id)
+        else:
+            with event_lock:
+                events = [event for event in fallback_events if event.get("task_id") == task_id]
+        return {"task_id": task_id, "events": [
+            {**event, "message": _plain_message(event), "raw": event}
+            for event in events
+        ]}
+
+    @app.websocket("/stream")
+    async def stream(websocket: WebSocket, task_id: str | None = None, token_query: str | None = None):
+        supplied = token_query or websocket.query_params.get("token")
+        if supplied is None or not secrets.compare_digest(supplied.encode("utf-8"), token.encode("utf-8")):
+            await websocket.close(code=4401, reason="authentication required")
+            return
+        await websocket.accept()
+        seen: set[str] = set()
+        logger = getattr(orchestrator, "logger", None)
+        try:
+            while True:
+                if logger:
+                    events = logger.export(limit=250, task_id=task_id)
+                else:
+                    with event_lock:
+                        events = [event for event in fallback_events if task_id is None or event.get("task_id") == task_id]
+                for event in reversed(events):
+                    identifier = event.get("event_hash") or f"{event.get('timestamp')}:{event.get('task_id')}:{event.get('component')}"
+                    if identifier in seen:
+                        continue
+                    seen.add(identifier)
+                    if len(seen) > 5000:
+                        seen.clear()
+                        seen.add(identifier)
+                    await websocket.send_json({
+                        "task_id": event.get("task_id"), "timestamp": event.get("timestamp"),
+                        "type": event.get("detail", {}).get("event", event.get("component")),
+                        "message": _plain_message(event), "raw": event,
+                    })
+                await asyncio.sleep(0.25)
+        except WebSocketDisconnect:
+            return
 
     return app

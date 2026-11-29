@@ -12,7 +12,7 @@ from pathlib import Path
 from typing import Any
 
 
-TASK_STATUSES = frozenset({"queued", "running", "completed", "error"})
+TASK_STATUSES = frozenset({"queued", "running", "pending_approval", "completed", "rejected", "error", "timed_out"})
 STATE_SUMMARY_EVENTS = 8
 STATE_DETAIL_CHARS = 1_200
 STATE_COMPACT_INTERVAL = 12
@@ -74,6 +74,21 @@ class TaskStore:
             "status": row[3], "result": json.loads(row[4]) if row[4] else None,
             "request": json.loads(row[5]) if row[5] else None,
         }
+
+    def list(self, limit: int = 100, target: str | None = None) -> list[dict[str, Any]]:
+        """Return newest task summaries, optionally scoped to one exact target."""
+        if not 1 <= limit <= 1000:
+            raise ValueError("limit must be between 1 and 1000")
+        query = "SELECT task_id FROM tasks"
+        values: tuple[Any, ...] = ()
+        if target is not None:
+            query += " WHERE json_extract(request_json, '$.target') = ?"
+            values = (target,)
+        query += " ORDER BY created_at DESC LIMIT ?"
+        values += (limit,)
+        with closing(sqlite3.connect(self.database_path)) as connection:
+            ids = [row[0] for row in connection.execute(query, values).fetchall()]
+        return [self.get(task_id) for task_id in ids]
 
     def recoverable(self) -> list[dict[str, Any]]:
         """Return unfinished requests so an API process can resume them at startup."""
