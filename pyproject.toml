@@ -18,7 +18,7 @@ dependencies = [
 
 [project.optional-dependencies]
 ollama = ["ollama>=0.3"]
-rag = ["chromadb>=0.5"]
+rag = ["chromadb>=0.5", "llama-cpp-python>=0.3.38"]
 ui = ["streamlit>=1.38"]
 native = ["pybind11>=2.11"]
 dev = ["pytest>=8.0", "pytest-asyncio>=0.23"]
