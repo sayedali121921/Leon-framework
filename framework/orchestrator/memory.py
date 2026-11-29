@@ -120,6 +120,70 @@ class TaskStateStore:
             connection.execute("CREATE INDEX IF NOT EXISTS idx_task_state_task ON task_state(task_id, sequence)")
             connection.execute("CREATE TRIGGER IF NOT EXISTS task_state_no_update BEFORE UPDATE ON task_state BEGIN SELECT RAISE(ABORT, 'task state is append-only'); END")
             connection.execute("CREATE TRIGGER IF NOT EXISTS task_state_no_delete BEFORE DELETE ON task_state BEGIN SELECT RAISE(ABORT, 'task state is append-only'); END")
+            connection.execute(
+                """CREATE TABLE IF NOT EXISTS task_events (
+                    sequence INTEGER PRIMARY KEY AUTOINCREMENT,
+                    task_id TEXT NOT NULL,
+                    timestamp TEXT NOT NULL,
+                    agent TEXT NOT NULL,
+                    event_type TEXT NOT NULL,
+                    content TEXT NOT NULL,
+                    metadata_json TEXT NOT NULL
+                )""")
+            connection.execute("CREATE INDEX IF NOT EXISTS idx_task_events_task ON task_events(task_id, sequence)")
+            connection.execute("CREATE TRIGGER IF NOT EXISTS task_events_no_update BEFORE UPDATE ON task_events BEGIN SELECT RAISE(ABORT, 'task events are append-only'); END")
+            connection.execute("CREATE TRIGGER IF NOT EXISTS task_events_no_delete BEFORE DELETE ON task_events BEGIN SELECT RAISE(ABORT, 'task events are append-only'); END")
+
+    def log_event(
+        self,
+        task_id: str,
+        agent: str,
+        event_type: str,
+        content: str,
+        metadata: dict[str, Any] | None = None,
+    ) -> dict[str, Any]:
+        """Append one durable, attributed event to a task's shared history."""
+        if not task_id or not agent or not event_type or not isinstance(content, str):
+            raise ValueError("task_id, agent, event_type, and string content are required")
+        timestamp = datetime.now(UTC).isoformat()
+        encoded_metadata = json.dumps(metadata or {}, sort_keys=True, ensure_ascii=False)
+        with self._lock, closing(sqlite3.connect(self.database_path)) as connection, connection:
+            cursor = connection.execute(
+                "INSERT INTO task_events(task_id, timestamp, agent, event_type, content, metadata_json) VALUES (?, ?, ?, ?, ?, ?)",
+                (task_id, timestamp, agent, event_type, content, encoded_metadata),
+            )
+            sequence = cursor.lastrowid
+        return {
+            "sequence": sequence, "task_id": task_id, "timestamp": timestamp,
+            "agent": agent, "event_type": event_type, "content": content,
+            "metadata": json.loads(encoded_metadata),
+        }
+
+    def get_task_state(self, task_id: str, since: int | str | None = None) -> list[dict[str, Any]]:
+        """Return task history, optionally after a sequence number or timestamp."""
+        if not task_id:
+            raise ValueError("task_id is required")
+        with closing(sqlite3.connect(self.database_path)) as connection:
+            if isinstance(since, int):
+                rows = connection.execute(
+                    "SELECT sequence, timestamp, agent, event_type, content, metadata_json FROM task_events WHERE task_id = ? AND sequence > ? ORDER BY sequence",
+                    (task_id, since),
+                ).fetchall()
+            elif since is not None:
+                rows = connection.execute(
+                    "SELECT sequence, timestamp, agent, event_type, content, metadata_json FROM task_events WHERE task_id = ? AND timestamp > ? ORDER BY sequence",
+                    (task_id, since),
+                ).fetchall()
+            else:
+                rows = connection.execute(
+                    "SELECT sequence, timestamp, agent, event_type, content, metadata_json FROM task_events WHERE task_id = ? ORDER BY sequence",
+                    (task_id,),
+                ).fetchall()
+        return [
+            {"sequence": row[0], "task_id": task_id, "timestamp": row[1], "agent": row[2],
+             "event_type": row[3], "content": row[4], "metadata": json.loads(row[5])}
+            for row in rows
+        ]
 
     def append(self, task_id: str, kind: str, detail: dict[str, Any]) -> dict[str, Any]:
         if not task_id or not kind:

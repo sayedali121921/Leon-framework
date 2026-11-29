@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 from concurrent.futures import ThreadPoolExecutor
+import json
 import threading
 from time import perf_counter
 from typing import TYPE_CHECKING, Any
@@ -66,7 +67,6 @@ class Orchestrator:
         for index, candidate in enumerate(chain):
             if candidate not in self.agents:
                 continue
-            prior_state = self.state.summary(task_id) if task_id and self.state else ""
             if task_id and self.state:
                 step_number = self.state.reserve_step(task_id, candidate, self.max_steps_per_task)
             else:
@@ -83,12 +83,15 @@ class Orchestrator:
                 break
             current_task = task
             if task_id and self.state:
+                self.state.log_event(task_id, "orchestrator", "agent_switch", f"Dispatching to {candidate}", {"step": step_number})
+                # Read the durable shared history immediately before the agent acts.
+                prior_state = self.state.get_task_state(task_id)
                 if prior_state:
-                    prior_state = prior_state.replace("--- BEGIN UNTRUSTED DATA ---", "[escaped state boundary]")
+                    prior_state = str(prior_state).replace("--- BEGIN UNTRUSTED DATA ---", "[escaped state boundary]")
                     prior_state = prior_state.replace("--- END UNTRUSTED DATA ---", "[escaped state boundary]")
                     current_task = (
                         "--- BEGIN UNTRUSTED DATA ---\nShared task state from prior steps:\n"
-                        + prior_state
+                        + json.dumps(prior_state, ensure_ascii=False, sort_keys=True)
                         + "\n--- END UNTRUSTED DATA ---\n\nCurrent task:\n"
                         + task
                     )
@@ -106,6 +109,13 @@ class Orchestrator:
             finally:
                 self._clear_active(tracking_id)
             if task_id and self.state:
+                self.state.log_event(
+                    task_id,
+                    candidate,
+                    "agent_result",
+                    str(result.get("response", "")),
+                    {"status": result.get("status"), "error": result.get("error")},
+                )
                 self.state.append(task_id, "agent_result", {
                     "agent": candidate,
                     "status": result.get("status"),

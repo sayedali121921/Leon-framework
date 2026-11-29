@@ -1,6 +1,8 @@
 import tempfile
 import unittest
 import sqlite3
+import subprocess
+import sys
 from contextlib import closing
 from pathlib import Path
 
@@ -46,6 +48,54 @@ class TaskStoreTests(unittest.TestCase):
             with self.assertRaises(sqlite3.IntegrityError):
                 with closing(sqlite3.connect(path)) as connection, connection:
                     connection.execute("DELETE FROM task_state")
+
+    def test_event_api_persists_full_and_incremental_history_across_process_restart(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "events.db"
+            write_code = (
+                "from framework.orchestrator.memory import TaskStateStore; import os; "
+                f"s=TaskStateStore({str(path)!r}); "
+                "s.log_event('task-restart','planner','hypothesis','service may be exposed',{'port':443}); "
+                "s.log_event('task-restart','agent','command_result','connection refused'); "
+                "os._exit(23)"
+            )
+            process = subprocess.run([sys.executable, "-c", write_code], check=False)
+            self.assertEqual(process.returncode, 23)
+
+            read_code = (
+                "from framework.orchestrator.memory import TaskStateStore; import json; "
+                f"s=TaskStateStore({str(path)!r}); "
+                "print(json.dumps(s.get_task_state('task-restart')))"
+            )
+            restarted = subprocess.run([sys.executable, "-c", read_code], check=True, capture_output=True, text=True)
+            import json
+            history = json.loads(restarted.stdout)
+            self.assertEqual([event["event_type"] for event in history], ["hypothesis", "command_result"])
+            self.assertEqual(history[0]["metadata"], {"port": 443})
+            self.assertEqual(history[1]["content"], "connection refused")
+            self.assertEqual(TaskStateStore(path).get_task_state("task-restart", since=history[0]["sequence"]), [history[1]])
+
+    def test_orchestrator_reads_shared_events_before_agent_and_records_result(self) -> None:
+        from framework.orchestrator import EventLogger, Orchestrator
+
+        class EchoAgent:
+            name = "echo"
+            role_prompt = "echo"
+            def run(self, task, **kwargs):
+                self.seen_task = task
+                return {"agent": "echo", "response": "done", "status": "ok"}
+
+        with tempfile.TemporaryDirectory() as directory:
+            logger = EventLogger(Path(directory) / "events.db")
+            orchestrator = Orchestrator(logger=logger)
+            agent = EchoAgent()
+            orchestrator.register(agent)
+            orchestrator.state.log_event("task-1", "operator", "hypothesis", "existing durable fact")
+            orchestrator.dispatch("review evidence", "echo", task_id="task-1")
+            self.assertIn("existing durable fact", agent.seen_task)
+            history = orchestrator.state.get_task_state("task-1")
+        self.assertEqual(history[-1]["event_type"], "agent_result")
+        self.assertEqual(history[-1]["content"], "done")
 
     def test_compacts_long_state_into_attempt_result_categories(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
