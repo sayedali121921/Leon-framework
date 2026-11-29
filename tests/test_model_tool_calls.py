@@ -85,6 +85,21 @@ class ModelToolCallTests(unittest.TestCase):
         self.assertEqual(sandbox.timeout, 17)
         self.assertEqual(dispatcher.MAX_AUTOMATIC_RETRIES, 0)
 
+    def test_dispatcher_caches_repeated_verified_parser_results(self) -> None:
+        class CountingSandbox:
+            calls = 0
+
+            def execute(self, cmd, timeout=10, max_mem_mb=256, input_data=None):
+                self.calls += 1
+                return json.dumps({"parser": "python", "host_count": 0, "hosts": []})
+
+        sandbox = CountingSandbox()
+        dispatcher = ToolDispatcher(sandbox)
+        first = dispatcher.invoke("parse_nmap", {"xml": "<nmaprun/>"}, ["parse_nmap"])
+        second = dispatcher.invoke("parse_nmap", {"xml": "<nmaprun/>"}, ["parse_nmap"])
+        self.assertEqual(sandbox.calls, 1)
+        self.assertEqual(first, second)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -36,7 +36,7 @@ Status reviewed against the current defensive, local-first architecture. **Prese
 | Item | Status | Evidence / remaining work |
 |---|---|---|
 | Parallel independent recon | Present for independent agent analysis | The API can run explicitly selected agents concurrently; sequential pipelines remain ordered. No active network recon tool exists. |
-| Cache repeated lookup/tool output | Partial | Per-agent local RAG query cache is bounded; parser results are not cached and no live CVE lookup exists. |
+| Cache repeated lookup/tool output | Partial | Per-agent RAG queries and verified parser outputs are cached with bounded LRU stores; no live CVE lookup exists. |
 | Pre-warm resident models at startup | Present for resident router | FastAPI startup sends a short schema-constrained warm-up request with `keep_alive=-1`; specialist models remain on-demand. |
 | Completion time vs Cybench human baselines | Out of scope / operational | No Cybench task adapter or baseline dataset is included. |
 

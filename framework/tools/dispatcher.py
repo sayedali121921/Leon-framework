@@ -4,6 +4,9 @@ from __future__ import annotations
 
 import json
 import sys
+import hashlib
+import threading
+from collections import OrderedDict
 from collections.abc import Iterable, Mapping
 from pathlib import Path
 from typing import Any
@@ -22,6 +25,7 @@ class ToolDispatcher:
     KNOWN_TOOLS = frozenset({"parse_nmap", "parse_log", "parse_pcap"})
     MAX_AUTOMATIC_RETRIES = 0
     MAX_FILE_BYTES = 128 * 1024 * 1024
+    MAX_CACHE_ENTRIES = 256
 
     def __init__(
         self,
@@ -32,6 +36,8 @@ class ToolDispatcher:
         self.sandbox = sandbox
         self.input_root = Path(input_root).resolve()
         self.timeouts = {**DEFAULT_TOOL_TIMEOUTS, **dict(timeouts or {})}
+        self._cache: OrderedDict[str, dict[str, Any]] = OrderedDict()
+        self._cache_lock = threading.Lock()
         if set(self.timeouts) - self.KNOWN_TOOLS:
             raise ValueError("timeout configuration contains an unknown tool")
         if any(not isinstance(seconds, int) or not 1 <= seconds <= 300 for seconds in self.timeouts.values()):
@@ -52,8 +58,13 @@ class ToolDispatcher:
         timeout = self.timeouts[tool_name] if timeout is None else timeout
         if not 1 <= timeout <= 300:
             raise ValueError("tool timeout must be between 1 and 300 seconds")
-        if tool_name in {"parse_log", "parse_pcap"}:
-            self._validate_input_path(payload)
+        resolved_path = self._validate_input_path(payload) if tool_name in {"parse_log", "parse_pcap"} else None
+        cache_key = self._cache_key(tool_name, payload, resolved_path)
+        with self._cache_lock:
+            cached = self._cache.get(cache_key)
+            if cached is not None:
+                self._cache.move_to_end(cache_key)
+                return json.loads(json.dumps(cached))
         encoded = json.dumps(payload, separators=(",", ":"))
         if len(encoded.encode("utf-8")) > 64 * 1024:
             raise ValueError("tool payload must be under 64 KiB; pass a local file path for large inputs")
@@ -79,7 +90,25 @@ class ToolDispatcher:
         if not isinstance(parsed, dict):
             raise ValueError("tool worker returned an invalid result")
         self._verify_result(tool_name, parsed)
+        with self._cache_lock:
+            self._cache[cache_key] = json.loads(json.dumps(parsed))
+            self._cache.move_to_end(cache_key)
+            while len(self._cache) > self.MAX_CACHE_ENTRIES:
+                self._cache.popitem(last=False)
         return parsed
+
+    @staticmethod
+    def _cache_key(tool_name: str, payload: dict[str, Any], resolved_path: Path | None) -> str:
+        cache_input: dict[str, Any] = {"tool": tool_name}
+        if resolved_path is not None:
+            stat = resolved_path.stat()
+            cache_input["file"] = {
+                "path": str(resolved_path), "size": stat.st_size, "mtime_ns": stat.st_mtime_ns,
+            }
+        else:
+            cache_input["payload"] = payload
+        canonical = json.dumps(cache_input, sort_keys=True, separators=(",", ":"))
+        return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
 
     @staticmethod
     def _verify_result(tool_name: str, result: dict[str, Any]) -> None:
