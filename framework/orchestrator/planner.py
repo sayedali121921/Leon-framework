@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Sequence
+import threading
 from time import perf_counter
 from typing import TYPE_CHECKING, Any
 
@@ -35,6 +36,8 @@ class Orchestrator:
         self.confidence_threshold = confidence_threshold
         self.state = TaskStateStore(logger.database_path) if logger else None
         self.fallback_chains = {name: tuple(chain) for name, chain in (fallback_chains or {}).items()}
+        self._active_lock = threading.Lock()
+        self._active_tasks: dict[str, dict[str, Any]] = {}
 
     def register(self, agent: Agent) -> None:
         if agent.name in self.agents:
@@ -54,6 +57,7 @@ class Orchestrator:
         started = perf_counter()
         result: dict[str, Any] = {}
         chain = (agent_name, *self.fallback_chains.get(agent_name, ()))
+        tracking_id = task_id or f"thread-{threading.get_ident()}"
         for index, candidate in enumerate(chain):
             if candidate not in self.agents:
                 continue
@@ -74,11 +78,15 @@ class Orchestrator:
                     self.state.append(task_id, "fallback_selected", {"from": agent_name, "to": candidate, "attempt": index + 1})
             elif index:
                 current_task = f"An earlier configured agent failed. Provide an independent review.\n\nTask:\n{task}"
-            result = self.agents[candidate].run(
-                current_task,
-                task_id=task_id,
-                allowed_tools=allowed_tools if candidate == agent_name else None,
-            )
+            self._set_active(tracking_id, candidate, index + 1)
+            try:
+                result = self.agents[candidate].run(
+                    current_task,
+                    task_id=task_id,
+                    allowed_tools=allowed_tools if candidate == agent_name else None,
+                )
+            finally:
+                self._clear_active(tracking_id)
             if task_id and self.state:
                 self.state.append(task_id, "agent_result", {
                     "agent": candidate,
@@ -135,6 +143,19 @@ class Orchestrator:
     def loaded_models(self) -> list[dict[str, Any]]:
         """Expose router backend state without leaking the backend field."""
         return self._router_model.loaded_models() if self._router_model else []
+
+    def runtime_status(self) -> dict[str, Any]:
+        """Snapshot in-flight agent and step information for the local status API."""
+        with self._active_lock:
+            return {"active_tasks": [dict(task_id=key, **value) for key, value in self._active_tasks.items()]}
+
+    def _set_active(self, task_id: str, agent_name: str, step: int) -> None:
+        with self._active_lock:
+            self._active_tasks[task_id] = {"agent": agent_name, "step": step}
+
+    def _clear_active(self, task_id: str) -> None:
+        with self._active_lock:
+            self._active_tasks.pop(task_id, None)
 
     def dispatch_auto(self, task: str, task_id: str | None = None) -> dict[str, Any]:
         agent_name, confidence, route_status = self.route(task, task_id)

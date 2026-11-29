@@ -21,7 +21,9 @@ class AgentTests(unittest.TestCase):
 
             self.assertEqual(result["status"], "ok")
             self.assertEqual(result["rag_snapshot"]["version"], "mitre-2026.1")
-            self.assertEqual(logger.recent(task_id="task-7")[0].component, "agent:threat_intel")
+            event = logger.recent(task_id="task-7")[0]
+            self.assertEqual(event.component, "agent:threat_intel")
+            self.assertEqual(event.detail["response"], "contextualized")
 
     def test_bounds_and_caches_retrieved_chunks_per_agent(self) -> None:
         class CountingRAG(InMemoryRAG):

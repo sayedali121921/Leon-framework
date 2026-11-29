@@ -1,4 +1,5 @@
 import tempfile
+import threading
 import unittest
 from pathlib import Path
 
@@ -8,6 +9,29 @@ from framework.orchestrator import EventLogger, Orchestrator
 
 
 class PlannerTests(unittest.TestCase):
+    def test_runtime_status_reports_active_agent_and_step(self) -> None:
+        started = threading.Event()
+        release = threading.Event()
+
+        class BlockingBackend(ModelBackend):
+            def generate(self, prompt, system="", tools=None, keep_alive="5m"):
+                started.set()
+                release.wait(timeout=2)
+                return {"content": "done"}
+
+        orchestrator = Orchestrator()
+        orchestrator.register(make_role_agent("recon", BlockingBackend()))
+        worker = threading.Thread(target=orchestrator.dispatch, args=("scan input", "recon", "live-task"))
+        worker.start()
+        self.assertTrue(started.wait(timeout=2))
+        self.assertEqual(
+            orchestrator.runtime_status()["active_tasks"],
+            [{"task_id": "live-task", "agent": "recon", "step": 1}],
+        )
+        release.set()
+        worker.join(timeout=2)
+        self.assertEqual(orchestrator.runtime_status()["active_tasks"], [])
+
     def test_configured_fallback_chain_uses_distinct_agent_after_failure(self) -> None:
         class FailingBackend(ModelBackend):
             def generate(self, prompt, system="", tools=None, keep_alive="5m"):

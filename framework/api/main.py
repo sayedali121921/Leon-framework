@@ -159,6 +159,7 @@ def create_app(
             loaded_models = [{"status": "unavailable"}]
         return {
             "loaded_models": loaded_models,
+            **orchestrator.runtime_status(),
             "agents": sorted(orchestrator.agents),
             "agent_tools": {name: list(agent.allowed_tools) for name, agent in sorted(orchestrator.agents.items())},
             "pipelines": sorted(configured_pipelines),

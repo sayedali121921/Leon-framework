@@ -165,7 +165,11 @@ class Agent:
             response = re.sub(r"<think>.*$", "", response, flags=re.IGNORECASE | re.DOTALL).strip()
             return self._result(response=response, status="ok", started=started, task_id=task_id, rag_snapshot=rag_snapshot, prompt_digest=prompt_digest, model_name=model_name)
         except (ModelBackendError, OSError, RuntimeError, ValueError) as exc:
-            return self._result(response="", status="error", started=started, error=str(exc), task_id=task_id, rag_snapshot=rag_snapshot, prompt_digest=prompt_digest, model_name=model_name)
+            return self._result(
+                response="", status="error", started=started, error=str(exc),
+                failure_class=self._classify_failure(exc), task_id=task_id,
+                rag_snapshot=rag_snapshot, prompt_digest=prompt_digest, model_name=model_name,
+            )
 
     @staticmethod
     def _budget_prompt(prompt: str, context: str = "") -> str:
@@ -262,6 +266,18 @@ class Agent:
             return "verification_or_input"
         return "tool_error"
 
+    @staticmethod
+    def _classify_failure(error: Exception) -> str:
+        if isinstance(error, ModelBackendError):
+            return "model_unavailable_or_invalid_response"
+        if isinstance(error, TimeoutError):
+            return "timeout"
+        if isinstance(error, ValueError):
+            return "verification_or_input"
+        if isinstance(error, OSError):
+            return "io_error"
+        return "agent_error"
+
     def _tool_definitions(self, allowed_tools: Sequence[str] | None = None) -> list[dict[str, Any]]:
         definitions: list[dict[str, Any]] = []
         for tool_name in self.allowed_tools if allowed_tools is None else allowed_tools:
@@ -297,6 +313,7 @@ class Agent:
         status: str,
         started: float,
         error: str | None = None,
+        failure_class: str | None = None,
         task_id: str | None = None,
         rag_snapshot: dict[str, object] | None = None,
         prompt_digest: str | None = None,
@@ -311,13 +328,20 @@ class Agent:
         }
         if error:
             result["error"] = error
+        if failure_class:
+            result["failure_class"] = failure_class
         if rag_snapshot:
             result["rag_snapshot"] = rag_snapshot
         if self.logger:
             self.logger.log(
                 f"agent:{self.name}",
                 status,
-                {"allowed_tools": list(self.allowed_tools), "error": error, "rag_snapshot": rag_snapshot, "model": model_name, "prompt_sha256": prompt_digest},
+                {
+                    "allowed_tools": list(self.allowed_tools), "error": error,
+                    "failure_class": failure_class, "rag_snapshot": rag_snapshot,
+                    "model": model_name, "prompt_sha256": prompt_digest,
+                    "response": response,
+                },
                 latency_ms,
                 task_id,
             )
