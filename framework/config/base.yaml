@@ -4,6 +4,7 @@ models:
   reasoner: deepseek-r1:7b
   coder: qwen2.5-coder:7b
   general: mistral-7b-instruct-v0.3-q4_k_m
+  cleaner: qwen3:1.7b
 
 # Context budgets follow the configured role aliases; tune against available RAM/VRAM.
 model_contexts:
@@ -12,6 +13,10 @@ model_contexts:
   reasoner: 16384
   coder: 8192
   general: 8192
+  cleaner: 4096
+
+compaction_model: cleaner
+compaction_interval: 15
 
 rag_sources:
   cve_db:

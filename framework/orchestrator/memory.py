@@ -6,6 +6,7 @@ import json
 import sqlite3
 import threading
 import uuid
+from collections.abc import Callable
 from contextlib import closing
 from datetime import UTC, datetime
 from pathlib import Path
@@ -17,6 +18,7 @@ STATE_SUMMARY_EVENTS = 8
 STATE_DETAIL_CHARS = 1_200
 STATE_COMPACT_INTERVAL = 12
 STATE_COMPACT_ITEMS = 12
+DEFAULT_EVENT_COMPACTION_INTERVAL = 15
 
 
 class DuplicateTaskError(ValueError):
@@ -102,10 +104,20 @@ class TaskStore:
 class TaskStateStore:
     """Append-only shared task memory with a compact context view for agents."""
 
-    def __init__(self, database_path: str | Path) -> None:
+    def __init__(
+        self,
+        database_path: str | Path,
+        compactor: Callable[[list[dict[str, Any]]], dict[str, Any]] | None = None,
+        compaction_interval: int = DEFAULT_EVENT_COMPACTION_INTERVAL,
+    ) -> None:
+        if compaction_interval < 1:
+            raise ValueError("compaction_interval must be at least 1")
         self.database_path = Path(database_path)
         self.database_path.parent.mkdir(parents=True, exist_ok=True)
         self._lock = threading.Lock()
+        self._compaction_lock = threading.Lock()
+        self.compactor = compactor
+        self.compaction_interval = compaction_interval
         with closing(sqlite3.connect(self.database_path)) as connection, connection:
             connection.execute(
                 """CREATE TABLE IF NOT EXISTS task_state (
@@ -153,11 +165,83 @@ class TaskStateStore:
                 (task_id, timestamp, agent, event_type, content, encoded_metadata),
             )
             sequence = cursor.lastrowid
-        return {
+        event = {
             "sequence": sequence, "task_id": task_id, "timestamp": timestamp,
             "agent": agent, "event_type": event_type, "content": content,
             "metadata": json.loads(encoded_metadata),
         }
+        if event_type != "compaction_summary":
+            self.compact_events_if_due(task_id)
+        return event
+
+    def compact_events_if_due(self, task_id: str) -> bool:
+        """Summarize a configured batch of raw events and persist the structured result."""
+        if self.compactor is None:
+            return False
+        with self._compaction_lock:
+            with closing(sqlite3.connect(self.database_path)) as connection:
+                previous = connection.execute(
+                    "SELECT sequence, metadata_json, content FROM task_events WHERE task_id = ? AND event_type = 'compaction_summary' ORDER BY sequence DESC LIMIT 1",
+                    (task_id,),
+                ).fetchone()
+                since_sequence = int(json.loads(previous[1]).get("through_sequence", previous[0])) if previous else 0
+                rows = connection.execute(
+                    "SELECT sequence, timestamp, agent, event_type, content, metadata_json FROM task_events WHERE task_id = ? AND sequence > ? AND event_type != 'compaction_summary' ORDER BY sequence",
+                    (task_id, since_sequence),
+                ).fetchall()
+            if len(rows) < self.compaction_interval:
+                return False
+            events = [
+                {"sequence": row[0], "timestamp": row[1], "agent": row[2], "event_type": row[3],
+                 "content": row[4], "metadata": json.loads(row[5])}
+                for row in rows
+            ]
+            if previous:
+                events.insert(0, {
+                    "sequence": previous[0], "timestamp": "", "agent": "compactor",
+                    "event_type": "prior_compaction_summary", "content": previous[2], "metadata": {},
+                })
+            summary = self.compactor(events)
+            if not isinstance(summary, dict) or set(summary) != {"tried", "confirmed", "open"}:
+                raise ValueError("compactor must return tried, confirmed, and open sections")
+            for section in ("tried", "confirmed", "open"):
+                if not isinstance(summary[section], list) or any(not isinstance(item, str) for item in summary[section]):
+                    raise ValueError(f"compaction section {section} must be a list of strings")
+            summary = {section: summary[section][:30] for section in ("tried", "confirmed", "open")}
+            timestamp = datetime.now(UTC).isoformat()
+            metadata = {"through_sequence": events[-1]["sequence"], "event_count": len(events)}
+            with self._lock, closing(sqlite3.connect(self.database_path)) as connection, connection:
+                connection.execute(
+                    "INSERT INTO task_events(task_id, timestamp, agent, event_type, content, metadata_json) VALUES (?, ?, 'compactor', 'compaction_summary', ?, ?)",
+                    (task_id, timestamp, json.dumps(summary, ensure_ascii=False, sort_keys=True), json.dumps(metadata, sort_keys=True)),
+                )
+            return True
+
+    def get_agent_context(self, task_id: str) -> list[dict[str, Any]]:
+        """Return the latest compaction summary and only the raw events after it."""
+        with closing(sqlite3.connect(self.database_path)) as connection:
+            summary = connection.execute(
+                "SELECT sequence, timestamp, agent, event_type, content, metadata_json FROM task_events WHERE task_id = ? AND event_type = 'compaction_summary' ORDER BY sequence DESC LIMIT 1",
+                (task_id,),
+            ).fetchone()
+        if summary is None:
+            return self.get_task_state(task_id)
+        through_sequence = int(json.loads(summary[5]).get("through_sequence", summary[0]))
+        summary_event = {
+            "sequence": summary[0], "task_id": task_id, "timestamp": summary[1], "agent": summary[2],
+            "event_type": summary[3], "content": summary[4], "metadata": json.loads(summary[5]),
+        }
+        with closing(sqlite3.connect(self.database_path)) as connection:
+            rows = connection.execute(
+                "SELECT sequence, timestamp, agent, event_type, content, metadata_json FROM task_events WHERE task_id = ? AND sequence > ? AND event_type != 'compaction_summary' ORDER BY sequence",
+                (task_id, through_sequence),
+            ).fetchall()
+        raw_events = [
+            {"sequence": row[0], "task_id": task_id, "timestamp": row[1], "agent": row[2],
+             "event_type": row[3], "content": row[4], "metadata": json.loads(row[5])}
+            for row in rows
+        ]
+        return [summary_event, *raw_events]
 
     def get_task_state(self, task_id: str, since: int | str | None = None) -> list[dict[str, Any]]:
         """Return task history, optionally after a sequence number or timestamp."""

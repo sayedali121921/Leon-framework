@@ -54,6 +54,8 @@ class AppConfig:
     profile: str = "local"
     pipelines: dict[str, tuple[str, ...]] = field(default_factory=dict)
     fallback_chains: dict[str, tuple[str, ...]] = field(default_factory=dict)
+    compaction_model: str | None = None
+    compaction_interval: int = 15
 
     def validate(self) -> None:
         try:
@@ -69,6 +71,10 @@ class AppConfig:
             raise ConfigError("confidence_threshold must be between 0 and 1")
         if not 1 <= self.max_steps_per_task <= 24:
             raise ConfigError("max_steps_per_task must be between 1 and the hard limit of 24")
+        if self.compaction_interval < 1:
+            raise ConfigError("compaction_interval must be at least 1")
+        if self.compaction_model is not None and self.compaction_model not in self.models:
+            raise ConfigError(f"compaction_model references unknown model alias {self.compaction_model}")
         if set(self.tool_timeouts) - SUPPORTED_TOOLS:
             raise ConfigError(f"tool_timeouts contains unsupported tools: {sorted(set(self.tool_timeouts) - SUPPORTED_TOOLS)}")
         if any(not 1 <= timeout <= 300 for timeout in self.tool_timeouts.values()):
@@ -207,6 +213,8 @@ def load_config(config_dir: str | Path, profile: str = "local") -> AppConfig:
         profile=profile,
         pipelines={name: tuple(value) for name, value in raw.get("pipelines", {}).items()},
         fallback_chains={name: tuple(value) for name, value in raw.get("fallback_chains", {}).items()},
+        compaction_model=str(raw["compaction_model"]) if raw.get("compaction_model") else None,
+        compaction_interval=int(raw.get("compaction_interval", 15)),
     )
     config.validate()
     return config

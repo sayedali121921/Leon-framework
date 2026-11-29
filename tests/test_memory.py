@@ -3,6 +3,7 @@ import unittest
 import sqlite3
 import subprocess
 import sys
+import json
 from contextlib import closing
 from pathlib import Path
 
@@ -96,6 +97,45 @@ class TaskStoreTests(unittest.TestCase):
             history = orchestrator.state.get_task_state("task-1")
         self.assertEqual(history[-1]["event_type"], "agent_result")
         self.assertEqual(history[-1]["content"], "done")
+
+    def test_periodic_compaction_summarizes_long_log_and_bounds_agent_context(self) -> None:
+        fixture_path = Path(__file__).parent / "fixtures" / "task_compaction_golden.json"
+        golden = json.loads(fixture_path.read_text(encoding="utf-8"))
+        compactor_inputs = []
+
+        def fake_qwen_compactor(events):
+            compactor_inputs.append(events)
+            content = " ".join(event["content"] for event in events)
+            expected = golden["expected"]
+            self.assertTrue(all(term in content for term in golden["preserve_terms"]))
+            return expected
+
+        with tempfile.TemporaryDirectory() as directory:
+            store = TaskStateStore(Path(directory) / "events.db", compactor=fake_qwen_compactor)
+            for index in range(32):
+                content = f"event {index}: routine evidence check"
+                if index == 0:
+                    content = "Queried 127.0.0.1:8080 over HTTP"
+                elif index == 1:
+                    content = "HTTP returned status 200"
+                elif index == 2:
+                    content = "Response body still needs review"
+                store.log_event("compact-task", "agent", "command_result", content)
+            summaries = [item for item in store.get_task_state("compact-task") if item["event_type"] == "compaction_summary"]
+            context = store.get_agent_context("compact-task")
+            store.log_event("compact-task", "agent", "hypothesis", "new lead after compaction")
+            updated_context = store.get_agent_context("compact-task")
+
+        self.assertEqual(len(compactor_inputs), 2)
+        self.assertGreaterEqual(len(compactor_inputs[0]), 15)
+        self.assertEqual(len(summaries), 2)
+        latest = json.loads(context[0]["content"])
+        self.assertEqual(latest["confirmed"], golden["expected"]["confirmed"])
+        self.assertLess(len(context), 32)
+        self.assertEqual(
+            [event["event_type"] for event in updated_context],
+            ["compaction_summary", "command_result", "command_result", "hypothesis"],
+        )
 
     def test_compacts_long_state_into_attempt_result_categories(self) -> None:
         with tempfile.TemporaryDirectory() as directory:

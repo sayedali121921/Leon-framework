@@ -50,6 +50,8 @@ def build_orchestrator(
         confidence_threshold=config.confidence_threshold,
         fallback_chains=config.fallback_chains,
         max_steps_per_task=config.max_steps_per_task,
+        compaction_model=models.get(config.compaction_model) if config.compaction_model else None,
+        compaction_interval=config.compaction_interval,
     )
     for name, agent_config in config.agents.items():
         role = agent_config.role or name

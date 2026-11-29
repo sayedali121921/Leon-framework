@@ -1,0 +1,8 @@
+{
+  "expected": {
+    "tried": ["Queried 127.0.0.1:8080 over HTTP"],
+    "confirmed": ["HTTP returned status 200"],
+    "open": ["Response body still needs review"]
+  },
+  "preserve_terms": ["127.0.0.1:8080", "status 200", "body"]
+}

@@ -4,6 +4,7 @@ models:
   reasoner: leon-qwen3-4b-thinking
   coder: leon-whiterabbitneo-7b
   general: leon-qwen3-4b-instruct
+  cleaner: leon-qwen3-1.7b
 
 model_contexts:
   orchestrator: 4096
@@ -11,6 +12,10 @@ model_contexts:
   reasoner: 8192
   coder: 8192
   general: 4096
+  cleaner: 4096
+
+compaction_model: cleaner
+compaction_interval: 15
 
 sandbox: python_fallback
 auth: static_token
