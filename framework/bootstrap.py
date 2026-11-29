@@ -5,7 +5,7 @@ from __future__ import annotations
 from collections.abc import Callable
 from pathlib import Path
 
-from framework.adapters import ChromaRAG, LlamaServerBackend, ModelBackend, OllamaBackend, RAGError, RAGSource, UnavailableRAG, make_sandbox
+from framework.adapters import ChromaRAG, LlamaServerBackend, ModelBackend, OllamaBackend, RAGError, RAGSource, ScopedRAG, UnavailableRAG, make_sandbox
 from framework.agents import (
     Agent,
 )
@@ -64,16 +64,23 @@ def build_orchestrator(
     )
     for name, agent_config in config.agents.items():
         role = agent_config.role or name
+        allowed_sources = agent_config.rag_scope or ((agent_config.rag,) if agent_config.rag else ())
+        scoped_sources = {source_name: rags[source_name] for source_name in allowed_sources}
+        rag_binding = (
+            next(iter(scoped_sources.values())) if len(scoped_sources) == 1
+            else ScopedRAG(scoped_sources) if scoped_sources else None
+        )
         orchestrator.register(Agent(
             name=name,
             role_prompt=ROLE_PROMPTS.get(role, ROLE_PROMPTS["general"]),
             model=models[agent_config.model],
-            rag=rags.get(agent_config.rag) if agent_config.rag else None,
+            rag=rag_binding,
             sandbox=sandbox,
             allowed_tools=agent_config.tools,
             tool_dispatcher=dispatcher,
             logger=logger,
             watchdog=watchdog,
+            max_rag_chunk_tokens=agent_config.rag_chunk_tokens,
         ))
     # The general fallback is an implementation invariant, not a user-routed specialist.
     if "general" not in orchestrator.agents:

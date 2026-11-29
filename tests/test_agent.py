@@ -4,6 +4,7 @@ from pathlib import Path
 
 from framework.adapters import InMemoryRAG, StaticBackend
 from framework.agents import make_role_agent
+from framework.agents.base_agent import count_rag_tokens, truncate_rag_chunk
 from framework.orchestrator import EventLogger
 
 
@@ -42,7 +43,12 @@ class AgentTests(unittest.TestCase):
         self.assertTrue(hit_second)
         self.assertEqual(rag.calls, 1)
         self.assertEqual(first, second)
-        self.assertLessEqual(len(first[0]), 1_800)
+        self.assertLessEqual(count_rag_tokens(first[0]), agent.max_rag_chunk_tokens)
+
+    def test_retrieved_chunks_respect_configured_token_budget(self) -> None:
+        truncated = truncate_rag_chunk("technique evidence " * 200, 32)
+        self.assertLessEqual(count_rag_tokens(truncated), 32)
+        self.assertIn("truncated", truncated)
 
 
 if __name__ == "__main__":

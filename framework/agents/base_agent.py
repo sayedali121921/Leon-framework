@@ -104,9 +104,26 @@ TOOL_DEFINITIONS: dict[str, dict[str, Any]] = {
 }
 
 MAX_PROMPT_CHARS = 18_000
-MAX_RAG_CHUNK_CHARS = 1_800
 MAX_RAG_CACHE_ENTRIES = 128
 RAG_TRUNCATION_MARKER = "\n[Retrieved chunk truncated.]"
+
+
+def count_rag_tokens(text: str) -> int:
+    """Conservative tokenizer-independent count used for a bounded retrieval budget."""
+    return len(re.findall(r"\w{1,4}|[^\w\s]", text, flags=re.UNICODE))
+
+
+def truncate_rag_chunk(text: str, max_tokens: int) -> str:
+    if max_tokens < 1:
+        raise ValueError("max_tokens must be positive")
+    if count_rag_tokens(text) <= max_tokens:
+        return text
+    marker_tokens = count_rag_tokens(RAG_TRUNCATION_MARKER)
+    keep = max(0, max_tokens - marker_tokens)
+    spans = list(re.finditer(r"\w{1,4}|[^\w\s]", text, flags=re.UNICODE))
+    prefix = text[:spans[keep - 1].end()].rstrip() if keep else ""
+    truncated = prefix + (RAG_TRUNCATION_MARKER if marker_tokens <= max_tokens else "")
+    return truncated
 
 
 def wrap_tool_output(name: str, result: dict[str, Any]) -> str:
@@ -129,6 +146,7 @@ class Agent:
     tool_dispatcher: ToolDispatcher | None = None
     logger: EventLogger | None = None
     watchdog: Watchdog | None = None
+    max_rag_chunk_tokens: int = 256
     _rag_cache: OrderedDict[tuple[str, int], tuple[str, ...]] = field(default_factory=OrderedDict, init=False, repr=False)
     _rag_cache_lock: threading.Lock = field(default_factory=threading.Lock, init=False, repr=False)
 
@@ -137,6 +155,8 @@ class Agent:
             raise ValueError("agent name is required")
         if any(not item or not isinstance(item, str) for item in self.allowed_tools):
             raise ValueError("allowed_tools must contain non-empty names")
+        if not 1 <= self.max_rag_chunk_tokens <= 4096:
+            raise ValueError("max_rag_chunk_tokens must be between 1 and 4096")
         if self.watchdog is None:
             from framework.orchestrator.watchdog import Watchdog
 
@@ -231,8 +251,7 @@ class Agent:
         if self.rag is None:
             return [], False
         documents = [
-            text if len(text := str(document)) <= MAX_RAG_CHUNK_CHARS
-            else text[:MAX_RAG_CHUNK_CHARS - len(RAG_TRUNCATION_MARKER)] + RAG_TRUNCATION_MARKER
+            truncate_rag_chunk(str(document), self.max_rag_chunk_tokens)
             for document in self.rag.query(query, k=k)
         ]
         with self._rag_cache_lock:

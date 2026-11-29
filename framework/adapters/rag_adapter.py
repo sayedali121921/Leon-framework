@@ -6,6 +6,7 @@ import json
 import os
 from abc import ABC, abstractmethod
 from pathlib import Path
+from collections.abc import Mapping
 
 from framework.adapters.local_embeddings import EMBEDDING_NAME, ExplicitHashEmbedding, NomicGGUFEmbedding
 
@@ -29,6 +30,25 @@ class RAGSource(ABC):
     @abstractmethod
     def snapshot_info(self) -> dict[str, object]:
         """Describe the static data version used for a response."""
+
+
+class ScopedRAG(RAGSource):
+    """Query only the collections explicitly granted to one agent."""
+
+    def __init__(self, sources: Mapping[str, RAGSource]) -> None:
+        if not sources:
+            raise ValueError("a scoped RAG binding requires at least one source")
+        self.sources = dict(sources)
+
+    def query(self, text: str, k: int = 5) -> list[str]:
+        documents = []
+        per_source = max(1, k // len(self.sources))
+        for source in self.sources.values():
+            documents.extend(source.query(text, k=per_source))
+        return documents[:k]
+
+    def snapshot_info(self) -> dict[str, object]:
+        return {"backend": "scoped", "sources": {name: source.snapshot_info() for name, source in self.sources.items()}}
 
 
 class ChromaRAG(RAGSource):

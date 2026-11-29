@@ -19,6 +19,31 @@ class BootstrapTests(unittest.TestCase):
             runtime = build_orchestrator(config, EventLogger(Path(directory) / "events.db"))
         self.assertIsInstance(runtime._router_model, LlamaServerBackend)
 
+    def test_agent_rag_scope_excludes_unconfigured_collections(self) -> None:
+        config = AppConfig(
+            models={"orchestrator": "router", "general": "general", "fast": "fast"},
+            rag_sources={
+                "attack": RAGConfig("attack", "chroma", Path("attack"), "attack"),
+                "exploitdb": RAGConfig("exploitdb", "chroma", Path("exploitdb"), "exploitdb"),
+            },
+            agents={"coder": AgentConfig("coder", "fast", rag_scope=("exploitdb",), rag_chunk_tokens=30)},
+        )
+        documents = {
+            "attack": ["ATT&CK-only technique evidence"],
+            "exploitdb": ["ExploitDB PoC evidence"],
+        }
+        with tempfile.TemporaryDirectory() as directory:
+            runtime = build_orchestrator(
+                config,
+                EventLogger(Path(directory) / "events.db"),
+                model_factory=lambda name: StaticBackend("answer"),
+                rag_factory=lambda collection, path: InMemoryRAG(documents[collection]),
+            )
+            found, _ = runtime.agents["coder"]._retrieve("evidence")
+
+        self.assertEqual(found, ["ExploitDB PoC evidence"])
+        self.assertEqual(runtime.agents["coder"].rag.documents, documents["exploitdb"])
+
     def test_builds_configured_catalog_and_general_fallback(self) -> None:
         config = AppConfig(
             models={"orchestrator": "router", "fast": "fast", "general": "general"},

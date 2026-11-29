@@ -35,10 +35,10 @@ rag_sources:
     collection: internal_logs
 
 agents:
-  recon: {role: recon, model: fast, rag: mitre_attack, tools: [parse_nmap, parse_pcap]}
-  log_analyst: {role: log_analyst, model: reasoner, rag: internal_logs, tools: [parse_log]}
-  vuln_triage: {role: vuln_triage, model: reasoner, rag: cve_db, tools: []}
-  threat_intel: {role: threat_intel, model: general, rag: mitre_attack, tools: []}
+  recon: {role: recon, model: fast, rag: mitre_attack, rag_scope: [mitre_attack], rag_chunk_tokens: 256, tools: [parse_nmap, parse_pcap]}
+  log_analyst: {role: log_analyst, model: reasoner, rag: internal_logs, rag_scope: [internal_logs], rag_chunk_tokens: 256, tools: [parse_log]}
+  vuln_triage: {role: vuln_triage, model: reasoner, rag: cve_db, rag_scope: [cve_db], rag_chunk_tokens: 256, tools: []}
+  threat_intel: {role: threat_intel, model: general, rag: mitre_attack, rag_scope: [mitre_attack], rag_chunk_tokens: 256, tools: []}
   report_writer: {role: report_writer, model: general, rag: null, tools: []}
   code_auditor: {role: code_auditor, model: coder, rag: null, tools: []}
   planner: {role: planner, model: reasoner, rag: null, tools: []}

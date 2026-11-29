@@ -39,6 +39,8 @@ class AgentConfig:
     rag: str | None = None
     tools: tuple[str, ...] = ()
     role: str | None = None
+    rag_scope: tuple[str, ...] = ()
+    rag_chunk_tokens: int = 256
 
 
 @dataclass(frozen=True)
@@ -127,6 +129,12 @@ class AppConfig:
                 raise ConfigError(f"agent {agent.name} references unknown model alias {agent.model}")
             if agent.rag and agent.rag not in self.rag_sources:
                 raise ConfigError(f"agent {agent.name} references unknown RAG source {agent.rag}")
+            if set(agent.rag_scope) - set(self.rag_sources):
+                raise ConfigError(f"agent {agent.name} references unknown RAG scope: {sorted(set(agent.rag_scope) - set(self.rag_sources))}")
+            if agent.rag and agent.rag_scope and agent.rag not in agent.rag_scope:
+                raise ConfigError(f"agent {agent.name} primary RAG source must be included in rag_scope")
+            if not 1 <= agent.rag_chunk_tokens <= 4096:
+                raise ConfigError(f"agent {agent.name} rag_chunk_tokens must be between 1 and 4096")
             unknown_tools = set(agent.tools) - SUPPORTED_TOOLS
             if unknown_tools:
                 raise ConfigError(f"agent {agent.name} references unknown tools: {sorted(unknown_tools)}")
@@ -213,6 +221,8 @@ def load_config(config_dir: str | Path, profile: str = "local") -> AppConfig:
             rag=entry.get("rag"),
             tools=tuple(entry.get("tools", [])),
             role=entry.get("role"),
+            rag_scope=tuple(entry.get("rag_scope", ([entry["rag"]] if entry.get("rag") else []))),
+            rag_chunk_tokens=int(entry.get("rag_chunk_tokens", 256)),
         )
         for name, entry in raw_agents.items()
     }
