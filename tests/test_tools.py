@@ -6,15 +6,11 @@ from unittest.mock import patch
 
 from framework.adapters import PythonFallbackSandbox
 from framework.tools import ToolAccessDenied, ToolDispatcher
-from framework.tools.parsers import ParseError, parse_pcap
+from framework.tools.parsers import ParseError, _native, parse_pcap
 from framework.tools.worker import _input_path
 
 
-try:
-    import cyber_core as _cyber_core
-except (ImportError, OSError):
-    # A spec can exist for a stale or ABI-incompatible .pyd whose DLLs cannot load.
-    _cyber_core = None
+_cyber_core = _native()
 
 
 NMAP_XML = """<nmaprun><host><status state=\"up\"/><address addr=\"10.0.0.7\"/>\

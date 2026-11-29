@@ -2,9 +2,13 @@
 
 from __future__ import annotations
 
+import importlib
+import importlib.util
+import os
+from pathlib import Path
+import shutil
 import struct
 from collections import Counter
-from pathlib import Path
 from typing import Any
 
 from defusedxml import ElementTree as ET
@@ -15,12 +19,44 @@ class ParseError(ValueError):
     """Input could not be parsed as the declared security format."""
 
 
+_NATIVE_DLL_HANDLES: list[object] = []
+
+
+def _register_native_runtime_dirs(module_path: str | None) -> None:
+    """Expose MinGW's dependent DLLs to Python's secure extension loader."""
+    if os.name != "nt":
+        return
+    candidates: list[Path] = []
+    if module_path:
+        candidates.append(Path(module_path).resolve().parent)
+    compiler = shutil.which("g++")
+    if compiler:
+        candidates.append(Path(compiler).resolve().parent)
+    for entry in os.environ.get("PATH", "").split(os.pathsep):
+        if entry:
+            candidates.append(Path(entry))
+    for candidate in candidates:
+        if not all((candidate / name).is_file() for name in ("libgcc_s_seh-1.dll", "libstdc++-6.dll", "libwinpthread-1.dll")):
+            continue
+        try:
+            handle = os.add_dll_directory(str(candidate))
+        except OSError:
+            continue
+        _NATIVE_DLL_HANDLES.append(handle)
+        return
+
+
 def _native() -> Any | None:
-    try:
-        import cyber_core
-    except ImportError:
+    spec = importlib.util.find_spec("cyber_core")
+    if spec is None:
         return None
-    return cyber_core
+    _register_native_runtime_dirs(spec.origin)
+    try:
+        return importlib.import_module("cyber_core")
+    except (ImportError, OSError) as exc:
+        raise RuntimeError(
+            f"cyber_core was found at {spec.origin}, but its native runtime could not load: {exc}"
+        ) from exc
 
 
 def parse_nmap_xml(xml_text: str) -> dict[str, Any]:
