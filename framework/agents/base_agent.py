@@ -263,18 +263,32 @@ class Agent:
             )
             try:
                 result = self.tool_dispatcher.invoke(tool_name, payload, capabilities)
+                if state_store:
+                    state_store.log_event(
+                        task_id, self.name, "verification_result", "Parser output passed deterministic shape checks",
+                        {"check": "parser_result", "passed": True, "tool": tool_name},
+                    )
                 self.watchdog.record_result(state_store, task_id, self.name, tool_name, command_signature, result)
                 if state_store:
                     state_store.append(task_id, "tool_result", {"tool": tool_name, "result": result})
                 self._log_tool_event(tool_name, "ok", {"result": result}, started, task_id)
                 results.append({"tool": tool_name, "result": result})
             except ToolAccessDenied:
+                if state_store:
+                    state_store.log_event(task_id, self.name, "verification_result", "Tool was not permitted", {
+                        "check": "parser_result", "passed": False, "tool": tool_name,
+                    })
                 self.watchdog.record_result(state_store, task_id, self.name, tool_name, command_signature, {"error": "tool_not_allowed"})
                 if state_store:
                     state_store.append(task_id, "tool_result", {"tool": tool_name, "error": "tool_not_allowed"})
                 self._log_tool_event(tool_name, "sandbox_violation", {"failure_class": "tool_not_allowed"}, started, task_id)
                 results.append({"tool": tool_name, "error": "tool is unknown or not available to this agent"})
             except Exception as exc:
+                if state_store:
+                    state_store.log_event(task_id, self.name, "verification_result", "Tool result failed deterministic verification", {
+                        "check": "parser_result", "passed": False, "tool": tool_name,
+                        "reason": self._classify_tool_failure(exc),
+                    })
                 self.watchdog.record_result(state_store, task_id, self.name, tool_name, command_signature, {"error": str(exc)})
                 if state_store:
                     state_store.append(task_id, "tool_result", {

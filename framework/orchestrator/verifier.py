@@ -1,0 +1,104 @@
+"""Code-level checks for claims that need external evidence."""
+
+from __future__ import annotations
+
+from dataclasses import asdict, dataclass
+import re
+import socket
+from pathlib import Path
+from typing import Any
+from urllib.error import HTTPError, URLError
+from urllib.request import HTTPRedirectHandler, Request, build_opener
+
+from .memory import TaskStateStore
+
+
+@dataclass(frozen=True)
+class VerificationResult:
+    check: str
+    passed: bool
+    expected: Any
+    observed: Any
+    message: str
+
+
+class _NoRedirect(HTTPRedirectHandler):
+    def redirect_request(self, request, file_pointer, code, message, headers, new_url):
+        return None
+
+
+class DeterministicVerifier:
+    """Perform one explicit check and persist its result when task state is supplied."""
+
+    def __init__(self, state_store: TaskStateStore | None = None) -> None:
+        self.state_store = state_store
+
+    def verify_claim(
+        self,
+        check: str,
+        task_id: str,
+        agent: str,
+        claim: str,
+        **parameters: Any,
+    ) -> VerificationResult:
+        """Ignore the model's claim and return the result of the requested real check."""
+        if check == "port_open":
+            result = self.port_open(parameters["host"], parameters["port"], parameters.get("timeout", 2.0))
+        elif check == "file_exists":
+            result = self.file_exists(parameters["path"])
+        elif check == "http_status":
+            result = self.http_status(parameters["url"], parameters["expected_status"], parameters.get("timeout", 4.0))
+        elif check == "flag_format":
+            result = self.flag_format(parameters["value"], parameters["pattern"])
+        else:
+            raise ValueError(f"unsupported verification check: {check}")
+        if self.state_store:
+            self.state_store.log_event(
+                task_id, agent, "verification_result", result.message,
+                {**asdict(result), "model_claim": claim},
+            )
+        return result
+
+    @staticmethod
+    def port_open(host: str, port: int, timeout: float = 2.0) -> VerificationResult:
+        if not host or not isinstance(port, int) or isinstance(port, bool) or not 1 <= port <= 65535:
+            raise ValueError("port-open verification requires a host and a valid TCP port")
+        try:
+            with socket.create_connection((host, port), timeout=timeout):
+                return VerificationResult("port_open", True, "TCP connection succeeds", f"{host}:{port} reachable", "TCP connection succeeded")
+        except OSError as exc:
+            return VerificationResult("port_open", False, "TCP connection succeeds", type(exc).__name__, "TCP connection could not be established")
+
+    @staticmethod
+    def file_exists(path: str | Path) -> VerificationResult:
+        candidate = Path(path)
+        exists = candidate.is_file()
+        return VerificationResult("file_exists", exists, "regular file exists", exists, "file exists" if exists else "file does not exist")
+
+    @staticmethod
+    def http_status(url: str, expected_status: int, timeout: float = 4.0) -> VerificationResult:
+        if not isinstance(url, str) or not url.startswith(("http://", "https://")) or not isinstance(expected_status, int):
+            raise ValueError("HTTP verification requires an http(s) URL and an integer status")
+        request = Request(url, method="GET", headers={"User-Agent": "ProjectLeon-Verifier/1.0"})
+        opener = build_opener(_NoRedirect)
+        try:
+            with opener.open(request, timeout=timeout) as response:
+                actual = response.status
+        except HTTPError as exc:
+            actual = exc.code
+        except (URLError, OSError, TimeoutError) as exc:
+            return VerificationResult("http_status", False, expected_status, type(exc).__name__, "HTTP request failed")
+        return VerificationResult("http_status", actual == expected_status, expected_status, actual,
+                                  "HTTP status matched" if actual == expected_status else "HTTP status did not match")
+
+    @staticmethod
+    def flag_format(value: str, pattern: str) -> VerificationResult:
+        if not isinstance(value, str) or len(value) > 4096:
+            raise ValueError("flag value must be a string no longer than 4096 characters")
+        try:
+            expression = re.compile(pattern)
+        except re.error as exc:
+            raise ValueError(f"invalid flag pattern: {exc}") from exc
+        matched = expression.fullmatch(value) is not None
+        return VerificationResult("flag_format", matched, pattern, value if matched else "format mismatch",
+                                  "flag format matched" if matched else "flag format did not match")

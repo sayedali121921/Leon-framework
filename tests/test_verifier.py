@@ -1,0 +1,58 @@
+import tempfile
+import threading
+import unittest
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+
+from framework.orchestrator import DeterministicVerifier, TaskStateStore
+
+
+class _StatusHandler(BaseHTTPRequestHandler):
+    def do_GET(self):
+        self.send_response(202)
+        self.end_headers()
+        self.wfile.write(b"accepted")
+
+    def log_message(self, format, *args):
+        pass
+
+
+class DeterministicVerifierTests(unittest.TestCase):
+    def test_model_success_claim_does_not_override_missing_file_check(self):
+        with tempfile.TemporaryDirectory() as directory:
+            state = TaskStateStore(Path(directory) / "state.db")
+            verifier = DeterministicVerifier(state)
+            missing = Path(directory) / "claimed.txt"
+            result = verifier.verify_claim(
+                "file_exists", "task-verify", "agent", "The file was created successfully", path=missing,
+            )
+            events = state.get_task_state("task-verify")
+
+        self.assertFalse(result.passed)
+        self.assertEqual(result.observed, False)
+        self.assertEqual(events[-1]["event_type"], "verification_result")
+        self.assertFalse(events[-1]["metadata"]["passed"])
+        self.assertIn("created successfully", events[-1]["metadata"]["model_claim"])
+
+    def test_port_http_and_flag_checks_use_actual_values(self):
+        server = ThreadingHTTPServer(("127.0.0.1", 0), _StatusHandler)
+        worker = threading.Thread(target=server.serve_forever, daemon=True)
+        worker.start()
+        try:
+            verifier = DeterministicVerifier()
+            port = verifier.port_open("127.0.0.1", server.server_port)
+            status = verifier.http_status(f"http://127.0.0.1:{server.server_port}/", 202)
+            flag = verifier.flag_format("flag{known_value}", r"flag\{[^{}]+\}")
+        finally:
+            server.shutdown()
+            worker.join(timeout=2)
+            server.server_close()
+
+        self.assertTrue(port.passed)
+        self.assertTrue(status.passed)
+        self.assertEqual(status.observed, 202)
+        self.assertTrue(flag.passed)
+
+
+if __name__ == "__main__":
+    unittest.main()
