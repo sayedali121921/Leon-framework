@@ -28,6 +28,15 @@ class RouterTests(unittest.TestCase):
         self.assertEqual(result["routed_to"], "general")
         self.assertEqual(result["route_status"], "fallback")
 
+    def test_falls_back_when_structured_confidence_is_out_of_range(self) -> None:
+        orchestrator = self._orchestrator({"content": '{"agent":"recon","confidence":90}'})
+
+        result = orchestrator.dispatch_auto("summarize this scan")
+
+        self.assertEqual(result["routed_to"], "general")
+        self.assertEqual(result["route_status"], "fallback")
+        self.assertEqual(result["confidence"], 0.0)
+
     def test_ollama_router_requests_schema_constrained_json(self) -> None:
         class FakeClient:
             parameters = None

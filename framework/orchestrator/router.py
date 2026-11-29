@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+import math
 from time import perf_counter
 from typing import TYPE_CHECKING
 
@@ -68,16 +69,20 @@ class Router:
                 raw_choice = str(content).strip().lower().strip(" \t\r\n.,:;!?`\"'")
                 confidence_value = response.get("confidence", 0.0)
             try:
+                if isinstance(confidence_value, bool):
+                    raise ValueError("confidence must be a number between 0 and 1")
                 confidence = float(confidence_value)
+                if not math.isfinite(confidence) or not 0.0 <= confidence <= 1.0:
+                    raise ValueError("confidence must be a finite number between 0 and 1")
             except (TypeError, ValueError):
-                confidence = 0.0
-            confidence = min(1.0, max(0.0, confidence))
-            if raw_choice not in agent_names:
-                decision = RouteDecision("general", confidence, "fallback", raw_choice)
-            elif confidence < self.confidence_threshold:
-                decision = RouteDecision("general", confidence, "low_confidence", raw_choice)
+                decision = RouteDecision("general", 0.0, "fallback", f"invalid_confidence:{raw_choice}")
             else:
-                decision = RouteDecision(raw_choice, confidence, "ok", raw_choice)
+                if raw_choice not in agent_names:
+                    decision = RouteDecision("general", confidence, "fallback", raw_choice)
+                elif confidence < self.confidence_threshold:
+                    decision = RouteDecision("general", confidence, "low_confidence", raw_choice)
+                else:
+                    decision = RouteDecision(raw_choice, confidence, "ok", raw_choice)
         except ModelBackendError as exc:
             decision = RouteDecision("general", 0.0, "fallback", f"router_error:{exc}")
         if self.logger:
