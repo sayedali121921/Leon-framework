@@ -23,6 +23,15 @@ class HardwareInfo:
     detection_source: str
 
 
+@dataclass(frozen=True)
+class ResourceUsage:
+    ram_used_gb: float | None
+    ram_total_gb: float | None
+    vram_used_gb: float | None
+    vram_total_gb: float | None
+    gpu_name: str | None = None
+
+
 MODEL_PRESETS: dict[int, dict[str, Any]] = {
     6: {
         "models": {
@@ -98,6 +107,36 @@ def _gpu_info() -> tuple[float, str | None, str]:
         except (OSError, ValueError, subprocess.SubprocessError):
             pass
     if os.name == "nt":
+        registry_script = r"""
+$items = Get-ChildItem 'HKLM:\SYSTEM\CurrentControlSet\Control\Video' -Recurse -ErrorAction SilentlyContinue | ForEach-Object {
+  $entry = Get-ItemProperty $_.PSPath -Name 'HardwareInformation.qwMemorySize' -ErrorAction SilentlyContinue
+  if ($entry) {
+    $value = $entry.'HardwareInformation.qwMemorySize'
+    if ($value -is [byte[]] -and $value.Length -ge 8) { $bytes = $value; $size = [BitConverter]::ToUInt64($bytes, 0) }
+    elseif ($value -is [long] -or $value -is [int64]) { $size = [int64]$value }
+    else { $size = 0 }
+    if ($size -gt 0) { [pscustomobject]@{ Memory = $size } }
+  }
+}
+$items | ConvertTo-Json -Compress
+"""
+        try:
+            output = subprocess.check_output(
+                ["powershell", "-NoProfile", "-Command", registry_script],
+                text=True, timeout=8, stderr=subprocess.DEVNULL,
+            )
+            registry_items = json.loads(output)
+            if isinstance(registry_items, dict):
+                registry_items = [registry_items]
+            sizes = [int(item["Memory"]) for item in registry_items if item.get("Memory")]
+            if sizes:
+                name = subprocess.check_output(
+                    ["powershell", "-NoProfile", "-Command", "(Get-CimInstance Win32_VideoController | Select-Object -First 1 -ExpandProperty Name)"],
+                    text=True, timeout=8, stderr=subprocess.DEVNULL,
+            ).strip()
+                return max(sizes) / (1024 ** 3), name or None, "Windows video registry"
+        except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError, json.JSONDecodeError):
+            pass
         command = (
             "Get-CimInstance Win32_VideoController | "
             "Select-Object Name,AdapterRAM | ConvertTo-Json -Compress"
@@ -127,6 +166,58 @@ def _gpu_info() -> tuple[float, str | None, str]:
 def detect_hardware() -> HardwareInfo:
     vram_gb, gpu_name, source = _gpu_info()
     return HardwareInfo(ram_gb=round(_ram_gb(), 1), vram_gb=round(vram_gb, 1), gpu_name=gpu_name, detection_source=source)
+
+
+def read_resource_usage() -> ResourceUsage:
+    """Read current RAM and NVIDIA VRAM usage without guessing when unavailable."""
+    ram_used = ram_total = None
+    if os.name == "nt":
+        class MemoryStatus(ctypes.Structure):
+            _fields_ = [
+                ("dwLength", ctypes.c_ulong), ("dwMemoryLoad", ctypes.c_ulong),
+                ("ullTotalPhys", ctypes.c_ulonglong), ("ullAvailPhys", ctypes.c_ulonglong),
+                ("ullTotalPageFile", ctypes.c_ulonglong), ("ullAvailPageFile", ctypes.c_ulonglong),
+                ("ullTotalVirtual", ctypes.c_ulonglong), ("ullAvailVirtual", ctypes.c_ulonglong),
+                ("ullAvailExtendedVirtual", ctypes.c_ulonglong),
+            ]
+        state = MemoryStatus()
+        state.dwLength = ctypes.sizeof(state)
+        if ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(state)):
+            ram_total = state.ullTotalPhys / (1024 ** 3)
+            ram_used = ram_total - state.ullAvailPhys / (1024 ** 3)
+    else:
+        meminfo = Path("/proc/meminfo")
+        if meminfo.exists():
+            values: dict[str, int] = {}
+            for line in meminfo.read_text(encoding="ascii").splitlines():
+                if line.startswith(("MemTotal:", "MemAvailable:")):
+                    name, value, *_ = line.split()
+                    values[name.rstrip(":")] = int(value)
+            if "MemTotal" in values and "MemAvailable" in values:
+                ram_total = values["MemTotal"] / (1024 ** 2)
+                ram_used = (values["MemTotal"] - values["MemAvailable"]) / (1024 ** 2)
+
+    vram_used = vram_total = None
+    gpu_name = None
+    nvidia_smi = shutil.which("nvidia-smi")
+    if nvidia_smi:
+        try:
+            output = subprocess.check_output(
+                [nvidia_smi, "--query-gpu=name,memory.used,memory.total", "--format=csv,noheader,nounits"],
+                text=True, timeout=5, stderr=subprocess.DEVNULL,
+            )
+            first = next(line for line in output.splitlines() if line.strip())
+            gpu_name, used, total = (part.strip() for part in first.split(",", 2))
+            vram_used, vram_total = float(used) / 1024, float(total) / 1024
+        except (OSError, ValueError, StopIteration, subprocess.SubprocessError):
+            pass
+    return ResourceUsage(
+        round(ram_used, 1) if ram_used is not None else None,
+        round(ram_total, 1) if ram_total is not None else None,
+        round(vram_used, 1) if vram_used is not None else None,
+        round(vram_total, 1) if vram_total is not None else None,
+        gpu_name,
+    )
 
 
 def choose_tier(vram_gb: float) -> int:
