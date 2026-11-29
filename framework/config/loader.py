@@ -56,6 +56,8 @@ class AppConfig:
     fallback_chains: dict[str, tuple[str, ...]] = field(default_factory=dict)
     compaction_model: str | None = None
     compaction_interval: int = 15
+    max_command_retries: int = 3
+    repetition_window: int = 5
 
     def validate(self) -> None:
         try:
@@ -75,6 +77,10 @@ class AppConfig:
             raise ConfigError("compaction_interval must be at least 1")
         if self.compaction_model is not None and self.compaction_model not in self.models:
             raise ConfigError(f"compaction_model references unknown model alias {self.compaction_model}")
+        if self.max_command_retries < 0:
+            raise ConfigError("max_command_retries must be non-negative")
+        if not 3 <= self.repetition_window <= 10:
+            raise ConfigError("repetition_window must be between 3 and 10")
         if set(self.tool_timeouts) - SUPPORTED_TOOLS:
             raise ConfigError(f"tool_timeouts contains unsupported tools: {sorted(set(self.tool_timeouts) - SUPPORTED_TOOLS)}")
         if any(not 1 <= timeout <= 300 for timeout in self.tool_timeouts.values()):
@@ -215,6 +221,8 @@ def load_config(config_dir: str | Path, profile: str = "local") -> AppConfig:
         fallback_chains={name: tuple(value) for name, value in raw.get("fallback_chains", {}).items()},
         compaction_model=str(raw["compaction_model"]) if raw.get("compaction_model") else None,
         compaction_interval=int(raw.get("compaction_interval", 15)),
+        max_command_retries=int(raw.get("max_command_retries", 3)),
+        repetition_window=int(raw.get("repetition_window", 5)),
     )
     config.validate()
     return config

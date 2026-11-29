@@ -115,9 +115,11 @@ class PlannerTests(unittest.TestCase):
             orchestrator.register(make_role_agent("recon", FailingBackend()))
             orchestrator.register(make_role_agent("general", StaticBackend("must not run")))
             result = orchestrator.dispatch("review", "recon", task_id="limited")
+            watchdog_events = orchestrator.state.get_task_state("limited")
 
         self.assertTrue(result["review_required"])
         self.assertEqual(result["failure_class"], "step_limit_exceeded")
+        self.assertTrue(any(event["event_type"] == "watchdog_triggered" for event in watchdog_events))
 
     def test_manual_pipeline_passes_each_output_to_the_next_agent(self) -> None:
         recon_model = StaticBackend("port 443 open")

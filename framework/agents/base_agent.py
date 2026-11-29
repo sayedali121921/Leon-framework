@@ -17,6 +17,7 @@ from framework.tools.dispatcher import ToolAccessDenied
 
 if TYPE_CHECKING:
     from framework.orchestrator.event_log import EventLogger
+    from framework.orchestrator.watchdog import Watchdog
     from framework.tools.dispatcher import ToolDispatcher
 
 
@@ -111,6 +112,7 @@ class Agent:
     allowed_tools: tuple[str, ...] = field(default_factory=tuple)
     tool_dispatcher: ToolDispatcher | None = None
     logger: EventLogger | None = None
+    watchdog: Watchdog | None = None
     _rag_cache: OrderedDict[tuple[str, int], tuple[str, ...]] = field(default_factory=OrderedDict, init=False, repr=False)
     _rag_cache_lock: threading.Lock = field(default_factory=threading.Lock, init=False, repr=False)
 
@@ -119,6 +121,10 @@ class Agent:
             raise ValueError("agent name is required")
         if any(not item or not isinstance(item, str) for item in self.allowed_tools):
             raise ValueError("allowed_tools must contain non-empty names")
+        if self.watchdog is None:
+            from framework.orchestrator.watchdog import Watchdog
+
+            self.watchdog = Watchdog()
 
     def run(
         self,
@@ -240,9 +246,6 @@ class Agent:
             if not isinstance(tool_name, str) or not isinstance(payload, dict):
                 raise ValueError("tool request requires string tool and object payload")
             signature = json.dumps({"tool": tool_name, "payload": payload}, sort_keys=True, separators=(",", ":"))
-            if signature in seen:
-                raise ValueError("repeated identical tool call blocked")
-            seen.add(signature)
             started = perf_counter()
             state_store = None
             if task_id and self.logger:
@@ -250,18 +253,29 @@ class Agent:
 
                 state_store = TaskStateStore(self.logger.database_path)
                 state_store.append(task_id, "tool_call", {"tool": tool_name, "payload": payload})
+            if signature in seen:
+                if state_store:
+                    state_store.log_event(task_id, "watchdog", "watchdog_triggered", "repeated command in one agent response", {"tool": tool_name})
+                raise ValueError("repeated identical tool call blocked")
+            seen.add(signature)
+            command_signature = self.watchdog.authorize_command(
+                state_store, task_id, self.name, tool_name, payload,
+            )
             try:
                 result = self.tool_dispatcher.invoke(tool_name, payload, capabilities)
+                self.watchdog.record_result(state_store, task_id, self.name, tool_name, command_signature, result)
                 if state_store:
                     state_store.append(task_id, "tool_result", {"tool": tool_name, "result": result})
                 self._log_tool_event(tool_name, "ok", {"result": result}, started, task_id)
                 results.append({"tool": tool_name, "result": result})
             except ToolAccessDenied:
+                self.watchdog.record_result(state_store, task_id, self.name, tool_name, command_signature, {"error": "tool_not_allowed"})
                 if state_store:
                     state_store.append(task_id, "tool_result", {"tool": tool_name, "error": "tool_not_allowed"})
                 self._log_tool_event(tool_name, "sandbox_violation", {"failure_class": "tool_not_allowed"}, started, task_id)
                 results.append({"tool": tool_name, "error": "tool is unknown or not available to this agent"})
             except Exception as exc:
+                self.watchdog.record_result(state_store, task_id, self.name, tool_name, command_signature, {"error": str(exc)})
                 if state_store:
                     state_store.append(task_id, "tool_result", {
                         "tool": tool_name, "error": str(exc),
@@ -285,6 +299,8 @@ class Agent:
     def _classify_tool_failure(error: Exception) -> str:
         if "repeated identical" in str(error):
             return "repetition_limit"
+        if "watchdog" in type(error).__name__.casefold() or "retry limit" in str(error) or "repeated command" in str(error):
+            return "watchdog_limit"
         name = type(error).__name__.casefold()
         if "timeout" in name or "sandbox" in name:
             return "timeout_or_sandbox"
@@ -296,6 +312,8 @@ class Agent:
     def _classify_failure(error: Exception) -> str:
         if "repeated identical" in str(error):
             return "repetition_limit"
+        if "watchdog" in type(error).__name__.casefold() or "retry limit" in str(error) or "repeated command" in str(error):
+            return "watchdog_limit"
         if isinstance(error, ModelBackendError):
             return "model_unavailable_or_invalid_response"
         if isinstance(error, TimeoutError):

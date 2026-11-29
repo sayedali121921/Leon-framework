@@ -12,6 +12,7 @@ from framework.agents import (
 from framework.agents.base_agent import ROLE_PROMPTS
 from framework.config import AppConfig
 from framework.orchestrator import EventLogger, Orchestrator
+from framework.orchestrator.watchdog import Watchdog
 from framework.tools import ToolDispatcher
 
 
@@ -44,6 +45,7 @@ def build_orchestrator(
     input_root = config.data_dir / "inputs"
     input_root.mkdir(parents=True, exist_ok=True)
     dispatcher = ToolDispatcher(sandbox, input_root, config.tool_timeouts)
+    watchdog = Watchdog(config.max_command_retries, config.repetition_window)
     orchestrator = Orchestrator(
         logger=logger,
         router_model=models["orchestrator"],
@@ -64,6 +66,7 @@ def build_orchestrator(
             allowed_tools=agent_config.tools,
             tool_dispatcher=dispatcher,
             logger=logger,
+            watchdog=watchdog,
         ))
     # The general fallback is an implementation invariant, not a user-routed specialist.
     if "general" not in orchestrator.agents:
@@ -74,5 +77,6 @@ def build_orchestrator(
             sandbox=sandbox,
             tool_dispatcher=dispatcher,
             logger=logger,
+            watchdog=watchdog,
         ))
     return orchestrator

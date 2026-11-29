@@ -17,6 +17,8 @@ model_contexts:
 
 compaction_model: cleaner
 compaction_interval: 15
+max_command_retries: 3
+repetition_window: 5
 
 rag_sources:
   cve_db:

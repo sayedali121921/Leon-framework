@@ -8,7 +8,7 @@ from unittest.mock import patch
 from framework.adapters import ModelBackend, PythonFallbackSandbox
 from framework.agents import make_role_agent
 from framework.tools import ToolDispatcher
-from framework.orchestrator import EventLogger, TaskStateStore
+from framework.orchestrator import EventLogger, TaskStateStore, Watchdog
 
 
 NMAP_XML = """<nmaprun><host><status state="up"/><address addr="10.0.0.7"/>
@@ -99,6 +99,34 @@ class ModelToolCallTests(unittest.TestCase):
         second = dispatcher.invoke("parse_nmap", {"xml": "<nmaprun/>"}, ["parse_nmap"])
         self.assertEqual(sandbox.calls, 1)
         self.assertEqual(first, second)
+
+    def test_watchdog_halts_looping_agent_after_repeated_no_information(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            logger = EventLogger(Path(directory) / "events.db")
+            dispatcher = ToolDispatcher(PythonFallbackSandbox())
+            agent = make_role_agent(
+                "recon", ModelBackendForTest(), allowed_tools=("parse_nmap",),
+                sandbox=PythonFallbackSandbox(), tool_dispatcher=dispatcher, logger=logger,
+            )
+            agent.watchdog = Watchdog(max_command_retries=3, repetition_window=5)
+            request = {"tool": "parse_nmap", "payload": {"xml": "<nmaprun/>"}}
+            stable_result = {"parser": "python", "host_count": 0, "hosts": []}
+            with patch.object(dispatcher, "invoke", return_value=stable_result) as invoke:
+                first = agent.run("analyze input", tool_requests=[request], task_id="loop")
+                second = agent.run("analyze input", tool_requests=[request], task_id="loop")
+                third = agent.run("analyze input", tool_requests=[request], task_id="loop")
+            history = TaskStateStore(Path(directory) / "events.db").get_task_state("loop")
+
+        self.assertEqual(first["status"], "ok")
+        self.assertEqual(second["status"], "ok")
+        self.assertEqual(third["failure_class"], "watchdog_limit")
+        self.assertEqual(invoke.call_count, 2)
+        self.assertTrue(any(event["event_type"] == "watchdog_triggered" for event in history))
+
+
+class ModelBackendForTest(ModelBackend):
+    def generate(self, prompt, system="", tools=None, keep_alive="5m"):
+        return {"content": "analysis complete"}
 
 
 if __name__ == "__main__":

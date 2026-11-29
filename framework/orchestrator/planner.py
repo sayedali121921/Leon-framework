@@ -78,6 +78,10 @@ class Orchestrator:
             else:
                 step_number = index + 1 if index < self.max_steps_per_task else None
             if step_number is None:
+                if task_id and self.state:
+                    self.state.log_event(task_id, "watchdog", "watchdog_triggered", "task step limit exceeded", {
+                        "agent": candidate, "maximum": self.max_steps_per_task,
+                    })
                 result = {
                     "agent": candidate,
                     "response": "",
