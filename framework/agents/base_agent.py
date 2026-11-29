@@ -63,6 +63,7 @@ ROLE_PROMPTS: dict[str, str] = {
 
 TOOL_DEFINITIONS: dict[str, dict[str, Any]] = {
     "parse_nmap": {
+        "idempotent": True,
         "type": "function",
         "function": {
             "name": "parse_nmap",
@@ -75,6 +76,7 @@ TOOL_DEFINITIONS: dict[str, dict[str, Any]] = {
         },
     },
     "parse_log": {
+        "idempotent": True,
         "type": "function",
         "function": {
             "name": "parse_log",
@@ -87,6 +89,7 @@ TOOL_DEFINITIONS: dict[str, dict[str, Any]] = {
         },
     },
     "parse_pcap": {
+        "idempotent": True,
         "type": "function",
         "function": {
             "name": "parse_pcap",
@@ -310,11 +313,47 @@ class Agent:
                     state_store.log_event(task_id, "watchdog", "watchdog_triggered", "repeated command in one agent response", {"tool": tool_name})
                 raise ValueError("repeated identical tool call blocked")
             seen.add(signature)
-            command_signature = self.watchdog.authorize_command(
-                state_store, task_id, self.name, tool_name, payload,
-            )
-            try:
-                result = self.tool_dispatcher.invoke(tool_name, payload, capabilities)
+            retry_limit = self.watchdog.max_command_retries if TOOL_DEFINITIONS.get(tool_name, {}).get("idempotent", False) else 0
+            for attempt in range(retry_limit + 1):
+                command_signature = self.watchdog.authorize_command(
+                    state_store, task_id, self.name, tool_name, payload,
+                )
+                try:
+                    result = self.tool_dispatcher.invoke(tool_name, payload, capabilities)
+                except ToolAccessDenied:
+                    if state_store:
+                        state_store.log_event(task_id, self.name, "command_rejected", "Command was denied by the allowlist", {
+                            "tool": tool_name,
+                        })
+                        state_store.log_event(task_id, self.name, "verification_result", "Tool was not permitted", {
+                            "check": "parser_result", "passed": False, "tool": tool_name,
+                        })
+                    self.watchdog.record_result(state_store, task_id, self.name, tool_name, command_signature, {"error": "tool_not_allowed"})
+                    if state_store:
+                        state_store.append(task_id, "tool_result", {"tool": tool_name, "error": "tool_not_allowed"})
+                    self._log_tool_event(tool_name, "sandbox_violation", {"failure_class": "tool_not_allowed"}, started, task_id)
+                    results.append({"tool": tool_name, "error": "tool is unknown or not available to this agent"})
+                    break
+                except Exception as exc:
+                    if state_store:
+                        state_store.log_event(task_id, self.name, "verification_result", "Tool result failed deterministic verification", {
+                            "check": "parser_result", "passed": False, "tool": tool_name,
+                            "reason": self._classify_tool_failure(exc),
+                        })
+                    self.watchdog.record_result(state_store, task_id, self.name, tool_name, command_signature, {"error": str(exc)})
+                    if state_store:
+                        state_store.append(task_id, "tool_result", {
+                            "tool": tool_name, "error": str(exc),
+                            "failure_class": self._classify_tool_failure(exc),
+                        })
+                    self._log_tool_event(tool_name, "error", {"failure_class": self._classify_tool_failure(exc)}, started, task_id)
+                    if attempt < retry_limit:
+                        if state_store:
+                            state_store.log_event(task_id, self.name, "tool_retry", "Retrying an idempotent command after failure", {
+                                "tool": tool_name, "attempt": attempt + 1, "maximum_retries": retry_limit,
+                            })
+                        continue
+                    raise
                 if state_store:
                     state_store.log_event(
                         task_id, self.name, "verification_result", "Parser output passed deterministic shape checks",
@@ -325,33 +364,7 @@ class Agent:
                     state_store.append(task_id, "tool_result", {"tool": tool_name, "result": result})
                 self._log_tool_event(tool_name, "ok", {"result": result}, started, task_id)
                 results.append({"tool": tool_name, "result": result})
-            except ToolAccessDenied:
-                if state_store:
-                    state_store.log_event(task_id, self.name, "command_rejected", "Command was denied by the allowlist", {
-                        "tool": tool_name,
-                    })
-                    state_store.log_event(task_id, self.name, "verification_result", "Tool was not permitted", {
-                        "check": "parser_result", "passed": False, "tool": tool_name,
-                    })
-                self.watchdog.record_result(state_store, task_id, self.name, tool_name, command_signature, {"error": "tool_not_allowed"})
-                if state_store:
-                    state_store.append(task_id, "tool_result", {"tool": tool_name, "error": "tool_not_allowed"})
-                self._log_tool_event(tool_name, "sandbox_violation", {"failure_class": "tool_not_allowed"}, started, task_id)
-                results.append({"tool": tool_name, "error": "tool is unknown or not available to this agent"})
-            except Exception as exc:
-                if state_store:
-                    state_store.log_event(task_id, self.name, "verification_result", "Tool result failed deterministic verification", {
-                        "check": "parser_result", "passed": False, "tool": tool_name,
-                        "reason": self._classify_tool_failure(exc),
-                    })
-                self.watchdog.record_result(state_store, task_id, self.name, tool_name, command_signature, {"error": str(exc)})
-                if state_store:
-                    state_store.append(task_id, "tool_result", {
-                        "tool": tool_name, "error": str(exc),
-                        "failure_class": self._classify_tool_failure(exc),
-                    })
-                self._log_tool_event(tool_name, "error", {"failure_class": self._classify_tool_failure(exc)}, started, task_id)
-                raise
+                break
         return "\n".join(wrap_tool_output(item["tool"], item) for item in results)
 
     def _log_tool_event(self, tool_name: str, status: str, detail: dict[str, Any], started: float, task_id: str | None) -> None:
@@ -395,7 +408,8 @@ class Agent:
         for tool_name in self.allowed_tools if allowed_tools is None else allowed_tools:
             if tool_name not in TOOL_DEFINITIONS:
                 raise ValueError(f"unknown configured tool: {tool_name}")
-            definitions.append(TOOL_DEFINITIONS[tool_name])
+            definition = TOOL_DEFINITIONS[tool_name]
+            definitions.append({"type": definition["type"], "function": definition["function"]})
         return definitions
 
     @staticmethod

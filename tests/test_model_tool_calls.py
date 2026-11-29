@@ -7,6 +7,7 @@ from unittest.mock import patch
 
 from framework.adapters import ModelBackend, PythonFallbackSandbox
 from framework.agents import make_role_agent
+from framework.agents.base_agent import TOOL_DEFINITIONS
 from framework.tools import ToolDispatcher
 from framework.orchestrator import EventLogger, TaskStateStore, Watchdog
 
@@ -171,6 +172,34 @@ class ModelToolCallTests(unittest.TestCase):
         self.assertEqual(result["status"], "ok")
         self.assertEqual(execute.call_count, 0)
         self.assertTrue(any(event["event_type"] == "command_rejected" for event in history))
+
+    def test_idempotent_command_retries_after_failure(self):
+        dispatcher = ToolDispatcher(PythonFallbackSandbox())
+        agent = make_role_agent(
+            "recon", ModelBackendForTest(), allowed_tools=("parse_nmap",),
+            sandbox=PythonFallbackSandbox(), tool_dispatcher=dispatcher,
+        )
+        request = {"tool": "parse_nmap", "payload": {"xml": "<nmaprun/>"}}
+        valid = {"parser": "python", "host_count": 0, "hosts": []}
+        with patch.object(dispatcher, "invoke", side_effect=[ValueError("temporary parser error"), valid]) as invoke:
+            result = agent.run("parse evidence", tool_requests=[request])
+
+        self.assertEqual(result["status"], "ok")
+        self.assertEqual(invoke.call_count, 2)
+
+    def test_non_idempotent_command_failure_is_not_retried(self):
+        dispatcher = ToolDispatcher(PythonFallbackSandbox())
+        agent = make_role_agent(
+            "recon", ModelBackendForTest(), allowed_tools=("parse_nmap",),
+            sandbox=PythonFallbackSandbox(), tool_dispatcher=dispatcher,
+        )
+        request = {"tool": "parse_nmap", "payload": {"xml": "<nmaprun/>"}}
+        with patch.dict(TOOL_DEFINITIONS["parse_nmap"], {"idempotent": False}):
+            with patch.object(dispatcher, "invoke", side_effect=RuntimeError("operation failed")) as invoke:
+                result = agent.run("parse evidence", tool_requests=[request])
+
+        self.assertEqual(result["status"], "error")
+        self.assertEqual(invoke.call_count, 1)
 
 
 class ModelBackendForTest(ModelBackend):
