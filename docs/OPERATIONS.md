@@ -3,11 +3,11 @@
 ## Before starting the service
 
 1. Set `CYBER_AGENT_TOKEN` to a long random value in the service environment.
-2. Confirm each model alias in `framework/config/base.yaml` exists in the local
-   Ollama installation.
+2. Confirm each model alias in `framework/config/local.yaml` exists in the local
+   Ollama installation. The runtime rejects non-local model endpoints.
 3. Confirm required local RAG snapshot directories exist, or accept that the
    corresponding agent will return an explicit unavailable-RAG error.
-4. Select `local` for development or `hardened` for a private/VPN deployment.
+4. Select `local` for development or `hardened` for a loopback/private SSH deployment.
    The hardened profile uses `native_rlimit`, so install the native extension on
    a supported POSIX host first.
 5. Put only approved log and PCAP files under `data/inputs/`. Parser tool paths
@@ -18,10 +18,11 @@ To build the optional native extension, install the `native` extra and set both
 `python setup.py build_ext --inplace`. The require flag makes missing build tools
 or compiler errors fail the build instead of silently selecting the fallback.
 
-For Docker Compose, the API binds to the configured private container address
-and is published only on host loopback. The Compose setup expects Ollama on the
-host at `host.docker.internal:11434`; adjust the private subnet and bind address
-together if the default subnet conflicts with your network.
+For Docker Compose, the API binds to the configured container address and is
+published only on host loopback. Inference uses the explicit
+`host.docker.internal:11434` host-gateway mapping to the Ollama service running
+on the same machine; do not replace it with a remote model endpoint. Adjust the
+container subnet and bind address together if the subnet conflicts locally.
 
 ## Routine maintenance
 
@@ -37,7 +38,7 @@ together if the default subnet conflicts with your network.
 - Run `cyber-agent eval --profile local` and the unit suite after every change
   to models, prompts, or snapshots.
 - Rotate `CYBER_AGENT_TOKEN` regularly. This is a single-operator v1 control
-  plane; use a private-network or reverse-proxy boundary for broader use.
+  plane; restrict private-interface access to trusted SSH/VPN clients.
 
 ## Backup and recovery
 

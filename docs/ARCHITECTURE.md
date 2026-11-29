@@ -1,50 +1,43 @@
-# Architecture
+﻿# Architecture
 
-The framework has one responsibility per layer. Python makes decisions and
-coordinates local integrations; the optional C++ module applies POSIX process
-limits and processes large input streams. Both parser and sandbox features have
-Python fallbacks so local development does not require a compiler.
+Project Leon runs the interface, task orchestration, model calls, retrieval, and task state on one host. The GUI, TUI, and CLI share one local REST/WebSocket API. A TUI client may connect to that host over SSH or a private interface; model inference remains on the host through a validated local Ollama endpoint or a loopback llama.cpp server.
 
 ```text
-CLI / FastAPI / Streamlit
+GUI (pywebview) / TUI / CLI
             │
-            ▼
-Router ──► Orchestrator ──► Agent ──► Model backend (Ollama)
-                  │             │
-                  │             ├──► Local RAG snapshot (Chroma)
-                  │             └──► Tool dispatcher ──► Sandbox
-                  │                                      │
-                  ▼                                      ▼
-           SQLite task + event store              Parser worker / cyber_core
+      REST + WebSocket API
+            │
+  Router → YAML agent registry → local model backend
+            │            ├── scoped local RAG
+            │            └── tool dispatcher → bounded parser worker
+            └── SQLite task state and audit events
 ```
 
 ## Runtime flow
 
-1. An API, CLI, or UI request enters with a task and optional specialist or
-   pipeline name.
-2. Automatic requests use the always-resident router model. Low-confidence or
-   invalid choices fall back to the `general` agent.
-3. An agent retrieves local snapshot context when configured, then calls its
-   model with only the schemas for its explicitly allowed tools.
-4. A requested parser operation is checked against the agent capability list,
-   checked to ensure file inputs remain beneath `data/inputs/`, executed by the
-   sandbox worker, and passed back to the model as structured context. The
-   worker runs with the service account's filesystem permissions; resource
-   limits alone do not create OS-level isolation.
-5. The response and every routing, agent, sandbox, and persistence event are
-   written to SQLite with a timestamp, status, and latency. Sandbox records
-   omit raw arguments so payloads and local paths are not copied into the log.
+1. A client submits a task with a concrete target/scope label and an optional preset, agent, or pipeline.
+2. The router selects a configured agent using schema-constrained output and a confidence threshold. Low confidence escalates or requests review.
+3. The selected agent reads bounded task state, retrieves only its configured local collections, and receives schemas only for its granted tools.
+4. Tool calls are checked against the fixed registry and worker policy. Current tools parse supplied Nmap XML, logs, and PCAP files; they do not initiate network activity.
+5. The task result and routing, model, tool, approval, and verification events are persisted locally. Interrupted API tasks can be recovered from the task store.
+
+## Agents and model residency
+
+`framework/config/agents.yaml` is the source of agent roles, models, templates, fallback chains, RAG scope, and tool grants. The packaged model preset maps the orchestrator, planner/reasoner, coder, and general roles to local Qwen family models. Ollama controls model loading/residency; `swap_group` is metadata only and there is no llama-swap controller in this repository.
+
+The `ctf_analyst` specializes in reasoning over supplied challenge material. It does not receive executable tools. Active lab execution requires additional fixed-purpose adapters and project work; the current system must not report that an action occurred unless its output is actually present and verified.
+
+## Reliability and trust boundaries
+
+- SQLite state and audit history persist independently of model context.
+- Compaction, step/repetition limits, fallback chains, and confidence routing bound orchestration.
+- Tool output is fenced as untrusted data; command execution is restricted to a fixed worker argv policy.
+- Verification checks are code-level and specific to registered parser results.
+- Approval gates pause tasks for a human decision where the caller requests a checkpoint.
+- Model hosts are validated as local. API access may be made available to a private SSH client, with API binding restrictions documented in the threat model.
+
+The parser worker is a same-user child process, not an OS isolation boundary. See the threat model and engineering readiness checklist for details.
 
 ## Extension points
 
-- Add a model backend by implementing `ModelBackend`.
-- Add a RAG backend by implementing `RAGSource`, validating its config backend,
-  and selecting it during runtime bootstrap.
-- Add an agent through `base.yaml`; catalog roles use dedicated prompt classes,
-  while a new generic role uses the general wrapper until it receives its own
-  prompt.
-- Add a parser capability to the dispatcher, tool definitions, configuration
-  validation, and both native and fallback implementations.
-
-The extension points intentionally keep orchestration logic in Python and
-resource enforcement/byte-heavy parsing in C++.
+Add or change an agent by editing the YAML registry and its prompt template. A new tool requires a fixed implementation, strict inputs, agent grants, command policy, deterministic verifier, timeout/watchdog handling, audit events, and—when risk requires it—an approval checkpoint. Do not add a generic model-controlled shell tool.

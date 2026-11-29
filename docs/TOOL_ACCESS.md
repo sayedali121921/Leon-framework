@@ -1,22 +1,7 @@
-# Operator-controlled tool access
+﻿# Tool access
 
-Tool execution is bounded by two choices:
+Each agent receives a fixed tool grant from `framework/config/agents.yaml`. Safe Mode (the default) withholds all tool schemas for the task. When the operator explicitly turns it off, a direct specialist run may narrow the configured grant; it cannot add a tool the registry did not grant. The dispatcher checks the request again before the worker runs. CLI users must pass `--allow-tools` to disable Safe Mode.
 
-1. `framework/config/base.yaml` grants a fixed set of tool capabilities to each
-   agent. This is the maximum access that agent can receive.
-2. For a direct run, the Streamlit UI or API caller can select a subset of that
-   grant. The model only receives schemas for the selected tools, and the
-   dispatcher checks the same selection before execution.
+The current runnable capabilities are `parse_nmap`, `parse_log`, and `parse_pcap`. They process supplied files and do not probe a network. The `ctf_analyst` agent has no executable tools and analyzes supplied challenge material. CTF presets and pipelines shape task routing only; they do not enable active scanning or exploitation.
 
-The API accepts `tools` on `POST /task` only when `agent` is also specified.
-Omitting `tools` preserves the configured grant. Supplying an empty list
-disables tool use for that run. A request containing an ungranted tool is
-rejected. `GET /status` returns `agent_tools` so API clients can discover the
-configured grants.
-
-Current runnable capabilities are `parse_nmap`, `parse_log`, and `parse_pcap`.
-The parser tools analyze supplied input; they do not probe a network. Additional
-tools should be added as explicit fixed-purpose adapters, with configuration
-validation and capability checks, before they appear in this selector. This
-keeps the operator in control of which integrations are available and avoids
-letting model output execute arbitrary commands.
+To add an active lab adapter, implement a fixed-purpose tool with typed arguments, target-scope enforcement in code, rate and time bounds, idempotency policy, deterministic verification, audit events, and an approval checkpoint. Never expose arbitrary model-generated commands.

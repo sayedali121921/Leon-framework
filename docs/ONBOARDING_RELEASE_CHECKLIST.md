@@ -16,7 +16,7 @@ The repository tests cover tier selection and loading a generated user profile. 
 1. Stop Ollama, submit a task, and confirm the page shows a plain-language service error with raw details inside the collapsed expander.
 2. Select a model that is not installed and confirm the missing-model message.
 3. On a test machine, provoke an out-of-memory response and confirm it is explained without exposing a stack trace by default.
-4. Confirm Safe mode is visible and that the interface only offers the configured local parsers; verify no network scan or exploit action can be started from the UI.
+4. Confirm the GUI presents the configured parser tools clearly and does not imply that an active scan or exploit was run. No active target tool is currently shipped.
 5. Ask a first-time computer user to install and run one sample task without coaching. Record each place where they stop or ask for help, then repeat after fixing those points.
 
 ## Current limits to resolve
@@ -25,3 +25,4 @@ The repository tests cover tier selection and loading a generated user profile. 
 - The UI displays step usage, elapsed time, and zero local API cost. Ollama token usage is not exposed through task results, and task-wide token and time caps are not implemented.
 - Context length and model choice can be changed in Advanced settings. Retry limits and tool timeouts remain configured in YAML and do not have UI overrides.
 - `install.ps1` has been syntax-checked, but this workspace is not a clean machine. The fresh-install and nontechnical-user checks above remain manual release gates.
+- A standalone PyInstaller or equivalent executable build recipe is not in the repository yet; the packaged first-run branch still needs a repeatable release build.

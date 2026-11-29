@@ -19,6 +19,18 @@ class PlannerTests(unittest.TestCase):
         self.assertEqual(result["status"], "ok")
         self.assertEqual(backend.calls[0]["tools"], [])
 
+    def test_safe_mode_withholds_tools_across_pipelines_and_parallel_dispatch(self) -> None:
+        backends = [StaticBackend("facts") for _ in range(2)]
+        orchestrator = Orchestrator()
+        orchestrator.register(make_role_agent("recon", backends[0], allowed_tools=("parse_nmap",)))
+        orchestrator.register(make_role_agent("log_analyst", backends[1], allowed_tools=("parse_log",)))
+
+        pipeline_results = orchestrator.pipeline("review evidence", ["recon", "log_analyst"], disable_tools=True)
+        parallel_results = orchestrator.parallel("review evidence", ["recon", "log_analyst"], disable_tools=True)
+
+        self.assertTrue(all(result["status"] == "ok" for result in pipeline_results + parallel_results))
+        self.assertTrue(all(call["tools"] == [] for backend in backends for call in backend.calls))
+
     def test_prewarm_keeps_resident_router_loaded(self) -> None:
         backend = StaticBackend('{"ready":true}')
         orchestrator = Orchestrator(router_model=backend)
