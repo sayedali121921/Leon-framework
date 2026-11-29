@@ -90,7 +90,8 @@ $ErrorActionPreference = 'Stop'
 $env:CYBER_AGENT_CONFIG_DIR = Join-Path $env:APPDATA 'CyberAgentFramework\config'
 $python = Join-Path $PSScriptRoot '.venv\Scripts\python.exe'
 if (-not (Test-Path -LiteralPath $python)) { throw 'The private Python environment is missing. Run install.ps1 again.' }
-& $python -m ui.launcher
+Push-Location $PSScriptRoot
+try { & $python -m ui.launcher } finally { Pop-Location }
 '@
     Set-Content -LiteralPath (Join-Path $ProjectRoot 'run-ui.ps1') -Value $launcher -Encoding utf8
     Write-Host 'Setup complete. Start the app with .\run-ui.ps1' -ForegroundColor Green
