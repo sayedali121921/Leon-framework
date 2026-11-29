@@ -74,6 +74,30 @@ class PlannerTests(unittest.TestCase):
         self.assertEqual(result["fallback_from"], "recon")
         self.assertEqual(result["fallback_agent"], "general")
 
+    def test_follows_configured_fallback_chain_in_order(self) -> None:
+        calls = []
+
+        class OrderedBackend(ModelBackend):
+            def __init__(self, name, fails):
+                self.name = name
+                self.fails = fails
+
+            def generate(self, prompt, system="", tools=None, keep_alive="5m"):
+                calls.append(self.name)
+                if self.fails:
+                    raise ModelBackendError("offline")
+                return {"content": "fallback result"}
+
+        orchestrator = Orchestrator(fallback_chains={"recon": ("review", "general")})
+        orchestrator.register(make_role_agent("recon", OrderedBackend("recon", True)))
+        orchestrator.register(make_role_agent("review", OrderedBackend("review", True)))
+        orchestrator.register(make_role_agent("general", OrderedBackend("general", False)))
+
+        result = orchestrator.dispatch("review input", "recon")
+
+        self.assertEqual(calls, ["recon", "review", "general"])
+        self.assertEqual(result["fallback_agent"], "general")
+
     def test_exhausted_fallback_chain_requires_human_review(self) -> None:
         class FailingBackend(ModelBackend):
             def generate(self, prompt, system="", tools=None, keep_alive="5m"):

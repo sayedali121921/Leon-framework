@@ -26,6 +26,11 @@ class RetrievalSource(Protocol):
 
 
 ROLE_PROMPTS: dict[str, str] = {
+    "planner": (
+        "You are a defensive task planner. Break the supplied security analysis into bounded, "
+        "evidence-led steps, identify missing information, and request human review when scope or evidence is unclear. "
+        "Do not execute tools or invent findings."
+    ),
     "recon": (
         "You are a defensive reconnaissance analyst. Summarize supplied scan data "
         "into evidence-backed hosts, services, exposures, and uncertainties. Do not "

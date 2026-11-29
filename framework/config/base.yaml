@@ -41,6 +41,7 @@ agents:
   threat_intel: {role: threat_intel, model: general, rag: mitre_attack, tools: []}
   report_writer: {role: report_writer, model: general, rag: null, tools: []}
   code_auditor: {role: code_auditor, model: coder, rag: null, tools: []}
+  planner: {role: planner, model: reasoner, rag: null, tools: []}
 
 pipelines:
   scan_triage_report: [recon, vuln_triage, report_writer]
@@ -52,8 +53,10 @@ fallback_chains:
   threat_intel: [general]
   report_writer: [general]
   code_auditor: [general]
+  planner: [general]
 
-confidence_threshold: 0.5
+confidence_threshold: 0.6
+low_confidence_agent: planner
 max_steps_per_task: 12
 tool_timeouts:
   parse_nmap: 10

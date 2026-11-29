@@ -48,7 +48,7 @@ class AppConfig:
     auth: str = "static_token"
     bind_host: str = "127.0.0.1"
     rate_limit: bool = False
-    confidence_threshold: float = 0.5
+    confidence_threshold: float = 0.6
     max_steps_per_task: int = 12
     tool_timeouts: dict[str, int] = field(default_factory=lambda: dict(DEFAULT_TOOL_TIMEOUTS))
     data_dir: Path = Path("data")
@@ -61,6 +61,7 @@ class AppConfig:
     repetition_window: int = 5
     model_backend: str = "ollama"
     llama_server_url: str = "http://127.0.0.1:8080"
+    low_confidence_agent: str | None = None
 
     def validate(self) -> None:
         try:
@@ -80,6 +81,8 @@ class AppConfig:
             raise ConfigError("compaction_interval must be at least 1")
         if self.compaction_model is not None and self.compaction_model not in self.models:
             raise ConfigError(f"compaction_model references unknown model alias {self.compaction_model}")
+        if self.low_confidence_agent is not None and self.low_confidence_agent not in (set(self.agents) | {"general"}):
+            raise ConfigError(f"low_confidence_agent references unknown agent {self.low_confidence_agent}")
         if self.max_command_retries < 0:
             raise ConfigError("max_command_retries must be non-negative")
         if not 3 <= self.repetition_window <= 10:
@@ -214,7 +217,7 @@ def load_config(config_dir: str | Path, profile: str = "local") -> AppConfig:
         auth=str(raw.get("auth", "static_token")),
         bind_host=os.environ.get("CYBER_AGENT_BIND_HOST", str(raw.get("bind_host", "127.0.0.1"))),
         rate_limit=bool(raw.get("rate_limit", False)),
-        confidence_threshold=float(raw.get("confidence_threshold", 0.5)),
+        confidence_threshold=float(raw.get("confidence_threshold", 0.6)),
         max_steps_per_task=int(raw.get("max_steps_per_task", 12)),
         tool_timeouts={
             **DEFAULT_TOOL_TIMEOUTS,
@@ -234,6 +237,7 @@ def load_config(config_dir: str | Path, profile: str = "local") -> AppConfig:
         repetition_window=int(raw.get("repetition_window", 5)),
         model_backend=str(raw.get("model_backend", "ollama")),
         llama_server_url=str(raw.get("llama_server_url", "http://127.0.0.1:8080")),
+        low_confidence_agent=str(raw["low_confidence_agent"]) if raw.get("low_confidence_agent") else None,
     )
     config.validate()
     return config

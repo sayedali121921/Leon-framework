@@ -60,6 +60,7 @@ def build_orchestrator(
         max_steps_per_task=config.max_steps_per_task,
         compaction_model=models.get(config.compaction_model) if config.compaction_model else None,
         compaction_interval=config.compaction_interval,
+        low_confidence_agent=config.low_confidence_agent,
     )
     for name, agent_config in config.agents.items():
         role = agent_config.role or name

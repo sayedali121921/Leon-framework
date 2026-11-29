@@ -38,12 +38,14 @@ class RouteDecision:
 
 
 class Router:
-    def __init__(self, model: ModelBackend, confidence_threshold: float = 0.5, logger: EventLogger | None = None) -> None:
+    def __init__(self, model: ModelBackend, confidence_threshold: float = 0.6, logger: EventLogger | None = None,
+                 low_confidence_agent: str | None = None) -> None:
         if not 0 <= confidence_threshold <= 1:
             raise ValueError("confidence_threshold must be between 0 and 1")
         self.model = model
         self.confidence_threshold = confidence_threshold
         self.logger = logger
+        self.low_confidence_agent = low_confidence_agent
 
     def route(
         self,
@@ -90,7 +92,8 @@ class Router:
                 if raw_choice not in agent_names:
                     decision = RouteDecision("general", confidence, "fallback", raw_choice)
                 elif confidence < self.confidence_threshold:
-                    decision = RouteDecision("general", confidence, "low_confidence", raw_choice)
+                    escalation = self.low_confidence_agent if self.low_confidence_agent in agent_names else "general"
+                    decision = RouteDecision(escalation, confidence, "low_confidence", raw_choice)
                 else:
                     decision = RouteDecision(raw_choice, confidence, "ok", raw_choice)
         except ModelBackendError as exc:

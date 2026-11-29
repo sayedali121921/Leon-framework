@@ -20,8 +20,21 @@ class RouterTests(unittest.TestCase):
 
     def test_falls_back_on_low_confidence(self) -> None:
         result = self._orchestrator({"content": "recon", "confidence": 0.1}).dispatch_auto("ambiguous input")
-        self.assertEqual(result["routed_to"], "general")
+        self.assertIsNone(result["routed_to"])
         self.assertEqual(result["route_status"], "low_confidence")
+        self.assertTrue(result["review_required"])
+
+    def test_low_confidence_escalates_to_configured_planner(self) -> None:
+        orchestrator = self._orchestrator({"content": '{"agent":"recon","confidence":0.2}'})
+        planner = make_role_agent("planner", StaticBackend("review the scope first"))
+        orchestrator.register(planner)
+        orchestrator.low_confidence_agent = "planner"
+
+        result = orchestrator.dispatch_auto("ambiguous input")
+
+        self.assertEqual(result["routed_to"], "planner")
+        self.assertEqual(result["route_status"], "low_confidence")
+        self.assertEqual(result["status"], "ok")
 
     def test_falls_back_on_invalid_model_output(self) -> None:
         result = self._orchestrator({"content": "untrusted", "confidence": 1.0}).dispatch_auto("anything")

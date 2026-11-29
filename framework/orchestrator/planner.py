@@ -29,16 +29,18 @@ class Orchestrator:
         self,
         logger: EventLogger | None = None,
         router_model: ModelBackend | None = None,
-        confidence_threshold: float = 0.5,
+        confidence_threshold: float = 0.6,
         fallback_chains: dict[str, Sequence[str]] | None = None,
         max_steps_per_task: int = 12,
         compaction_model: ModelBackend | None = None,
         compaction_interval: int = 15,
+        low_confidence_agent: str | None = None,
     ) -> None:
         self.agents: dict[str, Agent] = {}
         self.logger = logger
         self._router_model = router_model
         self.confidence_threshold = confidence_threshold
+        self.low_confidence_agent = low_confidence_agent
         self.state = TaskStateStore(
             logger.database_path,
             compactor=self._make_compactor(compaction_model) if compaction_model else None,
@@ -203,7 +205,10 @@ class Orchestrator:
             raise RuntimeError("automatic routing requires a router model")
         from .router import Router
 
-        decision = Router(self._router_model, self.confidence_threshold, self.logger).route(
+        decision = Router(
+            self._router_model, self.confidence_threshold, self.logger,
+            low_confidence_agent=self.low_confidence_agent,
+        ).route(
             task,
             list(self.agents),
             task_id,
@@ -262,6 +267,14 @@ class Orchestrator:
                 "confidence": confidence,
                 "status": route_status,
             })
+        if route_status == "low_confidence" and self.low_confidence_agent is None:
+            result = {
+                "agent": "human_review", "response": "", "status": "error",
+                "error": "routing confidence is below the configured threshold",
+                "review_required": True, "failure_class": "low_confidence_route",
+            }
+            result.update({"routed_to": None, "confidence": confidence, "route_status": route_status})
+            return result
         result = self.dispatch(task, agent_name, task_id)
         result.update({"routed_to": agent_name, "confidence": confidence, "route_status": route_status})
         return result
