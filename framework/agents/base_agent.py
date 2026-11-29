@@ -5,6 +5,8 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 import hashlib
 import re
+import threading
+from collections import OrderedDict
 from time import perf_counter
 from collections.abc import Sequence
 from typing import TYPE_CHECKING, Any, Protocol
@@ -91,6 +93,9 @@ TOOL_DEFINITIONS: dict[str, dict[str, Any]] = {
 }
 
 MAX_PROMPT_CHARS = 18_000
+MAX_RAG_CHUNK_CHARS = 1_800
+MAX_RAG_CACHE_ENTRIES = 128
+RAG_TRUNCATION_MARKER = "\n[Retrieved chunk truncated.]"
 
 
 @dataclass
@@ -105,6 +110,8 @@ class Agent:
     allowed_tools: tuple[str, ...] = field(default_factory=tuple)
     tool_dispatcher: ToolDispatcher | None = None
     logger: EventLogger | None = None
+    _rag_cache: OrderedDict[tuple[str, int], tuple[str, ...]] = field(default_factory=OrderedDict, init=False, repr=False)
+    _rag_cache_lock: threading.Lock = field(default_factory=threading.Lock, init=False, repr=False)
 
     def __post_init__(self) -> None:
         if not self.name:
@@ -133,7 +140,7 @@ class Agent:
                 snapshot_info = getattr(self.rag, "snapshot_info", None)
                 rag_snapshot = snapshot_info() if callable(snapshot_info) else None
                 retrieval_query = re.sub(r"\s+", " ", re.sub(r"<[^>]*>", " ", task)).strip()[:2_000]
-                documents = self.rag.query(retrieval_query)
+                documents, _cache_hit = self._retrieve(retrieval_query)
                 context = "\n\nRelevant local snapshot context:\n" + "\n---\n".join(documents)
             tool_context = self._run_tools(tool_requests or [], selected_tools)
             if tool_context:
@@ -179,6 +186,28 @@ class Agent:
         if len(context) > remaining:
             context = context[:remaining - 40] + "\n[Untrusted context truncated.]"
         return f"{task}{opening}{context}{closing}"
+
+    def _retrieve(self, query: str, k: int = 5) -> tuple[list[str], bool]:
+        """Cache immutable snapshot lookups per agent and bound cache growth."""
+        key = (query, k)
+        with self._rag_cache_lock:
+            cached = self._rag_cache.get(key)
+            if cached is not None:
+                self._rag_cache.move_to_end(key)
+                return list(cached), True
+        if self.rag is None:
+            return [], False
+        documents = [
+            text if len(text := str(document)) <= MAX_RAG_CHUNK_CHARS
+            else text[:MAX_RAG_CHUNK_CHARS - len(RAG_TRUNCATION_MARKER)] + RAG_TRUNCATION_MARKER
+            for document in self.rag.query(query, k=k)
+        ]
+        with self._rag_cache_lock:
+            self._rag_cache[key] = tuple(documents)
+            self._rag_cache.move_to_end(key)
+            while len(self._rag_cache) > MAX_RAG_CACHE_ENTRIES:
+                self._rag_cache.popitem(last=False)
+        return documents, False
 
     def _run_tools(self, requests: Sequence[dict[str, Any]], allowed_tools: Sequence[str] | None = None) -> str:
         if not requests:

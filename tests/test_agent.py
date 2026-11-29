@@ -23,7 +23,25 @@ class AgentTests(unittest.TestCase):
             self.assertEqual(result["rag_snapshot"]["version"], "mitre-2026.1")
             self.assertEqual(logger.recent(task_id="task-7")[0].component, "agent:threat_intel")
 
+    def test_bounds_and_caches_retrieved_chunks_per_agent(self) -> None:
+        class CountingRAG(InMemoryRAG):
+            calls = 0
+
+            def query(self, text: str, k: int = 5) -> list[str]:
+                self.calls += 1
+                return super().query(text, k)
+
+        rag = CountingRAG(["technique " + ("evidence " * 2_000)])
+        agent = make_role_agent("threat_intel", StaticBackend("answer"), rag=rag)
+        first, hit_first = agent._retrieve("technique")
+        second, hit_second = agent._retrieve("technique")
+
+        self.assertFalse(hit_first)
+        self.assertTrue(hit_second)
+        self.assertEqual(rag.calls, 1)
+        self.assertEqual(first, second)
+        self.assertLessEqual(len(first[0]), 1_800)
+
 
 if __name__ == "__main__":
     unittest.main()
-
