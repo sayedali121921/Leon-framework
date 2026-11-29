@@ -1,8 +1,10 @@
 import tempfile
 import unittest
+import sqlite3
+from contextlib import closing
 from pathlib import Path
 
-from framework.orchestrator import TaskStore
+from framework.orchestrator import TaskStateStore, TaskStore
 
 
 class TaskStoreTests(unittest.TestCase):
@@ -21,6 +23,20 @@ class TaskStoreTests(unittest.TestCase):
             store.create("task-1")
             with self.assertRaises(ValueError):
                 store.update("task-1", "unknown")
+
+    def test_task_state_is_append_only_persistent_and_summarized(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "events.db"
+            store = TaskStateStore(path)
+            store.append("task-1", "tool_result", {"tool": "parse_log", "result": {"lines": 3}})
+            reopened = TaskStateStore(path)
+            events = reopened.recent("task-1")
+            summary = reopened.summary("task-1")
+            self.assertEqual(events[0]["kind"], "tool_result")
+            self.assertIn('\\"lines\\": 3', summary)
+            with self.assertRaises(sqlite3.IntegrityError):
+                with closing(sqlite3.connect(path)) as connection, connection:
+                    connection.execute("DELETE FROM task_state")
 
 
 if __name__ == "__main__":

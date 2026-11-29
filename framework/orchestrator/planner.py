@@ -8,6 +8,7 @@ from typing import TYPE_CHECKING, Any
 
 from framework.agents.base_agent import Agent
 from framework.adapters.model_adapter import ModelBackend
+from .memory import TaskStateStore
 
 if TYPE_CHECKING:
     from .event_log import EventLogger
@@ -26,6 +27,7 @@ class Orchestrator:
         self.logger = logger
         self._router_model = router_model
         self.confidence_threshold = confidence_threshold
+        self.state = TaskStateStore(logger.database_path) if logger else None
 
     def register(self, agent: Agent) -> None:
         if agent.name in self.agents:
@@ -43,7 +45,27 @@ class Orchestrator:
             self._log("error", {"requested_agent": agent_name, "reason": "unknown_agent"}, task_id)
             raise UnknownAgent(agent_name)
         started = perf_counter()
-        result = self.agents[agent_name].run(task, task_id=task_id, allowed_tools=allowed_tools)
+        agent_task = task
+        if task_id and self.state:
+            prior_state = self.state.summary(task_id)
+            self.state.append(task_id, "agent_started", {"agent": agent_name, "task": task})
+            if prior_state:
+                prior_state = prior_state.replace("--- BEGIN UNTRUSTED DATA ---", "[escaped state boundary]")
+                prior_state = prior_state.replace("--- END UNTRUSTED DATA ---", "[escaped state boundary]")
+                agent_task = (
+                    "--- BEGIN UNTRUSTED DATA ---\nShared task state from prior steps:\n"
+                    + prior_state
+                    + "\n--- END UNTRUSTED DATA ---\n\nCurrent task:\n"
+                    + task
+                )
+        result = self.agents[agent_name].run(agent_task, task_id=task_id, allowed_tools=allowed_tools)
+        if task_id and self.state:
+            self.state.append(task_id, "agent_result", {
+                "agent": agent_name,
+                "status": result.get("status"),
+                "response": result.get("response", ""),
+                "error": result.get("error"),
+            })
         self._log(result["status"], {"requested_agent": agent_name}, task_id, started)
         return result
 
@@ -58,14 +80,15 @@ class Orchestrator:
         results: list[dict[str, Any]] = []
         prior_outputs: list[str] = []
         for name in agent_sequence:
-            current_input = task
-            if prior_outputs:
-                current_input += "\n\nPrior pipeline findings:\n" + "\n\n".join(prior_outputs)
-            output = self.dispatch(current_input, name, task_id=task_id)
+            current_task = task
+            if self.state is None and prior_outputs:
+                current_task = "\n\n".join(prior_outputs)
+            output = self.dispatch(current_task, name, task_id=task_id)
             results.append(output)
             if output["status"] != "ok":
                 break
-            prior_outputs.append(f"{output['agent']}:\n{output['response']}")
+            if self.state is None:
+                prior_outputs.append(f"{output['agent']}:\n{output['response']}")
         self._log(
             results[-1]["status"] if results else "error",
             {"pipeline": list(agent_sequence), "completed_agents": [result["agent"] for result in results]},
@@ -87,6 +110,12 @@ class Orchestrator:
 
     def dispatch_auto(self, task: str, task_id: str | None = None) -> dict[str, Any]:
         agent_name, confidence, route_status = self.route(task, task_id)
+        if task_id and self.state:
+            self.state.append(task_id, "route_decision", {
+                "agent": agent_name,
+                "confidence": confidence,
+                "status": route_status,
+            })
         result = self.dispatch(task, agent_name, task_id)
         result.update({"routed_to": agent_name, "confidence": confidence, "route_status": route_status})
         return result

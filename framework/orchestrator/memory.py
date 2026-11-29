@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import sqlite3
 import threading
+import uuid
 from contextlib import closing
 from datetime import UTC, datetime
 from pathlib import Path
@@ -12,6 +13,8 @@ from typing import Any
 
 
 TASK_STATUSES = frozenset({"queued", "running", "completed", "error"})
+STATE_SUMMARY_EVENTS = 8
+STATE_DETAIL_CHARS = 1_200
 
 
 class DuplicateTaskError(ValueError):
@@ -58,3 +61,71 @@ class TaskStore:
         if row is None:
             raise KeyError(task_id)
         return {"task_id": row[0], "created_at": row[1], "updated_at": row[2], "status": row[3], "result": json.loads(row[4]) if row[4] else None}
+
+
+class TaskStateStore:
+    """Append-only shared task memory with a compact context view for agents."""
+
+    def __init__(self, database_path: str | Path) -> None:
+        self.database_path = Path(database_path)
+        self.database_path.parent.mkdir(parents=True, exist_ok=True)
+        self._lock = threading.Lock()
+        with closing(sqlite3.connect(self.database_path)) as connection, connection:
+            connection.execute(
+                """CREATE TABLE IF NOT EXISTS task_state (
+                    sequence INTEGER PRIMARY KEY AUTOINCREMENT,
+                    event_id TEXT NOT NULL UNIQUE,
+                    task_id TEXT NOT NULL,
+                    timestamp TEXT NOT NULL,
+                    kind TEXT NOT NULL,
+                    detail_json TEXT NOT NULL
+                )"""
+            )
+            connection.execute("CREATE INDEX IF NOT EXISTS idx_task_state_task ON task_state(task_id, sequence)")
+            connection.execute("CREATE TRIGGER IF NOT EXISTS task_state_no_update BEFORE UPDATE ON task_state BEGIN SELECT RAISE(ABORT, 'task state is append-only'); END")
+            connection.execute("CREATE TRIGGER IF NOT EXISTS task_state_no_delete BEFORE DELETE ON task_state BEGIN SELECT RAISE(ABORT, 'task state is append-only'); END")
+
+    def append(self, task_id: str, kind: str, detail: dict[str, Any]) -> dict[str, Any]:
+        if not task_id or not kind:
+            raise ValueError("task_id and kind are required")
+        from datetime import UTC, datetime
+
+        event = {
+            "event_id": str(uuid.uuid4()),
+            "task_id": task_id,
+            "timestamp": datetime.now(UTC).isoformat(),
+            "kind": kind,
+            "detail": detail,
+        }
+        with self._lock, closing(sqlite3.connect(self.database_path)) as connection, connection:
+            connection.execute(
+                "INSERT INTO task_state(event_id, task_id, timestamp, kind, detail_json) VALUES (?, ?, ?, ?, ?)",
+                (event["event_id"], task_id, event["timestamp"], kind, json.dumps(detail, sort_keys=True)),
+            )
+        return event
+
+    def recent(self, task_id: str, limit: int = 100) -> list[dict[str, Any]]:
+        if not task_id or not 1 <= limit <= 10_000:
+            raise ValueError("task_id is required and limit must be between 1 and 10000")
+        with closing(sqlite3.connect(self.database_path)) as connection:
+            rows = connection.execute(
+                "SELECT event_id, timestamp, kind, detail_json FROM task_state WHERE task_id = ? ORDER BY sequence DESC LIMIT ?",
+                (task_id, limit),
+            ).fetchall()
+        return [
+            {"event_id": row[0], "task_id": task_id, "timestamp": row[1], "kind": row[2], "detail": json.loads(row[3])}
+            for row in reversed(rows)
+        ]
+
+    def summary(self, task_id: str, max_events: int = STATE_SUMMARY_EVENTS) -> str:
+        """Render recent structured facts as bounded, explicitly untrusted context."""
+        events = self.recent(task_id, limit=max_events)
+        if not events:
+            return ""
+        compact = []
+        for event in events:
+            detail = json.dumps(event["detail"], sort_keys=True, ensure_ascii=False)
+            if len(detail) > STATE_DETAIL_CHARS:
+                detail = detail[:STATE_DETAIL_CHARS] + "…[detail truncated]"
+            compact.append({"kind": event["kind"], "detail": detail})
+        return json.dumps(compact, sort_keys=True, ensure_ascii=False)
