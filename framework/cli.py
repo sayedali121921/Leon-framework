@@ -23,7 +23,8 @@ def _runtime(profile: str):
 
 def main() -> None:
     parser = argparse.ArgumentParser(prog="cyber-agent")
-    subcommands = parser.add_subparsers(dest="command", required=True)
+    parser.add_argument("--check-system", action="store_true", help="print a one-off local setup diagnostic report")
+    subcommands = parser.add_subparsers(dest="command", required=False)
     api_command = subcommands.add_parser("api", help="serve the private authenticated API")
     api_command.add_argument("--profile", default="local", choices=["local", "hardened"])
     api_command.add_argument("--port", type=int, default=8000)
@@ -35,6 +36,13 @@ def main() -> None:
     refresh_command.add_argument("--file", required=True, help="operator-prepared local JSONL input")
     refresh_command.add_argument("--version", required=True, help="immutable source version label")
     arguments = parser.parse_args()
+
+    if arguments.check_system:
+        from framework.system_check import main_check_report
+
+        raise SystemExit(main_check_report())
+    if arguments.command is None:
+        parser.error("a command is required unless --check-system is used")
 
     if arguments.command == "refresh-rag":
         from framework.rag_refresh import refresh_chroma_snapshot
