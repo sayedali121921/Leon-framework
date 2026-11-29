@@ -6,7 +6,7 @@ build-backend = "setuptools.build_meta"
 name = "cyber-agent-framework"
 version = "0.1.0"
 description = "Auditable, config-driven multi-agent cybersecurity orchestration"
-requires-python = ">=3.11"
+requires-python = ">=3.11,<3.14"
 dependencies = [
   "fastapi>=0.115",
   "uvicorn[standard]>=0.30",
