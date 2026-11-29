@@ -89,3 +89,5 @@ class InterfaceClient:
                     yield json.loads(socket.recv())
         except (OSError, TimeoutError) as exc:
             raise APIUnavailable(f"Live event connection to {self.connection.base_url} was lost.") from exc
+        except Exception as exc:
+            raise APIUnavailable(f"Live event connection to {self.connection.base_url} was lost: {exc}") from exc
