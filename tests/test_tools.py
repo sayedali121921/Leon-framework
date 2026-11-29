@@ -25,6 +25,10 @@ class ToolDispatcherTests(unittest.TestCase):
         with self.assertRaises(ToolAccessDenied):
             ToolDispatcher(PythonFallbackSandbox()).invoke("parse_nmap", {"xml": NMAP_XML}, [])
 
+    def test_rejects_parser_output_that_fails_deterministic_verification(self) -> None:
+        with self.assertRaisesRegex(ValueError, "invalid result shape"):
+            ToolDispatcher._verify_result("parse_pcap", {"packet_count": -1, "captured_bytes": 3})
+
     def test_file_tool_paths_must_stay_under_the_configured_input_root(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory) / "inputs"

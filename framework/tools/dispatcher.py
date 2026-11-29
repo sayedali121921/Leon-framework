@@ -63,7 +63,26 @@ class ToolDispatcher:
         parsed = json.loads(output)
         if not isinstance(parsed, dict):
             raise ValueError("tool worker returned an invalid result")
+        self._verify_result(tool_name, parsed)
         return parsed
+
+    @staticmethod
+    def _verify_result(tool_name: str, result: dict[str, Any]) -> None:
+        """Validate parser output shape and scalar types before returning it to a model."""
+        def is_count(value: Any) -> bool:
+            return isinstance(value, int) and not isinstance(value, bool) and value >= 0
+
+        if tool_name == "parse_nmap":
+            if not is_count(result.get("host_count")) or not isinstance(result.get("hosts"), list):
+                raise ValueError("parse_nmap returned an invalid result shape")
+            if any(not isinstance(host, dict) or not isinstance(host.get("ports"), list) for host in result["hosts"]):
+                raise ValueError("parse_nmap returned an invalid host record")
+        elif tool_name == "parse_log":
+            if not is_count(result.get("line_count")) or not isinstance(result.get("levels"), dict):
+                raise ValueError("parse_log returned an invalid result shape")
+        elif tool_name == "parse_pcap":
+            if not is_count(result.get("packet_count")) or not is_count(result.get("captured_bytes")):
+                raise ValueError("parse_pcap returned an invalid result shape")
 
     def _validate_input_path(self, payload: dict[str, Any]) -> Path:
         raw_path = payload.get("path")

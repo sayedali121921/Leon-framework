@@ -1,9 +1,13 @@
 import unittest
+import tempfile
+from pathlib import Path
 from typing import Any
+from unittest.mock import patch
 
 from framework.adapters import ModelBackend, PythonFallbackSandbox
 from framework.agents import make_role_agent
 from framework.tools import ToolDispatcher
+from framework.orchestrator import EventLogger
 
 
 NMAP_XML = """<nmaprun><host><status state="up"/><address addr="10.0.0.7"/>
@@ -16,7 +20,7 @@ class ToolCallingBackend(ModelBackend):
         self.calls: list[dict[str, Any]] = []
 
     def generate(self, prompt: str, system: str = "", tools: list[dict[str, Any]] | None = None, keep_alive: str | int = "5m") -> dict[str, Any]:
-        self.calls.append({"system": system, "tools": tools or []})
+        self.calls.append({"prompt": prompt, "system": system, "tools": tools or []})
         if len(self.calls) == 1:
             return {"content": "", "tool_calls": [{"function": {"name": "parse_nmap", "arguments": {"xml": NMAP_XML}}}]}
         return {"content": "443/tcp is open"}
@@ -25,20 +29,30 @@ class ToolCallingBackend(ModelBackend):
 class ModelToolCallTests(unittest.TestCase):
     def test_agent_executes_only_declared_model_tool_calls_in_the_sandbox(self) -> None:
         backend = ToolCallingBackend()
-        agent = make_role_agent(
-            "recon",
-            backend,
-            allowed_tools=("parse_nmap",),
-            sandbox=PythonFallbackSandbox(),
-            tool_dispatcher=ToolDispatcher(PythonFallbackSandbox()),
-        )
-
-        result = agent.run("summarize this scan")
+        with tempfile.TemporaryDirectory() as directory:
+            logger = EventLogger(Path(directory) / "events.db")
+            dispatcher = ToolDispatcher(PythonFallbackSandbox())
+            agent = make_role_agent(
+                "recon", backend, allowed_tools=("parse_nmap",),
+                sandbox=PythonFallbackSandbox(),
+                tool_dispatcher=dispatcher, logger=logger,
+            )
+            parser_result = {"parser": "python", "host_count": 1, "hosts": [{"address": "10.0.0.7", "status": "up", "ports": [{"port": 443, "service": "https"}]}]}
+            with patch.object(dispatcher, "invoke", return_value=parser_result):
+                result = agent.run("summarize this scan", task_id="tool-task")
+            events = logger.recent(task_id="tool-task")
 
         self.assertEqual(result["status"], "ok")
         self.assertEqual(result["response"], "443/tcp is open")
         self.assertEqual(backend.calls[0]["tools"][0]["function"]["name"], "parse_nmap")
-        self.assertIn('"service": "https"', backend.calls[1]["system"])
+        self.assertIn("<tool_output", backend.calls[1]["prompt"])
+        tool_event = next(event for event in events if event.component == "tool:parse_nmap")
+        self.assertEqual(tool_event.status, "ok")
+        self.assertEqual(tool_event.detail["result"]["hosts"][0]["ports"][0]["service"], "https")
+
+    def test_deterministic_tool_result_verifier_rejects_invalid_counts(self) -> None:
+        with self.assertRaisesRegex(ValueError, "invalid result shape"):
+            ToolDispatcher._verify_result("parse_pcap", {"packet_count": -1, "captured_bytes": 3})
 
 
 if __name__ == "__main__":
