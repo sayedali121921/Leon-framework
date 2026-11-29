@@ -1,4 +1,3 @@
-import importlib.util
 import unittest
 import struct
 import tempfile
@@ -9,6 +8,13 @@ from framework.adapters import PythonFallbackSandbox
 from framework.tools import ToolAccessDenied, ToolDispatcher
 from framework.tools.parsers import ParseError, parse_pcap
 from framework.tools.worker import _input_path
+
+
+try:
+    import cyber_core as _cyber_core
+except (ImportError, OSError):
+    # A spec can exist for a stale or ABI-incompatible .pyd whose DLLs cannot load.
+    _cyber_core = None
 
 
 NMAP_XML = """<nmaprun><host><status state=\"up\"/><address addr=\"10.0.0.7\"/>\
@@ -82,10 +88,9 @@ class ToolDispatcherTests(unittest.TestCase):
                 with self.assertRaisesRegex(ParseError, "captured length"):
                     parse_pcap(invalid)
 
-    @unittest.skipUnless(importlib.util.find_spec("cyber_core"), "optional native extension is not built")
+    @unittest.skipUnless(_cyber_core is not None, "optional native extension is unavailable")
     def test_native_pcap_parser_rejects_truncated_payload_and_invalid_lengths(self) -> None:
-        import cyber_core
-
+        cyber_core = _cyber_core
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             valid = root / "valid.pcap"
