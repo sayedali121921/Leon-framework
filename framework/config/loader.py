@@ -55,6 +55,8 @@ class AppConfig:
         except ValueError as exc:
             raise ConfigError("bind_host must be a numeric loopback, private, or VPN address") from exc
         tailscale_network = ipaddress.ip_network("100.64.0.0/10")
+        if address.is_unspecified:
+            raise ConfigError("bind_host must name a specific interface; wildcard binds are prohibited")
         if not (address.is_loopback or address.is_private or address in tailscale_network):
             raise ConfigError("bind_host must be a loopback, private, or VPN address; public binds are prohibited")
         if not 0.0 <= self.confidence_threshold <= 1.0:

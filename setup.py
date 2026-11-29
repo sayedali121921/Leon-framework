@@ -48,6 +48,8 @@ class CMakeBuild(build_ext):
             "-S", str(source_directory),
             "-B", str(build_directory),
             f"-Dpybind11_DIR={cmake_dir}",
+            "-DPYBIND11_FINDPYTHON=ON",
+            f"-DPython_EXECUTABLE={sys.executable}",
             f"-DCMAKE_LIBRARY_OUTPUT_DIRECTORY={output_directory}",
             f"-DCMAKE_RUNTIME_OUTPUT_DIRECTORY={output_directory}",
         ]

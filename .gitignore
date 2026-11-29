@@ -12,3 +12,8 @@ dist/
 *.egg-info/
 *.pyd
 *.so
+
+.pytest_cache/
+.mypy_cache/
+core_cpp/build/
+cyber_core.*

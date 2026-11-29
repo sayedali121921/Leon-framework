@@ -36,6 +36,18 @@ class ConfigTests(unittest.TestCase):
             with self.assertRaises(ConfigError):
                 load_config(config_dir)
 
+    def test_rejects_wildcard_api_bind_addresses(self) -> None:
+        for host in ("0.0.0.0", "::"):
+            with self.subTest(host=host):
+                config = AppConfig(
+                    models={"orchestrator": "router", "general": "general"},
+                    rag_sources={},
+                    agents={},
+                    bind_host=host,
+                )
+                with self.assertRaisesRegex(ConfigError, "wildcard"):
+                    config.validate()
+
     def test_private_bind_host_can_be_overridden_for_container_networks(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             config_dir = Path(directory)

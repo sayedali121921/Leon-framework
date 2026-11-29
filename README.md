@@ -61,7 +61,6 @@ project_leon/
 ├── ui/                       Streamlit interface
 ├── tests/                    Offline unit and regression tests
 ├── docs/                     Architecture, operations, and threat model
-├── examples/                 Safe API request examples
 ├── data/                     Local-only databases and RAG snapshots
 └── .github/workflows/        Continuous-integration checks
 ```
