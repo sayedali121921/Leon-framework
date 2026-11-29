@@ -3,24 +3,11 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-import ipaddress
 import os
 from pathlib import Path
 from urllib.parse import urlparse
 
 import yaml
-
-
-def _require_loopback_url(value: str) -> None:
-    parsed = urlparse(value)
-    if parsed.scheme != "http" or not parsed.hostname or parsed.username or parsed.password:
-        raise ValueError("the backend must use an unauthenticated local HTTP URL")
-    try:
-        loopback = ipaddress.ip_address(parsed.hostname).is_loopback
-    except ValueError:
-        loopback = parsed.hostname.casefold() == "localhost"
-    if not loopback:
-        raise ValueError("the backend must run on this computer (use localhost or a loopback IP)")
 
 
 @dataclass(frozen=True)
@@ -59,7 +46,6 @@ def load_connection(
         if parsed.scheme not in {"http", "https"} or not parsed.netloc:
             raise ValueError("CYBER_AGENT_API_URL must be an http or https URL")
         base_url = url.rstrip("/")
-        _require_loopback_url(base_url)
     else:
         if not isinstance(selected_host, str) or not selected_host.strip():
             raise ValueError("Backend host is empty; set CYBER_AGENT_API_HOST or edit interface.yaml")
@@ -71,5 +57,4 @@ def load_connection(
         if ":" in selected_host:
             selected_host = f"[{selected_host}]"
         base_url = f"http://{selected_host}:{selected_port}"
-        _require_loopback_url(base_url)
     return APIConnection(base_url=base_url, token=secret, timeout_seconds=timeout)

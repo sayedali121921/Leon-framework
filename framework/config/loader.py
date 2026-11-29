@@ -89,8 +89,9 @@ class AppConfig:
             raise ConfigError("bind_host must be a numeric loopback, private, or VPN address") from exc
         if address.is_unspecified:
             raise ConfigError("bind_host must name a specific interface; wildcard binds are prohibited")
-        if not address.is_loopback:
-            raise ConfigError("bind_host must be loopback; this application and its model runtime are local-only")
+        tailscale_network = ipaddress.ip_network("100.64.0.0/10")
+        if not (address.is_loopback or address.is_private or address in tailscale_network):
+            raise ConfigError("bind_host must be a loopback, private, or VPN address; public binds are prohibited")
         if not 0.0 <= self.confidence_threshold <= 1.0:
             raise ConfigError("confidence_threshold must be between 0 and 1")
         if not 1 <= self.max_steps_per_task <= 24:
@@ -110,7 +111,7 @@ class AppConfig:
         parsed_ollama = urlsplit(self.ollama_url)
         if (
             parsed_ollama.scheme != "http"
-            or parsed_ollama.hostname not in {"127.0.0.1", "localhost", "::1"}
+            or parsed_ollama.hostname not in {"127.0.0.1", "localhost", "::1", "host.docker.internal"}
             or parsed_ollama.username
             or parsed_ollama.password
         ):
