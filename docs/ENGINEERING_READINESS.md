@@ -29,7 +29,7 @@ Status reviewed against the current defensive, local-first architecture. **Prese
 | Tool output treated as untrusted data | Present | Agent prompt fences context as untrusted data and escapes forged boundary markers. |
 | Deterministic verification | Present for parser tools | Nmap, log, and PCAP result shapes/counts are checked in code. There are no HTTP/port/exploit tools to verify. |
 | Competition-specific flag regex | Out of scope | No CTF flag discovery or exploitation workflow exists. |
-| Per-tool timeout/retry policy | Partial | Sandbox has a 10-second timeout and no retries; policies are not configurable per tool. Current parsers are read-only. |
+| Per-tool timeout/retry policy | Present for current tools | YAML sets parser-specific timeouts (10s Nmap XML, 20s logs, 30s PCAP); automatic retries are fixed at zero. |
 
 ## Speed engineering
 

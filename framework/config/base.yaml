@@ -48,4 +48,8 @@ fallback_chains:
 
 confidence_threshold: 0.5
 max_steps_per_task: 12
+tool_timeouts:
+  parse_nmap: 10
+  parse_log: 20
+  parse_pcap: 30
 data_dir: data

@@ -4,11 +4,12 @@ from __future__ import annotations
 
 import json
 import sys
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 from pathlib import Path
 from typing import Any
 
 from framework.adapters.sandbox_adapter import ToolSandbox
+from framework.config.loader import DEFAULT_TOOL_TIMEOUTS
 
 
 class ToolAccessDenied(PermissionError):
@@ -19,24 +20,38 @@ class ToolDispatcher:
     """Runs a fixed parser catalog inside the one sandbox execution boundary."""
 
     KNOWN_TOOLS = frozenset({"parse_nmap", "parse_log", "parse_pcap"})
+    MAX_AUTOMATIC_RETRIES = 0
     MAX_FILE_BYTES = 128 * 1024 * 1024
 
-    def __init__(self, sandbox: ToolSandbox, input_root: str | Path = Path("data/inputs")) -> None:
+    def __init__(
+        self,
+        sandbox: ToolSandbox,
+        input_root: str | Path = Path("data/inputs"),
+        timeouts: Mapping[str, int] | None = None,
+    ) -> None:
         self.sandbox = sandbox
         self.input_root = Path(input_root).resolve()
+        self.timeouts = {**DEFAULT_TOOL_TIMEOUTS, **dict(timeouts or {})}
+        if set(self.timeouts) - self.KNOWN_TOOLS:
+            raise ValueError("timeout configuration contains an unknown tool")
+        if any(not isinstance(seconds, int) or not 1 <= seconds <= 300 for seconds in self.timeouts.values()):
+            raise ValueError("tool timeouts must be between 1 and 300 seconds")
 
     def invoke(
         self,
         tool_name: str,
         payload: dict[str, Any],
         allowed_tools: Iterable[str],
-        timeout: int = 10,
+        timeout: int | None = None,
         max_mem_mb: int = 256,
     ) -> dict[str, Any]:
         if tool_name not in self.KNOWN_TOOLS:
             raise ToolAccessDenied(f"unknown tool: {tool_name}")
         if tool_name not in set(allowed_tools):
             raise ToolAccessDenied(f"tool {tool_name} is not an allowed capability")
+        timeout = self.timeouts[tool_name] if timeout is None else timeout
+        if not 1 <= timeout <= 300:
+            raise ValueError("tool timeout must be between 1 and 300 seconds")
         if tool_name in {"parse_log", "parse_pcap"}:
             self._validate_input_path(payload)
         encoded = json.dumps(payload, separators=(",", ":"))

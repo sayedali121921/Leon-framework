@@ -102,6 +102,17 @@ class ConfigTests(unittest.TestCase):
                 models=config.models, rag_sources={}, agents=config.agents,
                 fallback_chains={"recon": ("recon",)},
             ).validate()
+
+    def test_validates_tool_timeout_policy(self) -> None:
+        config = AppConfig(
+            models={"orchestrator": "router", "general": "general"},
+            rag_sources={}, agents={}, tool_timeouts={"parse_nmap": 15},
+        )
+        config.validate()
+        with self.assertRaisesRegex(ConfigError, "between 1 and 300"):
+            AppConfig(
+                models=config.models, rag_sources={}, agents={}, tool_timeouts={"parse_log": 0},
+            ).validate()
         with self.assertRaisesRegex(ConfigError, "unknown model alias"):
             AppConfig(
                 models={"orchestrator": "router", "general": "general"},

@@ -1,4 +1,5 @@
 import unittest
+import json
 import tempfile
 from pathlib import Path
 from typing import Any
@@ -69,6 +70,20 @@ class ModelToolCallTests(unittest.TestCase):
     def test_deterministic_tool_result_verifier_rejects_invalid_counts(self) -> None:
         with self.assertRaisesRegex(ValueError, "invalid result shape"):
             ToolDispatcher._verify_result("parse_pcap", {"packet_count": -1, "captured_bytes": 3})
+
+    def test_tool_timeout_is_selected_from_per_tool_policy(self) -> None:
+        class CapturingSandbox:
+            timeout = None
+
+            def execute(self, cmd, timeout=10, max_mem_mb=256, input_data=None):
+                self.timeout = timeout
+                return json.dumps({"parser": "python", "host_count": 0, "hosts": []})
+
+        sandbox = CapturingSandbox()
+        dispatcher = ToolDispatcher(sandbox, timeouts={"parse_nmap": 17})
+        dispatcher.invoke("parse_nmap", {"xml": "<nmaprun/>"}, ["parse_nmap"])
+        self.assertEqual(sandbox.timeout, 17)
+        self.assertEqual(dispatcher.MAX_AUTOMATIC_RETRIES, 0)
 
 
 if __name__ == "__main__":

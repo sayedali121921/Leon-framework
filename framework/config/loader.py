@@ -17,6 +17,7 @@ SUPPORTED_SANDBOXES = frozenset({"python_fallback", "native_rlimit"})
 SUPPORTED_AUTH_METHODS = frozenset({"static_token"})
 SUPPORTED_RAG_BACKENDS = frozenset({"chroma"})
 SUPPORTED_TOOLS = frozenset({"parse_nmap", "parse_log", "parse_pcap"})
+DEFAULT_TOOL_TIMEOUTS = {"parse_nmap": 10, "parse_log": 20, "parse_pcap": 30}
 
 
 @dataclass(frozen=True)
@@ -48,6 +49,7 @@ class AppConfig:
     rate_limit: bool = False
     confidence_threshold: float = 0.5
     max_steps_per_task: int = 12
+    tool_timeouts: dict[str, int] = field(default_factory=lambda: dict(DEFAULT_TOOL_TIMEOUTS))
     data_dir: Path = Path("data")
     profile: str = "local"
     pipelines: dict[str, tuple[str, ...]] = field(default_factory=dict)
@@ -67,6 +69,10 @@ class AppConfig:
             raise ConfigError("confidence_threshold must be between 0 and 1")
         if not 1 <= self.max_steps_per_task <= 24:
             raise ConfigError("max_steps_per_task must be between 1 and the hard limit of 24")
+        if set(self.tool_timeouts) - SUPPORTED_TOOLS:
+            raise ConfigError(f"tool_timeouts contains unsupported tools: {sorted(set(self.tool_timeouts) - SUPPORTED_TOOLS)}")
+        if any(not 1 <= timeout <= 300 for timeout in self.tool_timeouts.values()):
+            raise ConfigError("tool timeouts must be between 1 and 300 seconds")
         if self.sandbox not in SUPPORTED_SANDBOXES:
             raise ConfigError(f"unsupported sandbox backend: {self.sandbox}")
         if self.auth not in SUPPORTED_AUTH_METHODS:
@@ -182,6 +188,10 @@ def load_config(config_dir: str | Path, profile: str = "local") -> AppConfig:
         rate_limit=bool(raw.get("rate_limit", False)),
         confidence_threshold=float(raw.get("confidence_threshold", 0.5)),
         max_steps_per_task=int(raw.get("max_steps_per_task", 12)),
+        tool_timeouts={
+            **DEFAULT_TOOL_TIMEOUTS,
+            **{str(name): int(timeout) for name, timeout in raw.get("tool_timeouts", {}).items()},
+        },
         data_dir=(
             Path(raw.get("data_dir", "data"))
             if Path(raw.get("data_dir", "data")).is_absolute()
