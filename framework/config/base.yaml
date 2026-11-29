@@ -38,6 +38,7 @@ agent_registry: agents.yaml
 
 pipelines:
   scan_triage_report: [recon, vuln_triage, report_writer]
+  ctf_challenge_review: [planner, ctf_analyst, report_writer]
 
 confidence_threshold: 0.6
 low_confidence_agent: planner

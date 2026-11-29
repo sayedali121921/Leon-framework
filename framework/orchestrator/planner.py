@@ -64,6 +64,7 @@ class Orchestrator:
         agent_name: str,
         task_id: str | None = None,
         allowed_tools: Sequence[str] | None = None,
+        disable_tools: bool = False,
     ) -> dict[str, Any]:
         if agent_name not in self.agents:
             self._log("error", {"requested_agent": agent_name, "reason": "unknown_agent"}, task_id)
@@ -116,7 +117,7 @@ class Orchestrator:
                 result = self.agents[candidate].run(
                     current_task,
                     task_id=task_id,
-                    allowed_tools=allowed_tools if candidate == agent_name else None,
+                    allowed_tools=[] if disable_tools else allowed_tools if candidate == agent_name else None,
                 )
             finally:
                 self._clear_active(tracking_id)
@@ -150,7 +151,10 @@ class Orchestrator:
         self._log(result["status"], {"requested_agent": agent_name}, task_id, started)
         return result
 
-    def pipeline(self, task: str, agent_sequence: Sequence[str], task_id: str | None = None) -> list[dict[str, Any]]:
+    def pipeline(
+        self, task: str, agent_sequence: Sequence[str], task_id: str | None = None,
+        disable_tools: bool = False,
+    ) -> list[dict[str, Any]]:
         if not agent_sequence:
             self._log("error", {"pipeline": [], "reason": "empty_pipeline"}, task_id)
             raise ValueError("pipeline must include at least one agent")
@@ -166,7 +170,7 @@ class Orchestrator:
             current_task = task
             if self.state is None and prior_outputs:
                 current_task = "\n\n".join(prior_outputs)
-            output = self.dispatch(current_task, name, task_id=task_id)
+            output = self.dispatch(current_task, name, task_id=task_id, disable_tools=disable_tools)
             results.append(output)
             if output["status"] != "ok":
                 break
@@ -179,8 +183,11 @@ class Orchestrator:
         )
         return results
 
-    def parallel(self, task: str, agent_names: Sequence[str], task_id: str | None = None) -> list[dict[str, Any]]:
-        """Run independent defensive analyses concurrently and preserve input order."""
+    def parallel(
+        self, task: str, agent_names: Sequence[str], task_id: str | None = None,
+        disable_tools: bool = False,
+    ) -> list[dict[str, Any]]:
+        """Run independent security analyses concurrently and preserve input order."""
         if not agent_names:
             raise ValueError("parallel analysis requires at least one agent")
         if len(agent_names) != len(set(agent_names)):
@@ -191,7 +198,7 @@ class Orchestrator:
         if unknown:
             raise UnknownAgent(", ".join(sorted(unknown)))
         with ThreadPoolExecutor(max_workers=min(4, len(agent_names))) as executor:
-            futures = [executor.submit(self.dispatch, task, name, task_id) for name in agent_names]
+            futures = [executor.submit(self.dispatch, task, name, task_id, None, disable_tools) for name in agent_names]
             results = [future.result() for future in futures]
         self._log(
             "ok" if all(result.get("status") == "ok" for result in results) else "error",
@@ -259,7 +266,7 @@ class Orchestrator:
         with self._active_lock:
             self._active_tasks.pop(task_id, None)
 
-    def dispatch_auto(self, task: str, task_id: str | None = None) -> dict[str, Any]:
+    def dispatch_auto(self, task: str, task_id: str | None = None, disable_tools: bool = False) -> dict[str, Any]:
         agent_name, confidence, route_status = self.route(task, task_id)
         if task_id and self.state:
             self.state.append(task_id, "route_decision", {
@@ -275,7 +282,7 @@ class Orchestrator:
             }
             result.update({"routed_to": None, "confidence": confidence, "route_status": route_status})
             return result
-        result = self.dispatch(task, agent_name, task_id)
+        result = self.dispatch(task, agent_name, task_id, disable_tools=disable_tools)
         result.update({"routed_to": agent_name, "confidence": confidence, "route_status": route_status})
         return result
 

@@ -2,5 +2,4 @@ from .base_agent import Agent
 
 
 class LogAnalystAgent(Agent):
-    """Specialist marker for defensive log analysis."""
-
+    """Specialist marker for security log analysis."""

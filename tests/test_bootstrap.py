@@ -40,6 +40,9 @@ class BootstrapTests(unittest.TestCase):
             )
 
         self.assertIn("recon", runtime.agents)
+        self.assertIn("ctf_analyst", runtime.agents)
+        self.assertEqual(runtime.agents["ctf_analyst"].allowed_tools, ())
+        self.assertIn("CTF and isolated-lab challenge analyst", runtime.agents["ctf_analyst"].role_prompt)
         self.assertEqual(runtime.agents["recon"].swap_group, "swappable")
         self.assertEqual(runtime.agents["recon"].idempotent_tools, ("parse_nmap", "parse_pcap"))
         self.assertIn("secure-code reviewer", runtime.agents["code_auditor"].role_prompt)

@@ -35,7 +35,7 @@ def _target(value: str) -> str:
 @click.option("--token", envvar="CYBER_AGENT_TOKEN", hide_input=True, help="Backend access token.")
 @click.pass_context
 def agentctl(ctx: click.Context, host: str | None, port: int | None, token: str | None) -> None:
-    """Control tasks through the shared Cyber-Agent backend."""
+    """Run Project Leon tasks through the shared local backend."""
     ctx.ensure_object(dict)
     ctx.obj["host"] = host
     ctx.obj["port"] = port
@@ -51,15 +51,16 @@ def _with_client(ctx: click.Context):
 @click.option("--preset", type=click.Choice(["web", "crypto", "pwn", "forensics"], case_sensitive=False))
 @click.option("--task", "description", required=True, help="Task description.")
 @click.option("--approve-all-safe", is_flag=True, help="Approve only backend-marked low-risk, idempotent checkpoints.")
+@click.option("--allow-tools", is_flag=True, help="Allow the selected agent's configured tools for this task (offline parsers only).")
 @click.option("--wait", "wait_for_completion", is_flag=True, help="Wait for completion or an approval checkpoint.")
 @click.pass_context
-def run_task(ctx: click.Context, target: str, preset: str | None, description: str, approve_all_safe: bool, wait_for_completion: bool) -> None:
+def run_task(ctx: click.Context, target: str, preset: str | None, description: str, approve_all_safe: bool, allow_tools: bool, wait_for_completion: bool) -> None:
     """Submit a task; optionally wait for completion."""
     if not description.strip():
         raise click.BadParameter("task description cannot be empty", param_hint="--task")
     client = _with_client(ctx)
     try:
-        created = client.submit(description.strip(), _target(target), preset.lower() if preset else None)
+        created = client.submit(description.strip(), _target(target), preset.lower() if preset else None, safe_mode=not allow_tools)
         task_id = created["task_id"]
         click.echo(f"Task submitted: {task_id}")
         if not wait_for_completion:

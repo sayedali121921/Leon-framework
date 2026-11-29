@@ -10,6 +10,13 @@ from ui.launcher import SetupBridge, main
 
 
 class UILauncherTests(unittest.TestCase):
+    def test_desktop_gui_rejects_remote_backend(self):
+        fake_webview = SimpleNamespace()
+        with patch("ui.launcher.load_connection", return_value=APIConnection("http://192.0.2.20:8000", "secret")), \
+                patch.dict("sys.modules", {"webview": fake_webview}):
+            with self.assertRaisesRegex(RuntimeError, "must connect to a backend on this computer"):
+                main()
+
     def test_source_run_skips_system_check_entirely(self):
         with tempfile.TemporaryDirectory() as directory:
             bridge = SetupBridge(APIConnection("http://127.0.0.1:8000", "token"), False, Path(directory))

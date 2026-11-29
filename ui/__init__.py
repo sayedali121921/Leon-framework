@@ -1,1 +1,1 @@
-"""Local Streamlit interface for the Cyber-Agent Framework."""
+"""Local desktop interface for Project Leon Framework."""

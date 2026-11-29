@@ -144,7 +144,7 @@ def create_app(
                 raise ValueError("preset must be web, crypto, pwn, or forensics")
             return value
 
-    app = FastAPI(title="Cyber-Agent Framework API", version="0.2.0")
+    app = FastAPI(title="Project Leon Framework API", version="0.2.0")
     app.state.recovery_tasks = []
     app.state.running_tasks = []
     limiter = SlidingWindowRateLimiter() if rate_limit else None
@@ -182,15 +182,16 @@ def create_app(
 
     def default_runner(request: dict[str, Any], task_id: str, checkpoint: Callable[..., None]) -> dict[str, Any]:
         prompt = f"Target/scope: {request['target']}\nPreset: {request.get('preset') or 'general'}\n\nTask: {request['task']}"
+        disable_tools = request.get("safe_mode", True)
         if request.get("pipeline"):
-            steps = orchestrator.pipeline(prompt, configured_pipelines[request["pipeline"]], task_id)
+            steps = orchestrator.pipeline(prompt, configured_pipelines[request["pipeline"]], task_id, disable_tools)
             return {**steps[-1], "pipeline": request["pipeline"], "steps": steps}
         if request.get("agents"):
-            steps = orchestrator.parallel(prompt, request["agents"], task_id)
+            steps = orchestrator.parallel(prompt, request["agents"], task_id, disable_tools)
             return {**steps[-1], "parallel_agents": request["agents"], "steps": steps}
         if request.get("agent"):
-            return orchestrator.dispatch(prompt, request["agent"], task_id, request.get("tools"))
-        return orchestrator.dispatch_auto(prompt, task_id)
+            return orchestrator.dispatch(prompt, request["agent"], task_id, request.get("tools"), disable_tools)
+        return orchestrator.dispatch_auto(prompt, task_id, disable_tools)
 
     runner = task_runner or default_runner
 

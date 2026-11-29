@@ -9,6 +9,16 @@ from framework.orchestrator import EventLogger, Orchestrator
 
 
 class PlannerTests(unittest.TestCase):
+    def test_safe_mode_withholds_tool_schemas_from_the_agent(self) -> None:
+        backend = StaticBackend("analysis only")
+        orchestrator = Orchestrator()
+        orchestrator.register(make_role_agent("recon", backend, allowed_tools=("parse_nmap",)))
+
+        result = orchestrator.dispatch("review supplied evidence", "recon", disable_tools=True)
+
+        self.assertEqual(result["status"], "ok")
+        self.assertEqual(backend.calls[0]["tools"], [])
+
     def test_prewarm_keeps_resident_router_loaded(self) -> None:
         backend = StaticBackend('{"ready":true}')
         orchestrator = Orchestrator(router_model=backend)

@@ -68,6 +68,17 @@ agents:
     rag_chunk_tokens: 256
     grammar_file: null
     template_path: framework/config/agent_templates/planner.md
+  ctf_analyst:
+    role: ctf_analyst
+    model: coder
+    swap_group: swappable
+    fallback_chain: [general]
+    tools: []
+    idempotent_tools: []
+    rag_scope: []
+    rag_chunk_tokens: 256
+    grammar_file: null
+    template_path: framework/config/agent_templates/ctf_analyst.md
   recon:
     role: recon
     model: fast

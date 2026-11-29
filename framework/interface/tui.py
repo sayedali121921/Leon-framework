@@ -75,7 +75,7 @@ def build_app():
                 yield Static("Select a task to reopen its logs. Press Escape to return.")
 
     class CyberAgentTUI(App):
-        TITLE = "Cyber-Agent Framework"
+        TITLE = "Project Leon Framework"
         CSS = """
         Screen { layout: vertical; }
         #status { height: 3; border: round $primary; padding: 0 1; }

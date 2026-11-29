@@ -237,6 +237,9 @@ def main() -> Any:
         raise RuntimeError(f"Backend settings are invalid: {exc}") from exc
     token = connection.token or secrets.token_urlsafe(32)
     packaged = bool(getattr(sys, "frozen", False))
+    parsed = urlparse(connection.base_url)
+    if not parsed.hostname or not _is_loopback(parsed.hostname):
+        raise RuntimeError("The desktop GUI must connect to a backend on this computer. Use the TUI over SSH for remote access to a local host.")
     if packaged:
         state_path = app_data_dir() / "config" / "setup-state.json"
         try:
@@ -251,13 +254,13 @@ def main() -> Any:
     if not reachable:
         parsed = urlparse(connection.base_url)
         if not parsed.hostname or not _is_loopback(parsed.hostname):
-            raise RuntimeError(f"Cannot reach the configured backend at {connection.base_url}. Check the backend settings and start the remote API.")
+            raise RuntimeError(f"Cannot reach the configured local backend at {connection.base_url}. Check the backend settings or start the API on this computer.")
         server, thread = _start_local_api(connection, token)
     else:
         server = thread = None
 
     bridge = SetupBridge(APIConnection(connection.base_url, token, connection.timeout_seconds), packaged)
-    window = webview.create_window("Cyber-Agent Framework", connection.base_url + "/", width=1100, height=750, min_size=(760, 520), js_api=bridge)
+    window = webview.create_window("Project Leon Framework", connection.base_url + "/", width=1100, height=750, min_size=(760, 520), js_api=bridge)
     bridge.attach_window(window)
     if server is not None:
         window.events.closed += lambda: setattr(server, "should_exit", True)
