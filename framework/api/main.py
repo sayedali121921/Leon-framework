@@ -122,6 +122,7 @@ def create_app(
 
     @app.on_event("startup")
     async def resume_unfinished_tasks() -> None:
+        await asyncio.to_thread(orchestrator.prewarm_resident)
         for record in task_store.recoverable():
             if record["status"] == "running":
                 task_store.update(record["task_id"], "queued")

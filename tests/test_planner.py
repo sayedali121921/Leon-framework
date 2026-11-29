@@ -9,6 +9,13 @@ from framework.orchestrator import EventLogger, Orchestrator
 
 
 class PlannerTests(unittest.TestCase):
+    def test_prewarm_keeps_resident_router_loaded(self) -> None:
+        backend = StaticBackend('{"ready":true}')
+        orchestrator = Orchestrator(router_model=backend)
+        orchestrator.prewarm_resident()
+        self.assertEqual(len(backend.calls), 1)
+        self.assertEqual(backend.calls[0]["keep_alive"], -1)
+
     def test_runtime_status_reports_active_agent_and_step(self) -> None:
         started = threading.Event()
         release = threading.Event()

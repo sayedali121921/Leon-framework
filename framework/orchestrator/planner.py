@@ -185,6 +185,32 @@ class Orchestrator:
         """Expose router backend state without leaking the backend field."""
         return self._router_model.loaded_models() if self._router_model else []
 
+    def prewarm_resident(self) -> None:
+        """Load and retain the resident router before the first submitted task."""
+        if self._router_model is None:
+            return
+        started = perf_counter()
+        status = "ok"
+        detail: dict[str, Any] = {"model": getattr(self._router_model, "model_name", type(self._router_model).__name__)}
+        try:
+            self._router_model.generate_structured(
+                "Return ready=true.",
+                system="Startup warm-up. Return only the required JSON object.",
+                schema={
+                    "type": "object", "properties": {"ready": {"type": "boolean"}},
+                    "required": ["ready"], "additionalProperties": False,
+                },
+                keep_alive=-1,
+            )
+        except Exception as exc:
+            status = "error"
+            detail["failure_class"] = type(exc).__name__
+        if self.logger:
+            self.logger.log(
+                "model:prewarm", status, detail,
+                round((perf_counter() - started) * 1000),
+            )
+
     def runtime_status(self) -> dict[str, Any]:
         """Snapshot in-flight agent and step information for the local status API."""
         with self._active_lock:
