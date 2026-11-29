@@ -183,7 +183,12 @@ class Orchestrator:
             raise RuntimeError("automatic routing requires a router model")
         from .router import Router
 
-        decision = Router(self._router_model, self.confidence_threshold, self.logger).route(task, list(self.agents), task_id)
+        decision = Router(self._router_model, self.confidence_threshold, self.logger).route(
+            task,
+            list(self.agents),
+            task_id,
+            {name: agent.role_prompt for name, agent in self.agents.items()},
+        )
         return decision.agent_name, decision.confidence, decision.status
 
     def loaded_models(self) -> list[dict[str, Any]]:

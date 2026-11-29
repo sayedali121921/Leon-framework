@@ -34,6 +34,7 @@ class ModelBackend(ABC):
         system: str,
         schema: dict[str, Any],
         keep_alive: str | int = "5m",
+        options: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
         """Request schema-constrained output where a backend supports it."""
         return self.generate(prompt, system=system, keep_alive=keep_alive)
@@ -71,8 +72,9 @@ class OllamaBackend(ModelBackend):
         system: str,
         schema: dict[str, Any],
         keep_alive: str | int = "5m",
+        options: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
-        return self._generate(prompt, system, None, keep_alive, response_format=schema)
+        return self._generate(prompt, system, None, keep_alive, response_format=schema, extra_options=options)
 
     def _generate(
         self,
@@ -81,17 +83,21 @@ class OllamaBackend(ModelBackend):
         tools: list[dict[str, Any]] | None,
         keep_alive: str | int,
         response_format: dict[str, Any] | None = None,
+        extra_options: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
         try:
+            user_prompt = prompt
+            if response_format is not None and "qwen3" in self.model_name.casefold():
+                user_prompt += "\n/no_think"
             parameters: dict[str, Any] = {
                 "model": self.model_name,
                 "messages": [
                     {"role": "system", "content": system},
-                    {"role": "user", "content": prompt},
+                    {"role": "user", "content": user_prompt},
                 ],
                 "tools": tools or [],
                 "keep_alive": keep_alive,
-                "options": {"num_ctx": self.num_ctx},
+                "options": {"num_ctx": self.num_ctx, **(extra_options or {})},
             }
             if response_format is not None:
                 parameters["format"] = response_format

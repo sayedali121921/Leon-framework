@@ -46,11 +46,40 @@ class RouterTests(unittest.TestCase):
                 return {"message": {"content": '{"agent":"recon","confidence":0.9}'}}
 
         client = FakeClient()
-        backend = OllamaBackend("router", num_ctx=4096)
+        backend = OllamaBackend("qwen3-router", num_ctx=4096)
         with patch.object(backend, "_client", return_value=client):
             result = backend.generate_structured("task", "system", {"type": "object"})
         self.assertEqual(result["content"], '{"agent":"recon","confidence":0.9}')
         self.assertEqual(client.parameters["format"], {"type": "object"})
+        self.assertIn("/no_think", client.parameters["messages"][-1]["content"])
+
+    def test_router_prompt_includes_agent_role_descriptions(self) -> None:
+        backend = StaticBackend('{"agent":"recon","confidence":0.9}')
+        orchestrator = self._orchestrator({"content": '{"agent":"recon","confidence":0.9}'})
+        orchestrator._router_model = backend
+
+        orchestrator.route("summarize the supplied Nmap scan")
+
+        self.assertIn("reconnaissance", backend.calls[0]["system"].casefold())
+
+    def test_router_bounds_ollama_generation(self) -> None:
+        class FakeClient:
+            parameters = None
+
+            def chat(self, **parameters):
+                self.parameters = parameters
+                return {"message": {"content": '{"agent":"recon","confidence":0.9}'} }
+
+        client = FakeClient()
+        backend = OllamaBackend("qwen3-router", num_ctx=4096)
+        orchestrator = Orchestrator(router_model=backend)
+        orchestrator.register(make_role_agent("general", StaticBackend("general answer")))
+        orchestrator.register(make_role_agent("recon", StaticBackend("recon answer")))
+        with patch.object(backend, "_client", return_value=client):
+            result = orchestrator.route("summarize this scan")
+
+        self.assertEqual(result[0], "recon")
+        self.assertEqual(client.parameters["options"], {"num_ctx": 4096, "num_predict": 64, "temperature": 0})
 
 
 if __name__ == "__main__":

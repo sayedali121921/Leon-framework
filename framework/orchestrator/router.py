@@ -5,7 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 import math
 from time import perf_counter
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Mapping
 
 from framework.adapters.model_adapter import ModelBackend, ModelBackendError
 
@@ -16,7 +16,7 @@ if TYPE_CHECKING:
 ROUTER_SYSTEM = """You are a routing classifier. Choose the best specialist for the user query.
 Return only a JSON object with this shape: {{"agent": "agent_name", "confidence": 0.0}}.
 Use a confidence from 0.0 to 1.0 to report how certain the selected agent is.
-Available agents: {agent_list}. Use "general" when no specialist clearly fits."""
+Available agents and roles: {agent_list}. Use "general" when no specialist clearly fits."""
 
 ROUTE_SCHEMA = {
     "type": "object",
@@ -45,16 +45,26 @@ class Router:
         self.confidence_threshold = confidence_threshold
         self.logger = logger
 
-    def route(self, task: str, agent_names: list[str], task_id: str | None = None) -> RouteDecision:
+    def route(
+        self,
+        task: str,
+        agent_names: list[str],
+        task_id: str | None = None,
+        agent_descriptions: Mapping[str, str] | None = None,
+    ) -> RouteDecision:
         if "general" not in agent_names:
             raise ValueError("routing requires a general fallback agent")
         started = perf_counter()
         try:
             response = self.model.generate_structured(
                 task,
-                system=ROUTER_SYSTEM.format(agent_list=", ".join(sorted(name for name in agent_names if name != "general"))),
+                system=ROUTER_SYSTEM.format(agent_list="; ".join(
+                    f"{name}: {agent_descriptions[name][:240]}" if agent_descriptions and name in agent_descriptions else name
+                    for name in sorted(name for name in agent_names if name != "general")
+                )),
                 schema=ROUTE_SCHEMA,
                 keep_alive=-1,
+                options={"num_predict": 64, "temperature": 0},
             )
             content = response.get("content", "")
             try:
