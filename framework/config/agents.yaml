@@ -2,6 +2,8 @@ tools:
   parse_nmap:
     idempotent: true
     payload_fields: [xml]
+    binary: python
+    argv_template: &worker_argv ["-m", framework.tools.worker, "--tool", "{tool}", "--timeout", "{timeout}", "--max-mem-mb", "{memory}", "--input-root", "{input_root}"]
     definition:
       type: function
       function:
@@ -15,6 +17,8 @@ tools:
   parse_log:
     idempotent: true
     payload_fields: [path]
+    binary: python
+    argv_template: *worker_argv
     definition:
       type: function
       function:
@@ -28,6 +32,8 @@ tools:
   parse_pcap:
     idempotent: true
     payload_fields: [path]
+    binary: python
+    argv_template: *worker_argv
     definition:
       type: function
       function:

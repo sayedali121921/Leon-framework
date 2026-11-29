@@ -27,6 +27,26 @@ class ToolDispatcherTests(unittest.TestCase):
         with self.assertRaises(ToolAccessDenied):
             ToolDispatcher(PythonFallbackSandbox()).invoke("parse_nmap", {"xml": NMAP_XML}, [])
 
+    def test_rejects_worker_argv_outside_configured_binary_and_flag_allowlist(self) -> None:
+        class CountingSandbox:
+            calls = 0
+
+            def execute(self, cmd, timeout=10, max_mem_mb=256, input_data=None):
+                self.calls += 1
+                return "{}"
+
+        sandbox = CountingSandbox()
+        dispatcher = ToolDispatcher(sandbox, command_allowlist={
+            "parse_nmap": {
+                "binary": "python",
+                "argv_template": ["-m", "unapproved.module", "--tool", "{tool}"],
+                "payload_fields": ["xml"],
+            },
+        })
+        with self.assertRaises(ToolAccessDenied):
+            dispatcher.invoke("parse_nmap", {"xml": NMAP_XML}, ["parse_nmap"])
+        self.assertEqual(sandbox.calls, 0)
+
     def test_rejects_parser_output_that_fails_deterministic_verification(self) -> None:
         with self.assertRaisesRegex(ValueError, "invalid result shape"):
             ToolDispatcher._verify_result("parse_pcap", {"packet_count": -1, "captured_bytes": 3})

@@ -19,8 +19,14 @@ SUPPORTED_AUTH_METHODS = frozenset({"static_token"})
 SUPPORTED_RAG_BACKENDS = frozenset({"chroma"})
 SUPPORTED_TOOLS = frozenset({"parse_nmap", "parse_log", "parse_pcap"})
 DEFAULT_TOOL_TIMEOUTS = {"parse_nmap": 10, "parse_log": 20, "parse_pcap": 30}
+DEFAULT_WORKER_ARGV = [
+    "-m", "framework.tools.worker", "--tool", "{tool}", "--timeout", "{timeout}",
+    "--max-mem-mb", "{memory}", "--input-root", "{input_root}",
+]
 DEFAULT_COMMAND_ALLOWLIST = {
-    "parse_nmap": ("xml",), "parse_log": ("path",), "parse_pcap": ("path",),
+    "parse_nmap": {"binary": "python", "argv_template": DEFAULT_WORKER_ARGV, "payload_fields": ["xml"]},
+    "parse_log": {"binary": "python", "argv_template": DEFAULT_WORKER_ARGV, "payload_fields": ["path"]},
+    "parse_pcap": {"binary": "python", "argv_template": DEFAULT_WORKER_ARGV, "payload_fields": ["path"]},
 }
 
 
@@ -72,7 +78,7 @@ class AppConfig:
     model_backend: str = "ollama"
     llama_server_url: str = "http://127.0.0.1:8080"
     low_confidence_agent: str | None = None
-    command_allowlist: dict[str, tuple[str, ...]] = field(default_factory=lambda: dict(DEFAULT_COMMAND_ALLOWLIST))
+    command_allowlist: dict[str, dict[str, Any]] = field(default_factory=lambda: dict(DEFAULT_COMMAND_ALLOWLIST))
     tool_definitions: dict[str, dict[str, Any]] = field(default_factory=dict)
 
     def validate(self) -> None:
@@ -109,7 +115,14 @@ class AppConfig:
             raise ConfigError(f"tool_timeouts contains unsupported tools: {sorted(set(self.tool_timeouts) - SUPPORTED_TOOLS)}")
         if set(self.command_allowlist) - SUPPORTED_TOOLS:
             raise ConfigError("command_allowlist contains an unsupported tool")
-        if any(not fields or set(fields) - {"xml", "path"} for fields in self.command_allowlist.values()):
+        if any(
+            not isinstance(policy, dict)
+            or not policy.get("payload_fields")
+            or set(policy["payload_fields"]) - {"xml", "path"}
+            or policy.get("binary") != "python"
+            or not isinstance(policy.get("argv_template"), list)
+            for policy in self.command_allowlist.values()
+        ):
             raise ConfigError("command_allowlist contains unsupported payload fields")
         if any(not 1 <= timeout <= 300 for timeout in self.tool_timeouts.values()):
             raise ConfigError("tool timeouts must be between 1 and 300 seconds")
@@ -231,7 +244,12 @@ def load_config(config_dir: str | Path, profile: str = "local") -> AppConfig:
         }
         tool_definitions = registry.get("tools", {})
         raw["command_allowlist"] = {
-            name: definition.get("payload_fields", []) for name, definition in tool_definitions.items()
+            name: {
+                "binary": definition.get("binary", "python"),
+                "argv_template": definition.get("argv_template", DEFAULT_WORKER_ARGV),
+                "payload_fields": definition.get("payload_fields", []),
+            }
+            for name, definition in tool_definitions.items()
         }
     models = raw.get("models", {})
     if not models or not isinstance(models, dict):
@@ -310,7 +328,7 @@ def load_config(config_dir: str | Path, profile: str = "local") -> AppConfig:
         model_backend=str(raw.get("model_backend", "ollama")),
         llama_server_url=str(raw.get("llama_server_url", "http://127.0.0.1:8080")),
         low_confidence_agent=str(raw["low_confidence_agent"]) if raw.get("low_confidence_agent") else None,
-        command_allowlist={name: tuple(fields) for name, fields in raw.get("command_allowlist", DEFAULT_COMMAND_ALLOWLIST).items()},
+        command_allowlist={name: dict(policy) for name, policy in raw.get("command_allowlist", DEFAULT_COMMAND_ALLOWLIST).items()},
         tool_definitions=tool_definitions,
     )
     config.validate()
