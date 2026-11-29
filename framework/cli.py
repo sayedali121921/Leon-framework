@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 from pathlib import Path
 
 from framework.api import create_app
@@ -14,7 +15,8 @@ from framework.orchestrator import EventLogger, TaskStore
 
 
 def _runtime(profile: str):
-    config = load_config(Path(__file__).parent / "config", profile)
+    config_dir = Path(os.environ.get("CYBER_AGENT_CONFIG_DIR", Path(__file__).parent / "config"))
+    config = load_config(config_dir, profile)
     logger = EventLogger(config.data_dir / "eval_logs.db")
     return config, logger, build_orchestrator(config, logger)
 

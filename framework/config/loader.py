@@ -141,8 +141,15 @@ def _merge(base: dict[str, Any], override: dict[str, Any]) -> dict[str, Any]:
 def load_config(config_dir: str | Path, profile: str = "local") -> AppConfig:
     """Load `base.yaml` plus a deployment profile without reading secrets."""
     root = Path(config_dir).resolve()
-    project_root = root.parent.parent if root.name == "config" and root.parent.name == "framework" else root.parent
-    raw = _merge(_read_yaml(root / "base.yaml"), _read_yaml(root / f"{profile}.yaml"))
+    package_config = Path(__file__).parent.resolve()
+    base_root = root if (root / "base.yaml").is_file() else package_config
+    profile_root = root if (root / f"{profile}.yaml").is_file() else base_root
+    project_root = (
+        base_root.parent.parent
+        if base_root.name == "config" and base_root.parent.name == "framework"
+        else base_root.parent
+    )
+    raw = _merge(_read_yaml(base_root / "base.yaml"), _read_yaml(profile_root / f"{profile}.yaml"))
     models = raw.get("models", {})
     if not models or not isinstance(models, dict):
         raise ConfigError("models must define at least an orchestrator model")
