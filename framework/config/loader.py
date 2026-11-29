@@ -33,6 +33,7 @@ class AgentConfig:
     model: str
     rag: str | None = None
     tools: tuple[str, ...] = ()
+    role: str | None = None
 
 
 @dataclass(frozen=True)
@@ -79,6 +80,8 @@ class AppConfig:
             if source.backend not in SUPPORTED_RAG_BACKENDS:
                 raise ConfigError(f"RAG source {source.name} uses unsupported backend {source.backend}")
         for agent in self.agents.values():
+            if agent.role is not None and (not isinstance(agent.role, str) or not agent.role.strip()):
+                raise ConfigError(f"agent {agent.name} role must be a non-empty string")
             if agent.model not in self.models:
                 raise ConfigError(f"agent {agent.name} references unknown model alias {agent.model}")
             if agent.rag and agent.rag not in self.rag_sources:
@@ -161,6 +164,7 @@ def load_config(config_dir: str | Path, profile: str = "local") -> AppConfig:
             model=entry["model"],
             rag=entry.get("rag"),
             tools=tuple(entry.get("tools", [])),
+            role=entry.get("role"),
         )
         for name, entry in raw_agents.items()
     }

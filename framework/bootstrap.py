@@ -7,23 +7,12 @@ from pathlib import Path
 
 from framework.adapters import ChromaRAG, ModelBackend, OllamaBackend, RAGError, RAGSource, UnavailableRAG, make_sandbox
 from framework.agents import (
-    Agent, CodeAuditorAgent, LogAnalystAgent, ReconAgent, ReportWriterAgent,
-    ThreatIntelAgent, VulnTriageAgent,
+    Agent,
 )
 from framework.agents.base_agent import ROLE_PROMPTS
 from framework.config import AppConfig
 from framework.orchestrator import EventLogger, Orchestrator
 from framework.tools import ToolDispatcher
-
-
-AGENT_CLASSES: dict[str, type[Agent]] = {
-    "recon": ReconAgent,
-    "log_analyst": LogAnalystAgent,
-    "vuln_triage": VulnTriageAgent,
-    "threat_intel": ThreatIntelAgent,
-    "report_writer": ReportWriterAgent,
-    "code_auditor": CodeAuditorAgent,
-}
 
 
 def build_orchestrator(
@@ -58,10 +47,10 @@ def build_orchestrator(
         fallback_chains=config.fallback_chains,
     )
     for name, agent_config in config.agents.items():
-        agent_class = AGENT_CLASSES.get(name, Agent)
-        orchestrator.register(agent_class(
+        role = agent_config.role or name
+        orchestrator.register(Agent(
             name=name,
-            role_prompt=ROLE_PROMPTS.get(name, ROLE_PROMPTS["general"]),
+            role_prompt=ROLE_PROMPTS.get(role, ROLE_PROMPTS["general"]),
             model=models[agent_config.model],
             rag=rags.get(agent_config.rag) if agent_config.rag else None,
             sandbox=sandbox,

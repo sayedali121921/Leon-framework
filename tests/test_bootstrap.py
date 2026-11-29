@@ -40,6 +40,20 @@ class BootstrapTests(unittest.TestCase):
             result = runtime.agents["recon"].run("scan")
         self.assertEqual(result["status"], "error")
 
+    def test_builds_agent_roles_from_yaml_catalog_without_python_class_registration(self) -> None:
+        config = AppConfig(
+            models={"orchestrator": "router", "fast": "fast", "general": "general"},
+            rag_sources={},
+            agents={"custom_reviewer": AgentConfig("custom_reviewer", "fast", role="code_auditor")},
+        )
+        with tempfile.TemporaryDirectory() as directory:
+            runtime = build_orchestrator(
+                config, EventLogger(Path(directory) / "events.db"),
+                model_factory=lambda name: StaticBackend("answer"),
+            )
+        self.assertEqual(runtime.agents["custom_reviewer"].name, "custom_reviewer")
+        self.assertIn("secure-code reviewer", runtime.agents["custom_reviewer"].role_prompt)
+
 
 if __name__ == "__main__":
     unittest.main()
