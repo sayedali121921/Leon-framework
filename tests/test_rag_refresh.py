@@ -14,13 +14,13 @@ class FakeCollection:
         self.documents = []
         self.fail_add = fail_add
 
-    def add(self, ids, documents, metadatas) -> None:
+    def add(self, ids, documents, embeddings, metadatas) -> None:
         if self.fail_add:
             raise RuntimeError("add failed")
-        self.documents.extend(documents)
+        self.documents.extend(zip(documents, embeddings))
 
-    def query(self, query_texts, n_results):
-        return {"documents": [self.documents[:n_results]]}
+    def query(self, query_embeddings, n_results):
+        return {"documents": [[document for document, _ in self.documents[:n_results]]]}
 
 
 class FakeClient:
@@ -38,6 +38,20 @@ class FakeClient:
 
     def delete_collection(self, name):
         del self.collections[name]
+
+
+class FakeEmbedding:
+    def __init__(self):
+        self.model_path = Path("nomic-fixture.gguf")
+
+    def name(self):
+        return "nomic-embed-text-v1.5-gguf"
+
+    def embed_documents(self, documents):
+        return [[float(index + 1)] for index, _ in enumerate(documents)]
+
+    def embed_queries(self, queries):
+        return [[1.0] for _ in queries]
 
 
 class RAGRefreshTests(unittest.TestCase):
@@ -59,11 +73,14 @@ class RAGRefreshTests(unittest.TestCase):
             source.write_text('{"id":"x","document":"new document"}\n', encoding="utf-8")
             client = FakeClient()
             chromadb = SimpleNamespace(PersistentClient=lambda path: client)
-            with patch.dict("sys.modules", {"chromadb": chromadb}):
+            with patch.dict("sys.modules", {"chromadb": chromadb}), \
+                    patch("framework.rag_refresh.NomicGGUFEmbedding", FakeEmbedding), \
+                    patch("framework.adapters.rag_adapter.NomicGGUFEmbedding", FakeEmbedding):
                 manifest = refresh_chroma_snapshot(source, persist, "legacy", "v2")
                 rag = ChromaRAG("legacy", persist)
             self.assertNotEqual(manifest["collection"], "legacy")
-            self.assertIn("legacy", client.collections)
+            self.assertEqual(manifest["embedding"], "nomic-embed-text-v1.5-gguf")
+            self.assertNotIn("legacy", client.collections)
             self.assertEqual(rag.query("new"), ["new document"])
             self.assertEqual(rag.snapshot_info()["version"], "v2")
 
@@ -78,7 +95,8 @@ class RAGRefreshTests(unittest.TestCase):
             source.write_text('{"id":"x","document":"new document"}\n', encoding="utf-8")
             client = FakeClient(fail_add=True)
             chromadb = SimpleNamespace(PersistentClient=lambda path: client)
-            with patch.dict("sys.modules", {"chromadb": chromadb}):
+            with patch.dict("sys.modules", {"chromadb": chromadb}), \
+                    patch("framework.rag_refresh.NomicGGUFEmbedding", FakeEmbedding):
                 with self.assertRaisesRegex(RuntimeError, "add failed"):
                     refresh_chroma_snapshot(source, persist, "legacy", "v2")
             self.assertEqual(json.loads((persist / "snapshot.json").read_text()), previous)

@@ -6,7 +6,7 @@ import json
 from abc import ABC, abstractmethod
 from pathlib import Path
 
-from framework.adapters.local_embeddings import LocalHashEmbedding
+from framework.adapters.local_embeddings import NomicGGUFEmbedding
 
 
 class RAGError(RuntimeError):
@@ -44,14 +44,16 @@ class ChromaRAG(RAGSource):
             raise RAGError("Chroma support requires `pip install .[rag]`") from exc
         self._client = chromadb.PersistentClient(path=str(self.persist_dir))
         manifest = self._snapshot_manifest()
-        if manifest.get("embedding") != LocalHashEmbedding().name():
-            raise RAGError("snapshot embedding is unspecified or incompatible; rebuild it with cyber-agent rag-refresh")
+        embedding = NomicGGUFEmbedding()
+        if manifest.get("embedding") != embedding.name():
+            raise RAGError("snapshot embeddings are missing or incompatible; rebuild the snapshot with cyber-agent rag-refresh")
         self._active_manifest = manifest
         self.active_collection_name = str(manifest.get("collection", collection_name))
+        self.embedding = embedding
         # Query execution must not create or mutate collections.
         try:
             self.collection = self._client.get_collection(
-                self.active_collection_name, embedding_function=LocalHashEmbedding()
+                self.active_collection_name, embedding_function=self.embedding
             )
         except Exception as exc:
             raise RAGError(f"local collection {self.active_collection_name!r} is unavailable") from exc
@@ -62,7 +64,8 @@ class ChromaRAG(RAGSource):
         if k < 1:
             raise ValueError("k must be positive")
         try:
-            results = self.collection.query(query_texts=[text], n_results=k)
+            query_embedding = self.embedding.embed_queries([text])
+            results = self.collection.query(query_embeddings=query_embedding, n_results=k)
             documents = results.get("documents", [[]])[0]
         except Exception as exc:
             raise RAGError(f"local Chroma query failed: {exc}") from exc

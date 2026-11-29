@@ -10,7 +10,7 @@ from typing import Any
 from uuid import uuid4
 
 from framework.orchestrator import EventLogger
-from framework.adapters.local_embeddings import LocalHashEmbedding
+from framework.adapters.local_embeddings import NomicGGUFEmbedding
 
 
 def load_jsonl_documents(source_file: str | Path) -> tuple[list[str], list[str], list[dict[str, Any]]]:
@@ -54,15 +54,34 @@ def refresh_chroma_snapshot(
     except ImportError as exc:
         raise RuntimeError("refresh requires `pip install .[rag]`") from exc
     client = chromadb.PersistentClient(path=str(destination))
+    embedding = NomicGGUFEmbedding()
+    manifest_path = destination / "snapshot.json"
+    previous_collection: str | None = None
+    if manifest_path.is_file():
+        previous_manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+        if isinstance(previous_manifest, dict):
+            value = previous_manifest.get("collection")
+            previous_collection = str(value) if value else None
+    if previous_collection is None:
+        previous_collection = collection
+    try:
+        client.get_collection(previous_collection)
+    except Exception:
+        previous_collection = None
     collection_version = f"{collection[:40].strip('-_') or 'snapshot'}_{uuid4().hex[:12]}"
     target = client.create_collection(
         collection_version,
-        embedding_function=LocalHashEmbedding(),
+        embedding_function=embedding,
         metadata={"hnsw:space": "cosine"},
     )
     try:
         if documents:
-            target.add(ids=ids, documents=documents, metadatas=metadata)
+            target.add(
+                ids=ids,
+                documents=documents,
+                embeddings=embedding.embed_documents(documents),
+                metadatas=metadata,
+            )
     except Exception as exc:
         try:
             client.delete_collection(collection_version)
@@ -74,10 +93,10 @@ def refresh_chroma_snapshot(
         "refreshed_at": datetime.now(UTC).isoformat(),
         "record_count": len(documents),
         "collection": collection_version,
-        "embedding": LocalHashEmbedding().name(),
+        "embedding": embedding.name(),
+        "embedding_model": str(embedding.model_path),
         "source_file": str(Path(source_file)),
     }
-    manifest_path = destination / "snapshot.json"
     temporary_manifest = destination / f".snapshot-{uuid4().hex}.tmp"
     try:
         with temporary_manifest.open("w", encoding="utf-8", newline="\n") as handle:
@@ -93,6 +112,14 @@ def refresh_chroma_snapshot(
         except Exception as cleanup_error:
             exc.add_note(f"cleanup also failed: {type(cleanup_error).__name__}")
         raise
+    if previous_collection and previous_collection != collection_version:
+        try:
+            client.delete_collection(previous_collection)
+        except Exception as exc:
+            raise RuntimeError(
+                f"Nomic snapshot is active, but the previous vector collection {previous_collection!r} "
+                "could not be removed. Remove that obsolete collection manually."
+            ) from exc
     if logger:
         logger.log("rag_refresh", "ok", {"collection": collection, "path": str(destination), **manifest})
     return manifest
