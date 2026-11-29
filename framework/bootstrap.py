@@ -29,12 +29,18 @@ AGENT_CLASSES: dict[str, type[Agent]] = {
 def build_orchestrator(
     config: AppConfig,
     logger: EventLogger,
-    model_factory: Callable[[str], ModelBackend] = OllamaBackend,
+    model_factory: Callable[[str], ModelBackend] | None = None,
     rag_factory: Callable[[str, Path], RAGSource] = ChromaRAG,
 ) -> Orchestrator:
     """Create all configured agents, strictly from config plus injected adapters."""
     config.validate()
-    models = {alias: model_factory(model_name) for alias, model_name in config.models.items()}
+    if model_factory is None:
+        models = {
+            alias: OllamaBackend(model_name, num_ctx=config.model_contexts.get(alias, 8192))
+            for alias, model_name in config.models.items()
+        }
+    else:
+        models = {alias: model_factory(model_name) for alias, model_name in config.models.items()}
     rags: dict[str, RAGSource] = {}
     for name, source in config.rag_sources.items():
         try:

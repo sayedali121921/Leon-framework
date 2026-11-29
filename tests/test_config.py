@@ -75,6 +75,25 @@ class ConfigTests(unittest.TestCase):
         with self.assertRaisesRegex(ConfigError, "general"):
             config.validate()
 
+    def test_validates_per_alias_model_context_budgets(self) -> None:
+        config = AppConfig(
+            models={"orchestrator": "router", "general": "general"},
+            rag_sources={},
+            agents={},
+            model_contexts={"orchestrator": 4096, "general": 8192},
+        )
+        config.validate()
+        with self.assertRaisesRegex(ConfigError, "at least 2048"):
+            AppConfig(
+                models={"orchestrator": "router", "general": "general"},
+                rag_sources={}, agents={}, model_contexts={"orchestrator": 1024},
+            ).validate()
+        with self.assertRaisesRegex(ConfigError, "unknown model alias"):
+            AppConfig(
+                models={"orchestrator": "router", "general": "general"},
+                rag_sources={}, agents={}, model_contexts={"planner": 8192},
+            ).validate()
+
 
 if __name__ == "__main__":
     unittest.main()

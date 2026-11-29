@@ -5,6 +5,14 @@ models:
   coder: qwen2.5-coder:7b
   general: mistral-7b-instruct-v0.3-q4_k_m
 
+# Context budgets follow the configured role aliases; tune against available RAM/VRAM.
+model_contexts:
+  orchestrator: 4096
+  fast: 4096
+  reasoner: 16384
+  coder: 8192
+  general: 8192
+
 rag_sources:
   cve_db:
     backend: chroma

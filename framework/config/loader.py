@@ -40,6 +40,7 @@ class AppConfig:
     models: dict[str, str]
     rag_sources: dict[str, RAGConfig]
     agents: dict[str, AgentConfig]
+    model_contexts: dict[str, int] = field(default_factory=dict)
     sandbox: str = "python_fallback"
     auth: str = "static_token"
     bind_host: str = "127.0.0.1"
@@ -68,6 +69,11 @@ class AppConfig:
         missing_models = {"orchestrator", "general"} - set(self.models)
         if missing_models:
             raise ConfigError(f"models must define aliases: {sorted(missing_models)}")
+        for alias, context in self.model_contexts.items():
+            if alias not in self.models:
+                raise ConfigError(f"model_contexts references unknown model alias {alias}")
+            if context < 2048:
+                raise ConfigError(f"model context for {alias} must be at least 2048")
         for source in self.rag_sources.values():
             if source.backend not in SUPPORTED_RAG_BACKENDS:
                 raise ConfigError(f"RAG source {source.name} uses unsupported backend {source.backend}")
@@ -153,6 +159,7 @@ def load_config(config_dir: str | Path, profile: str = "local") -> AppConfig:
         models={str(k): str(v) for k, v in models.items()},
         rag_sources=sources,
         agents=agents,
+        model_contexts={str(k): int(v) for k, v in raw.get("model_contexts", {}).items()},
         sandbox=str(raw.get("sandbox", "python_fallback")),
         auth=str(raw.get("auth", "static_token")),
         bind_host=os.environ.get("CYBER_AGENT_BIND_HOST", str(raw.get("bind_host", "127.0.0.1"))),
