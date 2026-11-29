@@ -15,6 +15,8 @@ from typing import Any
 TASK_STATUSES = frozenset({"queued", "running", "completed", "error"})
 STATE_SUMMARY_EVENTS = 8
 STATE_DETAIL_CHARS = 1_200
+STATE_COMPACT_INTERVAL = 12
+STATE_COMPACT_ITEMS = 12
 
 
 class DuplicateTaskError(ValueError):
@@ -121,6 +123,8 @@ class TaskStateStore:
                 "INSERT INTO task_state(event_id, task_id, timestamp, kind, detail_json) VALUES (?, ?, ?, ?, ?)",
                 (event["event_id"], task_id, event["timestamp"], kind, json.dumps(detail, sort_keys=True)),
             )
+        if kind != "compaction":
+            self.compact_if_due(task_id)
         return event
 
     def recent(self, task_id: str, limit: int = 100) -> list[dict[str, Any]]:
@@ -142,6 +146,49 @@ class TaskStateStore:
                 "SELECT COUNT(*) FROM task_state WHERE task_id = ? AND kind = ?", (task_id, kind)
             ).fetchone()
         return int(row[0])
+
+    def compact_if_due(self, task_id: str) -> bool:
+        """Fold each 12 new events into a bounded deterministic state snapshot."""
+        with self._lock, closing(sqlite3.connect(self.database_path)) as connection, connection:
+            previous = connection.execute(
+                "SELECT sequence, detail_json FROM task_state WHERE task_id = ? AND kind = 'compaction' ORDER BY sequence DESC LIMIT 1",
+                (task_id,),
+            ).fetchone()
+            last_sequence = previous[0] if previous else 0
+            rows = connection.execute(
+                "SELECT sequence, kind, detail_json FROM task_state WHERE task_id = ? AND sequence > ? ORDER BY sequence",
+                (task_id, last_sequence),
+            ).fetchall()
+            if len(rows) < STATE_COMPACT_INTERVAL:
+                return False
+            prior = json.loads(previous[1]) if previous else {}
+            categories: dict[str, list[dict[str, str]]] = {
+                key: list(prior.get(key, [])) for key in ("attempted", "confirmed", "hypotheses", "ruled_out")
+            }
+            category_for_kind = {
+                "agent_started": "attempted", "tool_call": "attempted",
+                "tool_result": "confirmed", "agent_result": "confirmed",
+                "hypothesis": "hypotheses", "ruled_out": "ruled_out",
+            }
+            for _, kind, encoded in rows:
+                category = category_for_kind.get(kind)
+                if category is None:
+                    continue
+                detail = json.dumps(json.loads(encoded), sort_keys=True, ensure_ascii=False)
+                if len(detail) > 400:
+                    detail = detail[:400] + "…[truncated]"
+                categories[category].append({"kind": kind, "detail": detail})
+                categories[category] = categories[category][-STATE_COMPACT_ITEMS:]
+            event_id = str(uuid.uuid4())
+            from datetime import UTC, datetime
+
+            timestamp = datetime.now(UTC).isoformat()
+            detail = {"through_sequence": rows[-1][0], **categories}
+            connection.execute(
+                "INSERT INTO task_state(event_id, task_id, timestamp, kind, detail_json) VALUES (?, ?, ?, 'compaction', ?)",
+                (event_id, task_id, timestamp, json.dumps(detail, sort_keys=True)),
+            )
+            return True
 
     def summary(self, task_id: str, max_events: int = STATE_SUMMARY_EVENTS) -> str:
         """Render recent structured facts as bounded, explicitly untrusted context."""

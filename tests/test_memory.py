@@ -47,6 +47,21 @@ class TaskStoreTests(unittest.TestCase):
                 with closing(sqlite3.connect(path)) as connection, connection:
                     connection.execute("DELETE FROM task_state")
 
+    def test_compacts_long_state_into_attempt_result_categories(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            store = TaskStateStore(Path(directory) / "events.db")
+            for index in range(6):
+                store.append("task-compact", "agent_started", {"agent": f"agent-{index}"})
+            for index in range(6):
+                store.append("task-compact", "tool_result", {"verified": index})
+            events = store.recent("task-compact", limit=30)
+            compacted = next(event for event in events if event["kind"] == "compaction")
+            summary = store.summary("task-compact")
+        self.assertEqual(len(compacted["detail"]["attempted"]), 6)
+        self.assertEqual(len(compacted["detail"]["confirmed"]), 6)
+        self.assertIn("compaction", summary)
+        self.assertEqual(len(events), 13)
+
 
 if __name__ == "__main__":
     unittest.main()
