@@ -12,7 +12,7 @@ from pathlib import Path
 from typing import Any
 
 from framework.adapters.sandbox_adapter import ToolSandbox
-from framework.config.loader import DEFAULT_TOOL_TIMEOUTS
+from framework.config.loader import DEFAULT_COMMAND_ALLOWLIST, DEFAULT_TOOL_TIMEOUTS
 
 
 class ToolAccessDenied(PermissionError):
@@ -32,14 +32,23 @@ class ToolDispatcher:
         sandbox: ToolSandbox,
         input_root: str | Path = Path("data/inputs"),
         timeouts: Mapping[str, int] | None = None,
+        command_allowlist: Mapping[str, Iterable[str]] | None = None,
     ) -> None:
         self.sandbox = sandbox
         self.input_root = Path(input_root).resolve()
         self.timeouts = {**DEFAULT_TOOL_TIMEOUTS, **dict(timeouts or {})}
+        self.command_allowlist = {
+            name: frozenset(fields)
+            for name, fields in (DEFAULT_COMMAND_ALLOWLIST if command_allowlist is None else command_allowlist).items()
+        }
         self._cache: OrderedDict[str, dict[str, Any]] = OrderedDict()
         self._cache_lock = threading.Lock()
         if set(self.timeouts) - self.KNOWN_TOOLS:
             raise ValueError("timeout configuration contains an unknown tool")
+        if set(self.command_allowlist) - self.KNOWN_TOOLS:
+            raise ValueError("command allowlist contains an unknown tool")
+        if any(not fields or set(fields) - {"xml", "path"} for fields in self.command_allowlist.values()):
+            raise ValueError("command allowlist contains unsupported payload fields")
         if any(not isinstance(seconds, int) or not 1 <= seconds <= 300 for seconds in self.timeouts.values()):
             raise ValueError("tool timeouts must be between 1 and 300 seconds")
 
@@ -53,8 +62,12 @@ class ToolDispatcher:
     ) -> dict[str, Any]:
         if tool_name not in self.KNOWN_TOOLS:
             raise ToolAccessDenied(f"unknown tool: {tool_name}")
+        if tool_name not in self.command_allowlist:
+            raise ToolAccessDenied(f"tool {tool_name} is not in the command allowlist")
         if tool_name not in set(allowed_tools):
             raise ToolAccessDenied(f"tool {tool_name} is not an allowed capability")
+        if set(payload) - self.command_allowlist[tool_name]:
+            raise ToolAccessDenied(f"payload fields for {tool_name} are outside the command allowlist")
         timeout = self.timeouts[tool_name] if timeout is None else timeout
         if not 1 <= timeout <= 300:
             raise ValueError("tool timeout must be between 1 and 300 seconds")

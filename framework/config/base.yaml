@@ -62,4 +62,8 @@ tool_timeouts:
   parse_nmap: 10
   parse_log: 20
   parse_pcap: 30
+command_allowlist:
+  parse_nmap: [xml]
+  parse_log: [path]
+  parse_pcap: [path]
 data_dir: data

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 import hashlib
+import html
 import json
 import re
 import threading
@@ -103,6 +104,13 @@ MAX_PROMPT_CHARS = 18_000
 MAX_RAG_CHUNK_CHARS = 1_800
 MAX_RAG_CACHE_ENTRIES = 128
 RAG_TRUNCATION_MARKER = "\n[Retrieved chunk truncated.]"
+
+
+def wrap_tool_output(name: str, result: dict[str, Any]) -> str:
+    """Escape every tool-originated byte before placing it inside the data tag."""
+    safe_name = html.escape(name, quote=True)
+    safe_result = html.escape(json.dumps(result, sort_keys=True, ensure_ascii=False), quote=False)
+    return f'<tool_output name="{safe_name}">{safe_result}</tool_output>'
 
 
 @dataclass
@@ -319,6 +327,9 @@ class Agent:
                 results.append({"tool": tool_name, "result": result})
             except ToolAccessDenied:
                 if state_store:
+                    state_store.log_event(task_id, self.name, "command_rejected", "Command was denied by the allowlist", {
+                        "tool": tool_name,
+                    })
                     state_store.log_event(task_id, self.name, "verification_result", "Tool was not permitted", {
                         "check": "parser_result", "passed": False, "tool": tool_name,
                     })
@@ -341,10 +352,7 @@ class Agent:
                     })
                 self._log_tool_event(tool_name, "error", {"failure_class": self._classify_tool_failure(exc)}, started, task_id)
                 raise
-        return "\n".join(
-            f'<tool_output name="{item["tool"]}">{json.dumps(item, sort_keys=True)}</tool_output>'
-            for item in results
-        )
+        return "\n".join(wrap_tool_output(item["tool"], item) for item in results)
 
     def _log_tool_event(self, tool_name: str, status: str, detail: dict[str, Any], started: float, task_id: str | None) -> None:
         if self.logger:
