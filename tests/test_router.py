@@ -1,7 +1,10 @@
+import io
+import json
+import tempfile
 import unittest
 from unittest.mock import patch
 
-from framework.adapters import OllamaBackend, StaticBackend
+from framework.adapters import LlamaServerBackend, StaticBackend
 from framework.agents import make_role_agent
 from framework.orchestrator import Orchestrator
 
@@ -50,21 +53,18 @@ class RouterTests(unittest.TestCase):
         self.assertEqual(result["route_status"], "fallback")
         self.assertEqual(result["confidence"], 0.0)
 
-    def test_ollama_router_requests_schema_constrained_json(self) -> None:
-        class FakeClient:
-            parameters = None
-
-            def chat(self, **parameters):
-                self.parameters = parameters
-                return {"message": {"content": '{"agent":"recon","confidence":0.9}'}}
-
-        client = FakeClient()
-        backend = OllamaBackend("qwen3-router", num_ctx=4096)
-        with patch.object(backend, "_client", return_value=client):
-            result = backend.generate_structured("task", "system", {"type": "object"})
-        self.assertEqual(result["content"], '{"agent":"recon","confidence":0.9}')
-        self.assertEqual(client.parameters["format"], {"type": "object"})
-        self.assertIn("/no_think", client.parameters["messages"][-1]["content"])
+    def test_llama_server_router_requests_schema_constrained_json(self) -> None:
+        schema = {"type": "object", "properties": {"agent": {"type": "string"}}, "required": ["agent"]}
+        payload = {"choices": [{"message": {"content": '{"agent":"recon"}'}}]}
+        with tempfile.TemporaryDirectory() as directory:
+            backend = LlamaServerBackend("http://127.0.0.1:8080", "qwen3-router", directory, num_ctx=4096)
+            with patch("framework.adapters.model_adapter.urlopen", return_value=io.BytesIO(json.dumps(payload).encode())) as open_url:
+                result = backend.generate_structured("task", "system", schema)
+        sent = json.loads(open_url.call_args.args[0].data)
+        self.assertEqual(result["content"], '{"agent":"recon"}')
+        self.assertEqual(open_url.call_args.args[0].full_url, "http://127.0.0.1:8080/v1/chat/completions")
+        self.assertEqual(sent["response_format"]["json_schema"]["schema"], schema)
+        self.assertEqual(sent["messages"][0], {"role": "system", "content": "system"})
 
     def test_router_prompt_includes_agent_role_descriptions(self) -> None:
         backend = StaticBackend('{"agent":"recon","confidence":0.9}')
@@ -75,24 +75,20 @@ class RouterTests(unittest.TestCase):
 
         self.assertIn("reconnaissance", backend.calls[0]["prompt"].casefold())
 
-    def test_router_bounds_ollama_generation(self) -> None:
-        class FakeClient:
-            parameters = None
-
-            def chat(self, **parameters):
-                self.parameters = parameters
-                return {"message": {"content": '{"agent":"recon","confidence":0.9}'} }
-
-        client = FakeClient()
-        backend = OllamaBackend("qwen3-router", num_ctx=4096)
-        orchestrator = Orchestrator(router_model=backend)
-        orchestrator.register(make_role_agent("general", StaticBackend("general answer")))
-        orchestrator.register(make_role_agent("recon", StaticBackend("recon answer")))
-        with patch.object(backend, "_client", return_value=client):
-            result = orchestrator.route("summarize this scan")
+    def test_router_bounds_llama_server_generation(self) -> None:
+        payload = {"choices": [{"message": {"content": '{"agent":"recon","confidence":0.9}'}}]}
+        with tempfile.TemporaryDirectory() as directory:
+            backend = LlamaServerBackend("http://127.0.0.1:8080", "qwen3-router", directory, num_ctx=4096)
+            orchestrator = Orchestrator(router_model=backend)
+            orchestrator.register(make_role_agent("general", StaticBackend("general answer")))
+            orchestrator.register(make_role_agent("recon", StaticBackend("recon answer")))
+            with patch("framework.adapters.model_adapter.urlopen", return_value=io.BytesIO(json.dumps(payload).encode())) as open_url:
+                result = orchestrator.route("summarize this scan")
 
         self.assertEqual(result[0], "recon")
-        self.assertEqual(client.parameters["options"], {"num_ctx": 4096, "num_predict": 64, "temperature": 0})
+        sent = json.loads(open_url.call_args.args[0].data)
+        self.assertEqual(sent["max_tokens"], 64)
+        self.assertEqual(sent["temperature"], 0)
 
 
 if __name__ == "__main__":

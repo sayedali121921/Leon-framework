@@ -40,20 +40,21 @@ class LlamaGrammarTests(unittest.TestCase):
         }
         with tempfile.TemporaryDirectory() as directory:
             backend = LlamaServerBackend("http://127.0.0.1:8080", "small-local", directory)
-            returned = json.dumps({"content": json.dumps({"response": "checked"})}).encode()
+            returned = json.dumps({"choices": [{"message": {"content": json.dumps({"response": "checked"})}}]}).encode()
             with patch("framework.adapters.model_adapter.urlopen", return_value=io.BytesIO(returned)) as open_url:
                 result = backend.generate_structured("review input", "role", schema)
             request = open_url.call_args.args[0]
             body = json.loads(request.data)
             grammar_path = Path(result["grammar_file"])
-            self.assertIn("grammar", body)
-            self.assertIn('"response"', body["grammar"])
-            self.assertEqual(grammar_path.read_text(encoding="utf-8"), body["grammar"])
+            self.assertEqual(request.full_url, "http://127.0.0.1:8080/v1/chat/completions")
+            self.assertIn("response_format", body)
+            self.assertEqual(body["response_format"]["json_schema"]["schema"], schema)
+            self.assertIn('"response"', grammar_path.read_text(encoding="utf-8"))
             self.assertEqual(json.loads(result["content"]), {"response": "checked"})
 
         self.assertEqual(
             LlamaServerBackend.server_args("llama-server", "model.gguf", "agent.gbnf"),
-            ["llama-server", "--model", "model.gguf", "--grammar-file", "agent.gbnf"],
+            ["llama-server", "--model", "model.gguf", "-c", "8192", "-ngl", "99", "--port", "${PORT}", "--grammar-file", "agent.gbnf"],
         )
 
     def test_agent_tool_turn_uses_structured_schema_and_parses_arguments(self):

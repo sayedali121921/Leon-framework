@@ -3,9 +3,10 @@
 from __future__ import annotations
 
 from collections.abc import Callable
+import hashlib
 from pathlib import Path
 
-from framework.adapters import ChromaRAG, LlamaServerBackend, ModelBackend, OllamaBackend, RAGError, RAGSource, ScopedRAG, UnavailableRAG, make_sandbox
+from framework.adapters import ChromaRAG, LlamaServerBackend, ModelBackend, ModelBackendError, RAGError, RAGSource, ScopedRAG, UnavailableRAG, make_sandbox
 from framework.agents import (
     Agent,
 )
@@ -25,16 +26,14 @@ def build_orchestrator(
     """Create all configured agents, strictly from config plus injected adapters."""
     config.validate()
     if model_factory is None:
-        if config.model_backend == "llama_server":
-            models = {
-                alias: LlamaServerBackend(config.llama_server_url, model_name, str(config.data_dir / "grammars"))
-                for alias, model_name in config.models.items()
-            }
-        else:
-            models = {
-                alias: OllamaBackend(model_name, host=config.ollama_url, num_ctx=config.model_contexts.get(alias, 8192))
-                for alias, model_name in config.models.items()
-            }
+        _verify_model_pins(config)
+        models = {
+            alias: LlamaServerBackend(
+                config.llama_server_url, model_name, str(config.data_dir / "grammars"),
+                num_ctx=config.model_contexts.get(alias, 8192),
+            )
+            for alias, model_name in config.models.items()
+        }
     else:
         models = {alias: model_factory(model_name) for alias, model_name in config.models.items()}
     rags: dict[str, RAGSource] = {}
@@ -102,3 +101,22 @@ def build_orchestrator(
             watchdog=watchdog,
         ))
     return orchestrator
+
+
+def _verify_model_pins(config: AppConfig) -> None:
+    """Refuse inference startup when a GGUF is missing or differs from its pin."""
+    if not config.model_paths or set(config.model_paths) != set(config.models):
+        raise ModelBackendError("Every llama-server model needs an explicit local GGUF path and SHA256 in local.yaml.")
+    checked: dict[Path, str] = {}
+    for alias, path in config.model_paths.items():
+        if not path.is_file():
+            raise ModelBackendError(f"Model file for {alias} is missing: {path}")
+        if path not in checked:
+            digest = hashlib.sha256()
+            with path.open("rb") as model_file:
+                for block in iter(lambda: model_file.read(1024 * 1024), b""):
+                    digest.update(block)
+            checked[path] = digest.hexdigest()
+        expected = config.model_hashes.get(alias, "").casefold()
+        if checked[path].casefold() != expected:
+            raise ModelBackendError(f"Model file integrity check failed for {alias}: expected SHA256 {expected}, got {checked[path]}.")

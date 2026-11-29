@@ -60,12 +60,12 @@ class ConfigTests(unittest.TestCase):
                 config = load_config(config_dir)
         self.assertEqual(config.bind_host, "172.30.251.2")
 
-    def test_rejects_remote_ollama_endpoint(self) -> None:
+    def test_rejects_remote_llama_server_endpoint(self) -> None:
         config = AppConfig(
             models={"orchestrator": "router", "general": "general"},
-            rag_sources={}, agents={}, ollama_url="http://192.0.2.20:11434",
+            rag_sources={}, agents={}, llama_server_url="http://192.0.2.20:8080",
         )
-        with self.assertRaisesRegex(ConfigError, "ollama_url.*loopback"):
+        with self.assertRaisesRegex(ConfigError, "llama_server_url.*loopback"):
             config.validate()
 
     def test_rejects_runtime_configuration_errors_at_startup(self) -> None:

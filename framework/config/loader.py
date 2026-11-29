@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 import ipaddress
+import hashlib
 import os
 from pathlib import Path
 from typing import Any
@@ -75,8 +76,9 @@ class AppConfig:
     compaction_interval: int = 15
     max_command_retries: int = 3
     repetition_window: int = 5
-    model_backend: str = "ollama"
-    ollama_url: str = "http://127.0.0.1:11434"
+    model_paths: dict[str, Path] = field(default_factory=dict)
+    model_hashes: dict[str, str] = field(default_factory=dict)
+    model_ngl: dict[str, int] = field(default_factory=dict)
     llama_server_url: str = "http://127.0.0.1:8080"
     low_confidence_agent: str | None = None
     command_allowlist: dict[str, dict[str, Any]] = field(default_factory=lambda: dict(DEFAULT_COMMAND_ALLOWLIST))
@@ -106,20 +108,17 @@ class AppConfig:
             raise ConfigError("max_command_retries must be non-negative")
         if not 3 <= self.repetition_window <= 10:
             raise ConfigError("repetition_window must be between 3 and 10")
-        if self.model_backend not in {"ollama", "llama_server"}:
-            raise ConfigError("model_backend must be ollama or llama_server")
-        parsed_ollama = urlsplit(self.ollama_url)
-        if (
-            parsed_ollama.scheme != "http"
-            or parsed_ollama.hostname not in {"127.0.0.1", "localhost", "::1", "host.docker.internal"}
-            or parsed_ollama.username
-            or parsed_ollama.password
-        ):
-            raise ConfigError("ollama_url must use the local loopback interface")
-        if self.model_backend == "llama_server":
-            parsed_server = urlsplit(self.llama_server_url)
-            if parsed_server.scheme != "http" or parsed_server.hostname not in {"127.0.0.1", "localhost", "::1"} or parsed_server.username:
-                raise ConfigError("llama_server_url must use the local loopback interface")
+        parsed_server = urlsplit(self.llama_server_url)
+        if parsed_server.scheme != "http" or parsed_server.hostname not in {"127.0.0.1", "localhost", "::1"} or parsed_server.username:
+            raise ConfigError("llama_server_url must use the local loopback interface")
+        if set(self.model_paths) - set(self.models) or set(self.model_hashes) - set(self.models):
+            raise ConfigError("model_paths and model_hashes must use configured model aliases")
+        if self.model_paths and set(self.model_paths) != set(self.model_hashes):
+            raise ConfigError("every configured model path must have a pinned SHA256")
+        if any(len(value) != 64 or any(char not in "0123456789abcdefABCDEF" for char in value) for value in self.model_hashes.values()):
+            raise ConfigError("model_hashes entries must be SHA256 hex digests")
+        if any(not 0 <= layers <= 999 for layers in self.model_ngl.values()):
+            raise ConfigError("model_ngl entries must be between 0 and 999")
         if set(self.tool_timeouts) - SUPPORTED_TOOLS:
             raise ConfigError(f"tool_timeouts contains unsupported tools: {sorted(set(self.tool_timeouts) - SUPPORTED_TOOLS)}")
         if set(self.command_allowlist) - SUPPORTED_TOOLS:
@@ -307,8 +306,21 @@ def load_config(config_dir: str | Path, profile: str = "local") -> AppConfig:
         )
         for name, entry in raw_agents.items()
     }
+    model_paths: dict[str, Path] = {}
+    model_hashes: dict[str, str] = {}
+    model_ids: dict[str, str] = {}
+    for alias, value in models.items():
+        if isinstance(value, dict):
+            model_ids[str(alias)] = str(value.get("id", alias))
+            if value.get("path"):
+                candidate = Path(str(value["path"]))
+                model_paths[str(alias)] = candidate if candidate.is_absolute() else project_root / candidate
+            if value.get("sha256"):
+                model_hashes[str(alias)] = str(value["sha256"])
+        else:
+            model_ids[str(alias)] = str(value)
     config = AppConfig(
-        models={str(k): str(v) for k, v in models.items()},
+        models=model_ids,
         rag_sources=sources,
         agents=agents,
         model_contexts={str(k): int(v) for k, v in raw.get("model_contexts", {}).items()},
@@ -334,8 +346,9 @@ def load_config(config_dir: str | Path, profile: str = "local") -> AppConfig:
         compaction_interval=int(raw.get("compaction_interval", 15)),
         max_command_retries=int(raw.get("max_command_retries", 3)),
         repetition_window=int(raw.get("repetition_window", 5)),
-        model_backend=str(raw.get("model_backend", "ollama")),
-        ollama_url=os.environ.get("CYBER_AGENT_OLLAMA_URL", str(raw.get("ollama_url", "http://127.0.0.1:11434"))),
+        model_paths=model_paths,
+        model_hashes=model_hashes,
+        model_ngl={str(k): int(v) for k, v in raw.get("model_ngl", {}).items()},
         llama_server_url=str(raw.get("llama_server_url", "http://127.0.0.1:8080")),
         low_confidence_agent=str(raw["low_confidence_agent"]) if raw.get("low_confidence_agent") else None,
         command_allowlist={name: dict(policy) for name, policy in raw.get("command_allowlist", DEFAULT_COMMAND_ALLOWLIST).items()},

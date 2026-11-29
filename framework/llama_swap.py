@@ -1,0 +1,68 @@
+"""Pinned llama-swap configuration for the local GGUF roster."""
+
+from __future__ import annotations
+
+from pathlib import Path
+from typing import Any
+
+from framework.config import AppConfig
+
+
+LLAMA_SWAP_VERSION = "v272"
+LLAMA_SWAP_WINDOWS_SHA256 = "a1784767d662503bdc85649f939747109229306bd818e77a417c52da28c0084c"
+LLAMA_CPP_BUILD = "b12644"
+LLAMA_CPP_ARCHIVE_SHA256 = {
+    "cpu": "245c62729788171ee29259cc7c6a69ed2af79701dc537983d677c841d9076029",
+    "cuda-12.4": "b72264d4a3222828ce9c6a818e38766797948f8503742b217937bfc823929a5d",
+    "cuda-13.5": "410e321c23a55d7422a95b9a18ee8733ff654f3382608a87dd28047ecdf39fcf",
+}
+
+
+def render_swap_config(config: AppConfig, llama_server: str | Path) -> dict[str, Any]:
+    """Build model commands and groups from the hash-pinned local model config."""
+    if set(config.model_paths) != set(config.models) or set(config.model_hashes) != set(config.models):
+        raise ValueError("llama-swap config requires a local path and SHA256 for every model alias")
+    unique: dict[str, dict[str, Any]] = {}
+    core: set[str] = set()
+    heavy: set[str] = set()
+    core_aliases = {"orchestrator", "cleaner"}
+    for alias, model_id in config.models.items():
+        context = config.model_contexts.get(alias, 8192)
+        ngl = config.model_ngl.get(alias, 99)
+        path = config.model_paths[alias]
+        if not path.is_file():
+            raise ValueError(f"model file for {alias} does not exist: {path}")
+        path_text = str(path).replace("\\", "/").replace('"', '\\"')
+        binary_text = str(llama_server).replace("\\", "/").replace('"', '\\"')
+        command = f'"{binary_text}" --model "{path_text}" --host 127.0.0.1 --port ${{PORT}} --jinja -c {context} -ngl {ngl}'
+        current = {"cmd": command, "ttl": 0 if alias in core_aliases else 600}
+        if model_id in unique and unique[model_id]["cmd"] != command:
+            raise ValueError(f"model id {model_id} has conflicting path or runtime settings")
+        unique[model_id] = current
+        (core if alias in core_aliases else heavy).add(model_id)
+    # A model shared by a core and heavy alias belongs to core, the resident set.
+    heavy -= core
+    groups: dict[str, dict[str, Any]] = {}
+    if core:
+        groups["core"] = {"persistent": True, "swap": False, "exclusive": False, "members": sorted(core)}
+    if heavy:
+        # swap=true evicts peers in this group; exclusive=false preserves the core group.
+        groups["heavy"] = {"swap": True, "exclusive": False, "members": sorted(heavy)}
+    return {
+        "models": unique,
+        "routing": {"router": {"use": "group", "settings": {"groups": groups}}},
+    }
+
+
+def write_swap_config(config: AppConfig, llama_server: str | Path, destination: str | Path) -> Path:
+    try:
+        import yaml
+    except ImportError as exc:
+        raise RuntimeError("PyYAML is needed to generate the llama-swap configuration") from exc
+    path = Path(destination)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    content = yaml.safe_dump(render_swap_config(config, llama_server), sort_keys=False, allow_unicode=True)
+    temporary = path.with_suffix(path.suffix + ".tmp")
+    temporary.write_text(content, encoding="utf-8")
+    temporary.replace(path)
+    return path

@@ -1,10 +1,36 @@
 models:
-  orchestrator: leon-qwen3-1.7b
-  fast: leon-qwen3-4b-instruct
-  reasoner: leon-qwen3-4b-thinking
-  coder: leon-whiterabbitneo-7b
-  general: leon-qwen3-4b-instruct
-  cleaner: leon-qwen3-1.7b
+  orchestrator:
+    id: leon-qwen3-1.7b
+    path: C:/Users/user/models/Qwen3-1.7B-Q4_K_M.gguf
+    sha256: B139949C5BD74937AD8ED8C8CF3D9FFB1E99C866C823204DC42C0D91FA181897
+  fast:
+    id: leon-qwen3-4b-instruct
+    path: C:/Users/user/models/Qwen3-4B-Instruct-2507-Q4_K_M.gguf
+    sha256: 3605803B982CB64AEAD44F6C1B2AE36E3ACDB41D8E46C8A94C6533BC4C67E597
+  reasoner:
+    id: leon-qwen3-4b-thinking
+    path: C:/Users/user/models/Qwen3-4B-Thinking-2507-Q4_K_M.gguf
+    sha256: DDD52E18200BAAB281C5C46F70D544CE4D4FE4846EAB1608F2FFF48A64554212
+  coder:
+    id: leon-whiterabbitneo-7b
+    path: C:/Users/user/models/WhiteRabbitNeo-2.5-Qwen-2.5-Coder-7B-Q4_K_M.gguf
+    sha256: 3790B0BF2C505FCBD144B6B69354FE45A83AC09238A87469DB0082027C127DE4
+  general:
+    id: leon-qwen3-4b-instruct
+    path: C:/Users/user/models/Qwen3-4B-Instruct-2507-Q4_K_M.gguf
+    sha256: 3605803B982CB64AEAD44F6C1B2AE36E3ACDB41D8E46C8A94C6533BC4C67E597
+  cleaner:
+    id: leon-qwen3-1.7b
+    path: C:/Users/user/models/Qwen3-1.7B-Q4_K_M.gguf
+    sha256: B139949C5BD74937AD8ED8C8CF3D9FFB1E99C866C823204DC42C0D91FA181897
+
+model_ngl:
+  orchestrator: 99
+  fast: 99
+  reasoner: 99
+  coder: 99
+  general: 99
+  cleaner: 99
 
 model_contexts:
   orchestrator: 4096
@@ -23,3 +49,4 @@ sandbox: python_fallback
 auth: static_token
 bind_host: 127.0.0.1
 rate_limit: false
+llama_server_url: http://127.0.0.1:8080

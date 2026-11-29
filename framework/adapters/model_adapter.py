@@ -1,4 +1,4 @@
-"""Model backend interface and the local Ollama implementation."""
+"""Model backend interface and local llama.cpp chat client."""
 
 from __future__ import annotations
 
@@ -6,7 +6,7 @@ from abc import ABC, abstractmethod
 from collections.abc import Mapping
 import json
 from typing import Any
-from urllib.error import URLError
+from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
 
 
@@ -15,117 +15,86 @@ class ModelBackendError(RuntimeError):
 
 
 class ModelBackend(ABC):
-    """Stable interface used by agents and the router, never Ollama directly."""
+    """Stable interface used by agents and the router."""
 
     @abstractmethod
-    def generate(
-        self,
-        prompt: str,
-        system: str = "",
-        tools: list[dict[str, Any]] | None = None,
-        keep_alive: str | int = "5m",
-    ) -> dict[str, Any]:
-        """Return a normalized message dictionary with at least `content`."""
+    def generate(self, prompt: str, system: str = "", tools: list[dict[str, Any]] | None = None,
+                 keep_alive: str | int = "5m") -> dict[str, Any]:
+        """Return a normalized assistant message."""
 
     def loaded_models(self) -> list[dict[str, Any]]:
-        """Return backend model state when available; safe default for mocks."""
         return []
 
-    def generate_structured(
-        self,
-        prompt: str,
-        system: str,
-        schema: dict[str, Any],
-        keep_alive: str | int = "5m",
-        options: dict[str, Any] | None = None,
-    ) -> dict[str, Any]:
-        """Request schema-constrained output where a backend supports it."""
+    def generate_structured(self, prompt: str, system: str, schema: dict[str, Any],
+                            keep_alive: str | int = "5m", options: dict[str, Any] | None = None) -> dict[str, Any]:
         return self.generate(prompt, system=system, keep_alive=keep_alive)
 
 
-class OllamaBackend(ModelBackend):
-    """Ollama chat adapter. Import is lazy so non-Ollama tests stay lightweight."""
+class LlamaServerBackend(ModelBackend):
+    """Client for llama-server's OpenAI-compatible chat completions API."""
 
-    def __init__(self, model_name: str, host: str | None = None, num_ctx: int = 8192) -> None:
+    supports_grammar = True
+
+    def __init__(self, base_url: str, model_name: str, grammar_dir: str = "data/grammars",
+                 timeout: float = 120.0, num_ctx: int = 8192) -> None:
         if num_ctx < 2048:
             raise ValueError("num_ctx must be at least 2048")
+        self.base_url = base_url.rstrip("/")
         self.model_name = model_name
-        self.host = host
+        self.grammar_dir = grammar_dir
+        self.timeout = timeout
         self.num_ctx = num_ctx
 
-    def _client(self) -> Any:
-        try:
-            import ollama
-        except ImportError as exc:
-            raise ModelBackendError("Ollama support requires `pip install .[ollama]`") from exc
-        return ollama.Client(host=self.host) if self.host else ollama
+    @staticmethod
+    def server_args(executable: str, model_path: str, grammar_file: str | None = None,
+                    context: int = 8192, gpu_layers: int = 99, port: str = "${PORT}") -> list[str]:
+        args = [executable, "--model", model_path, "-c", str(context), "-ngl", str(gpu_layers), "--port", port]
+        if grammar_file:
+            args.extend(["--grammar-file", grammar_file])
+        return args
 
-    def generate(
-        self,
-        prompt: str,
-        system: str = "",
-        tools: list[dict[str, Any]] | None = None,
-        keep_alive: str | int = "5m",
-    ) -> dict[str, Any]:
-        return self._generate(prompt, system, tools, keep_alive)
+    def generate(self, prompt: str, system: str = "", tools: list[dict[str, Any]] | None = None,
+                 keep_alive: str | int = "5m") -> dict[str, Any]:
+        return self._request(prompt, system, tools=tools)
 
-    def generate_structured(
-        self,
-        prompt: str,
-        system: str,
-        schema: dict[str, Any],
-        keep_alive: str | int = "5m",
-        options: dict[str, Any] | None = None,
-    ) -> dict[str, Any]:
-        return self._generate(prompt, system, None, keep_alive, response_format=schema, extra_options=options)
+    def generate_structured(self, prompt: str, system: str, schema: dict[str, Any],
+                            keep_alive: str | int = "5m", options: dict[str, Any] | None = None,
+                            grammar_name: str | None = None, grammar_file: str | None = None) -> dict[str, Any]:
+        from framework.orchestrator.grammar import write_schema_grammar
 
-    def _generate(
-        self,
-        prompt: str,
-        system: str,
-        tools: list[dict[str, Any]] | None,
-        keep_alive: str | int,
-        response_format: dict[str, Any] | None = None,
-        extra_options: dict[str, Any] | None = None,
-    ) -> dict[str, Any]:
-        try:
-            user_prompt = prompt
-            if response_format is not None and "qwen3" in self.model_name.casefold():
-                user_prompt += "\n/no_think"
-            parameters: dict[str, Any] = {
-                "model": self.model_name,
-                "messages": [
-                    {"role": "system", "content": system},
-                    {"role": "user", "content": user_prompt},
-                ],
-                "tools": tools or [],
-                "keep_alive": keep_alive,
-                "options": {"num_ctx": self.num_ctx, **(extra_options or {})},
+        output_path = write_schema_grammar(schema, self.grammar_dir, grammar_name or self.model_name, grammar_file)
+        response = self._request(prompt, system, schema=schema, options=options)
+        response["grammar_file"] = str(output_path)
+        return response
+
+    def _request(self, prompt: str, system: str, tools: list[dict[str, Any]] | None = None,
+                 schema: dict[str, Any] | None = None, options: dict[str, Any] | None = None) -> dict[str, Any]:
+        generation = options or {}
+        payload: dict[str, Any] = {
+            "model": self.model_name,
+            "messages": ([{"role": "system", "content": system}] if system else []) + [{"role": "user", "content": prompt}],
+            "temperature": generation.get("temperature", 0),
+            "max_tokens": int(generation.get("num_predict", 1024)),
+        }
+        if tools:
+            payload["tools"] = tools
+        if schema is not None:
+            payload["response_format"] = {
+                "type": "json_schema",
+                "json_schema": {"name": "agent_response", "strict": True, "schema": schema},
             }
-            if response_format is not None:
-                parameters["format"] = response_format
-            response = self._client().chat(**parameters)
-        except Exception as exc:  # Backend-specific exceptions are normalized here.
-            raise ModelBackendError(f"Ollama generation failed for {self.model_name}: {exc}") from exc
-        message = response.get("message") if isinstance(response, Mapping) else getattr(response, "message", None)
-        if not isinstance(message, Mapping) and callable(getattr(message, "model_dump", None)):
-            message = message.model_dump()
-        if not isinstance(message, Mapping) or "content" not in message:
-            raise ModelBackendError("Ollama returned no message content")
-        return dict(message)
-
-    def loaded_models(self) -> list[dict[str, Any]]:
+        request = Request(self.base_url + "/v1/chat/completions", data=json.dumps(payload).encode("utf-8"),
+                          headers={"Content-Type": "application/json"}, method="POST")
         try:
-            response = self._client().ps()
-        except Exception as exc:
-            raise ModelBackendError(f"unable to query Ollama state: {exc}") from exc
-        models = response.get("models", []) if isinstance(response, Mapping) else getattr(response, "models", [])
-        return [
-            dict(item) if isinstance(item, Mapping)
-            else item.model_dump() if callable(getattr(item, "model_dump", None))
-            else {"name": str(item)}
-            for item in models
-        ]
+            with urlopen(request, timeout=self.timeout) as response:
+                result = json.loads(response.read().decode("utf-8"))
+        except (OSError, URLError, HTTPError, ValueError) as exc:
+            raise ModelBackendError(f"llama-server request failed for {self.model_name}: {exc}") from exc
+        choices = result.get("choices") if isinstance(result, dict) else None
+        message = choices[0].get("message") if isinstance(choices, list) and choices else None
+        if not isinstance(message, Mapping) or not isinstance(message.get("content"), str):
+            raise ModelBackendError("llama-server returned no chat message content")
+        return dict(message)
 
 
 class StaticBackend(ModelBackend):
@@ -135,68 +104,7 @@ class StaticBackend(ModelBackend):
         self.response = response
         self.calls: list[dict[str, Any]] = []
 
-    def generate(
-        self,
-        prompt: str,
-        system: str = "",
-        tools: list[dict[str, Any]] | None = None,
-        keep_alive: str | int = "5m",
-    ) -> dict[str, Any]:
-        self.calls.append({"prompt": prompt, "system": system, "tools": tools or [], "keep_alive": keep_alive})
-        return {"content": self.response} if isinstance(self.response, str) else dict(self.response)
-
-
-class LlamaServerBackend(ModelBackend):
-    """Client for a local llama.cpp server with schema-generated GBNF constraints."""
-
-    supports_grammar = True
-
-    def __init__(self, base_url: str, model_name: str, grammar_dir: str = "data/grammars", timeout: float = 120.0) -> None:
-        self.base_url = base_url.rstrip("/")
-        self.model_name = model_name
-        self.grammar_dir = grammar_dir
-        self.timeout = timeout
-
-    @staticmethod
-    def server_args(executable: str, model_path: str, grammar_file: str | None = None) -> list[str]:
-        args = [executable, "--model", model_path]
-        if grammar_file:
-            args.extend(["--grammar-file", grammar_file])
-        return args
-
     def generate(self, prompt: str, system: str = "", tools: list[dict[str, Any]] | None = None,
                  keep_alive: str | int = "5m") -> dict[str, Any]:
-        if tools:
-            raise ModelBackendError("llama-server completion backend does not support chat tool definitions")
-        return self._complete(prompt, system)
-
-    def generate_structured(self, prompt: str, system: str, schema: dict[str, Any],
-                            keep_alive: str | int = "5m", options: dict[str, Any] | None = None,
-                            grammar_name: str | None = None, grammar_file: str | None = None) -> dict[str, Any]:
-        from framework.orchestrator.grammar import schema_to_gbnf, write_schema_grammar
-
-        output_path = write_schema_grammar(schema, self.grammar_dir, grammar_name or self.model_name, grammar_file)
-        return self._complete(prompt, system, grammar=schema_to_gbnf(schema), grammar_file=str(output_path), options=options)
-
-    def _complete(self, prompt: str, system: str, grammar: str | None = None,
-                  grammar_file: str | None = None, options: dict[str, Any] | None = None) -> dict[str, Any]:
-        payload: dict[str, Any] = {
-            "prompt": f"{system}\n\n{prompt}" if system else prompt,
-            "temperature": 0,
-            **(options or {}),
-        }
-        if grammar is not None:
-            # llama.cpp's completion API accepts the exact contents of --grammar-file as `grammar`.
-            payload["grammar"] = grammar
-        request = Request(
-            self.base_url + "/completion", data=json.dumps(payload).encode("utf-8"),
-            headers={"Content-Type": "application/json"}, method="POST",
-        )
-        try:
-            with urlopen(request, timeout=self.timeout) as response:
-                result = json.loads(response.read().decode("utf-8"))
-        except (OSError, URLError, ValueError) as exc:
-            raise ModelBackendError(f"llama-server request failed: {exc}") from exc
-        if not isinstance(result, dict) or not isinstance(result.get("content"), str):
-            raise ModelBackendError("llama-server returned no completion content")
-        return {"content": result["content"], "grammar_file": grammar_file}
+        self.calls.append({"prompt": prompt, "system": system, "tools": tools or [], "keep_alive": keep_alive})
+        return {"content": self.response} if isinstance(self.response, str) else dict(self.response)

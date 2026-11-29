@@ -1,8 +1,9 @@
 import tempfile
 import unittest
 from pathlib import Path
+import hashlib
 
-from framework.adapters import InMemoryRAG, OllamaBackend, RAGError, StaticBackend
+from framework.adapters import InMemoryRAG, RAGError, StaticBackend
 from framework.adapters import LlamaServerBackend
 from framework.bootstrap import build_orchestrator
 from framework.config.loader import AgentConfig, AppConfig, RAGConfig, load_config
@@ -11,23 +12,31 @@ from framework.orchestrator import EventLogger
 
 class BootstrapTests(unittest.TestCase):
     def test_selects_llama_server_backend_from_config(self) -> None:
-        config = AppConfig(
-            models={"orchestrator": "router", "general": "general"},
-            rag_sources={}, agents={}, model_backend="llama_server",
-        )
         with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "model.gguf"
+            path.write_bytes(b"small test model")
+            digest = hashlib.sha256(path.read_bytes()).hexdigest()
+            config = AppConfig(
+                models={"orchestrator": "router", "general": "general"},
+                model_paths={"orchestrator": path, "general": path},
+                model_hashes={"orchestrator": digest, "general": digest},
+                rag_sources={}, agents={},
+            )
             runtime = build_orchestrator(config, EventLogger(Path(directory) / "events.db"))
         self.assertIsInstance(runtime._router_model, LlamaServerBackend)
 
-    def test_ollama_backend_uses_explicit_local_endpoint(self) -> None:
-        config = AppConfig(
-            models={"orchestrator": "router", "general": "general"},
-            rag_sources={}, agents={}, ollama_url="http://localhost:11434",
-        )
+    def test_rejects_model_hash_mismatch_before_startup(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
-            runtime = build_orchestrator(config, EventLogger(Path(directory) / "events.db"))
-        self.assertIsInstance(runtime._router_model, OllamaBackend)
-        self.assertEqual(runtime._router_model.host, "http://localhost:11434")
+            path = Path(directory) / "model.gguf"
+            path.write_bytes(b"corrupted model")
+            config = AppConfig(
+                models={"orchestrator": "router", "general": "general"},
+                model_paths={"orchestrator": path, "general": path},
+                model_hashes={"orchestrator": "0" * 64, "general": "0" * 64},
+                rag_sources={}, agents={},
+            )
+            with self.assertRaisesRegex(RuntimeError, "integrity check failed"):
+                build_orchestrator(config, EventLogger(Path(directory) / "events.db"))
 
     def test_shipped_agent_registry_supplies_templates_tools_and_fallbacks(self) -> None:
         config = load_config(Path(__file__).parents[1] / "framework" / "config")
