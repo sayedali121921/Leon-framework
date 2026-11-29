@@ -291,8 +291,11 @@ def main() -> int:
         hardware = detect_hardware()
         tier = args.tier or choose_tier(hardware.vram_gb)
         print(f"Detected {hardware.ram_gb:.1f} GB RAM; {hardware.vram_gb:.1f} GB VRAM ({hardware.gpu_name or hardware.detection_source}).")
-        if hardware.vram_gb and hardware.vram_gb < 6:
-            print("This GPU is below 6 GB; using the smallest model preset. CPU fallback may reduce speed.")
+        if hardware.vram_gb < 6:
+            if hardware.gpu_name:
+                print("This GPU is below 6 GB; using the smallest model preset. CPU fallback may reduce speed.")
+            else:
+                print("No compatible GPU memory was detected; using the smallest model preset. Inference may run on the CPU and take longer.")
         write_profile(args.config_dir, tier)
         if not args.skip_pull:
             pull_models(tier, args.ollama_exe)
