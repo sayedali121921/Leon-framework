@@ -4,7 +4,10 @@ from __future__ import annotations
 
 from abc import ABC, abstractmethod
 from collections.abc import Mapping
+import json
 from typing import Any
+from urllib.error import URLError
+from urllib.request import Request, urlopen
 
 
 class ModelBackendError(RuntimeError):
@@ -141,3 +144,58 @@ class StaticBackend(ModelBackend):
     ) -> dict[str, Any]:
         self.calls.append({"prompt": prompt, "system": system, "tools": tools or [], "keep_alive": keep_alive})
         return {"content": self.response} if isinstance(self.response, str) else dict(self.response)
+
+
+class LlamaServerBackend(ModelBackend):
+    """Client for a local llama.cpp server with schema-generated GBNF constraints."""
+
+    supports_grammar = True
+
+    def __init__(self, base_url: str, model_name: str, grammar_dir: str = "data/grammars", timeout: float = 120.0) -> None:
+        self.base_url = base_url.rstrip("/")
+        self.model_name = model_name
+        self.grammar_dir = grammar_dir
+        self.timeout = timeout
+
+    @staticmethod
+    def server_args(executable: str, model_path: str, grammar_file: str | None = None) -> list[str]:
+        args = [executable, "--model", model_path]
+        if grammar_file:
+            args.extend(["--grammar-file", grammar_file])
+        return args
+
+    def generate(self, prompt: str, system: str = "", tools: list[dict[str, Any]] | None = None,
+                 keep_alive: str | int = "5m") -> dict[str, Any]:
+        if tools:
+            raise ModelBackendError("llama-server completion backend does not support chat tool definitions")
+        return self._complete(prompt, system)
+
+    def generate_structured(self, prompt: str, system: str, schema: dict[str, Any],
+                            keep_alive: str | int = "5m", options: dict[str, Any] | None = None) -> dict[str, Any]:
+        from framework.orchestrator.grammar import schema_to_gbnf, write_schema_grammar
+
+        grammar_file = write_schema_grammar(schema, self.grammar_dir, self.model_name)
+        return self._complete(prompt, system, grammar=schema_to_gbnf(schema), grammar_file=str(grammar_file), options=options)
+
+    def _complete(self, prompt: str, system: str, grammar: str | None = None,
+                  grammar_file: str | None = None, options: dict[str, Any] | None = None) -> dict[str, Any]:
+        payload: dict[str, Any] = {
+            "prompt": f"{system}\n\n{prompt}" if system else prompt,
+            "temperature": 0,
+            **(options or {}),
+        }
+        if grammar is not None:
+            # llama.cpp's completion API accepts the exact contents of --grammar-file as `grammar`.
+            payload["grammar"] = grammar
+        request = Request(
+            self.base_url + "/completion", data=json.dumps(payload).encode("utf-8"),
+            headers={"Content-Type": "application/json"}, method="POST",
+        )
+        try:
+            with urlopen(request, timeout=self.timeout) as response:
+                result = json.loads(response.read().decode("utf-8"))
+        except (OSError, URLError, ValueError) as exc:
+            raise ModelBackendError(f"llama-server request failed: {exc}") from exc
+        if not isinstance(result, dict) or not isinstance(result.get("content"), str):
+            raise ModelBackendError("llama-server returned no completion content")
+        return {"content": result["content"], "grammar_file": grammar_file}

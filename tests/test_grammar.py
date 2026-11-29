@@ -1,0 +1,82 @@
+import io
+import json
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+from framework.adapters import LlamaServerBackend
+from framework.agents import make_role_agent
+from framework.orchestrator.grammar import schema_to_gbnf
+
+
+class LlamaGrammarTests(unittest.TestCase):
+    def test_schema_generates_rules_for_required_properties_and_enum_values(self):
+        schema = {
+            "type": "object",
+            "properties": {
+                "tool": {"type": "string", "enum": ["parse_log", "parse_nmap"]},
+                "arguments": {"type": "string"},
+            },
+            "required": ["tool", "arguments"],
+            "additionalProperties": False,
+        }
+        grammar = schema_to_gbnf(schema)
+        self.assertIn('"tool" ws ":" ws ("parse_log" | "parse_nmap")', grammar)
+        self.assertIn('"arguments" ws ":" ws', grammar)
+        with self.assertRaisesRegex(ValueError, "require every declared property"):
+            schema_to_gbnf({"type": "object", "properties": {"x": {"type": "string"}}, "required": []})
+        confidence_grammar = schema_to_gbnf({
+            "type": "object", "properties": {"confidence": {"type": "number", "minimum": 0, "maximum": 1}},
+            "required": ["confidence"], "additionalProperties": False,
+        })
+        self.assertIn('"0"', confidence_grammar)
+        self.assertIn('"1"', confidence_grammar)
+
+    def test_llama_server_receives_generated_grammar_and_schema_valid_json(self):
+        schema = {
+            "type": "object", "properties": {"response": {"type": "string"}},
+            "required": ["response"], "additionalProperties": False,
+        }
+        with tempfile.TemporaryDirectory() as directory:
+            backend = LlamaServerBackend("http://127.0.0.1:8080", "small-local", directory)
+            returned = json.dumps({"content": json.dumps({"response": "checked"})}).encode()
+            with patch("framework.adapters.model_adapter.urlopen", return_value=io.BytesIO(returned)) as open_url:
+                result = backend.generate_structured("review input", "role", schema)
+            request = open_url.call_args.args[0]
+            body = json.loads(request.data)
+            grammar_path = Path(result["grammar_file"])
+            self.assertIn("grammar", body)
+            self.assertIn('"response"', body["grammar"])
+            self.assertEqual(grammar_path.read_text(encoding="utf-8"), body["grammar"])
+            self.assertEqual(json.loads(result["content"]), {"response": "checked"})
+
+        self.assertEqual(
+            LlamaServerBackend.server_args("llama-server", "model.gguf", "agent.gbnf"),
+            ["llama-server", "--model", "model.gguf", "--grammar-file", "agent.gbnf"],
+        )
+
+    def test_agent_tool_turn_uses_structured_schema_and_parses_arguments(self):
+        class GrammarBackend:
+            supports_grammar = True
+            model_name = "mock"
+            schema = None
+
+            def generate_structured(self, prompt, system, schema, **kwargs):
+                self.schema = schema
+                return {"content": json.dumps({
+                    "response": "", "tool_calls": [{"tool": "parse_log", "arguments": json.dumps({"path": "events.log"})}],
+                })}
+
+            def generate(self, *args, **kwargs):
+                raise AssertionError("grammar-supported agent must request structured output")
+
+        backend = GrammarBackend()
+        agent = make_role_agent("log_analyst", backend, allowed_tools=("parse_log",))
+        parsed = agent._generate_constrained("inspect", "system", ("parse_log",))
+        self.assertEqual(parsed["tool_calls"][0]["function"]["arguments"], {"path": "events.log"})
+        self.assertIn("tool_calls", backend.schema["properties"])
+
+
+if __name__ == "__main__":
+    unittest.main()

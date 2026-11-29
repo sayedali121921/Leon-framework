@@ -7,6 +7,7 @@ import ipaddress
 import os
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlsplit
 
 
 class ConfigError(ValueError):
@@ -58,6 +59,8 @@ class AppConfig:
     compaction_interval: int = 15
     max_command_retries: int = 3
     repetition_window: int = 5
+    model_backend: str = "ollama"
+    llama_server_url: str = "http://127.0.0.1:8080"
 
     def validate(self) -> None:
         try:
@@ -81,6 +84,12 @@ class AppConfig:
             raise ConfigError("max_command_retries must be non-negative")
         if not 3 <= self.repetition_window <= 10:
             raise ConfigError("repetition_window must be between 3 and 10")
+        if self.model_backend not in {"ollama", "llama_server"}:
+            raise ConfigError("model_backend must be ollama or llama_server")
+        if self.model_backend == "llama_server":
+            parsed_server = urlsplit(self.llama_server_url)
+            if parsed_server.scheme != "http" or parsed_server.hostname not in {"127.0.0.1", "localhost", "::1"} or parsed_server.username:
+                raise ConfigError("llama_server_url must use the local loopback interface")
         if set(self.tool_timeouts) - SUPPORTED_TOOLS:
             raise ConfigError(f"tool_timeouts contains unsupported tools: {sorted(set(self.tool_timeouts) - SUPPORTED_TOOLS)}")
         if any(not 1 <= timeout <= 300 for timeout in self.tool_timeouts.values()):
@@ -223,6 +232,8 @@ def load_config(config_dir: str | Path, profile: str = "local") -> AppConfig:
         compaction_interval=int(raw.get("compaction_interval", 15)),
         max_command_retries=int(raw.get("max_command_retries", 3)),
         repetition_window=int(raw.get("repetition_window", 5)),
+        model_backend=str(raw.get("model_backend", "ollama")),
+        llama_server_url=str(raw.get("llama_server_url", "http://127.0.0.1:8080")),
     )
     config.validate()
     return config

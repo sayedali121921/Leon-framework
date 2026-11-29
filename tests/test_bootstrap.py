@@ -3,12 +3,22 @@ import unittest
 from pathlib import Path
 
 from framework.adapters import InMemoryRAG, RAGError, StaticBackend
+from framework.adapters import LlamaServerBackend
 from framework.bootstrap import build_orchestrator
 from framework.config.loader import AgentConfig, AppConfig, RAGConfig
 from framework.orchestrator import EventLogger
 
 
 class BootstrapTests(unittest.TestCase):
+    def test_selects_llama_server_backend_from_config(self) -> None:
+        config = AppConfig(
+            models={"orchestrator": "router", "general": "general"},
+            rag_sources={}, agents={}, model_backend="llama_server",
+        )
+        with tempfile.TemporaryDirectory() as directory:
+            runtime = build_orchestrator(config, EventLogger(Path(directory) / "events.db"))
+        self.assertIsInstance(runtime._router_model, LlamaServerBackend)
+
     def test_builds_configured_catalog_and_general_fallback(self) -> None:
         config = AppConfig(
             models={"orchestrator": "router", "fast": "fast", "general": "general"},

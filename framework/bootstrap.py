@@ -5,7 +5,7 @@ from __future__ import annotations
 from collections.abc import Callable
 from pathlib import Path
 
-from framework.adapters import ChromaRAG, ModelBackend, OllamaBackend, RAGError, RAGSource, UnavailableRAG, make_sandbox
+from framework.adapters import ChromaRAG, LlamaServerBackend, ModelBackend, OllamaBackend, RAGError, RAGSource, UnavailableRAG, make_sandbox
 from framework.agents import (
     Agent,
 )
@@ -25,10 +25,16 @@ def build_orchestrator(
     """Create all configured agents, strictly from config plus injected adapters."""
     config.validate()
     if model_factory is None:
-        models = {
-            alias: OllamaBackend(model_name, num_ctx=config.model_contexts.get(alias, 8192))
-            for alias, model_name in config.models.items()
-        }
+        if config.model_backend == "llama_server":
+            models = {
+                alias: LlamaServerBackend(config.llama_server_url, model_name, str(config.data_dir / "grammars"))
+                for alias, model_name in config.models.items()
+            }
+        else:
+            models = {
+                alias: OllamaBackend(model_name, num_ctx=config.model_contexts.get(alias, 8192))
+                for alias, model_name in config.models.items()
+            }
     else:
         models = {alias: model_factory(model_name) for alias, model_name in config.models.items()}
     rags: dict[str, RAGSource] = {}
