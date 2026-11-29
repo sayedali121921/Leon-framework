@@ -88,6 +88,20 @@ class PlannerTests(unittest.TestCase):
         self.assertTrue(result["review_required"])
         self.assertEqual(result["failure_class"], "fallback_chain_exhausted")
 
+    def test_missing_fallback_target_still_requires_human_review(self) -> None:
+        class FailingBackend(ModelBackend):
+            def generate(self, prompt, system="", tools=None, keep_alive="5m"):
+                raise ModelBackendError("offline")
+
+        orchestrator = Orchestrator(fallback_chains={"recon": ("not_registered",)})
+        orchestrator.register(make_role_agent("recon", FailingBackend()))
+
+        result = orchestrator.dispatch("review this input", "recon")
+
+        self.assertEqual(result["status"], "error")
+        self.assertTrue(result["review_required"])
+        self.assertEqual(result["failure_class"], "fallback_chain_exhausted")
+
     def test_hard_step_limit_stops_fallback_before_second_agent(self) -> None:
         class FailingBackend(ModelBackend):
             def generate(self, prompt, system="", tools=None, keep_alive="5m"):

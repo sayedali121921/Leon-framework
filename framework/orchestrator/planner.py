@@ -120,6 +120,11 @@ class Orchestrator:
             if index == len(chain) - 1:
                 result["review_required"] = True
                 result["failure_class"] = "fallback_chain_exhausted"
+        if result.get("status") != "ok" and not result.get("review_required"):
+            # A configured fallback may be absent in a hand-built runtime. Treat
+            # that as an exhausted chain instead of returning an unreviewed error.
+            result["review_required"] = True
+            result["failure_class"] = "fallback_chain_exhausted"
         self._log(result["status"], {"requested_agent": agent_name}, task_id, started)
         return result
 
