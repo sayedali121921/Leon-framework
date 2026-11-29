@@ -1,7 +1,7 @@
 import unittest
 from unittest.mock import patch
 
-from framework.adapters.local_embeddings import NomicGGUFEmbedding
+from framework.adapters.local_embeddings import ExplicitHashEmbedding, NomicGGUFEmbedding
 
 
 class FakeModel:
@@ -14,6 +14,15 @@ class FakeModel:
 
 
 class LocalEmbeddingTests(unittest.TestCase):
+    def test_explicit_hash_embedding_is_stable_and_normalized(self):
+        embedding = ExplicitHashEmbedding()
+        first = embedding.embed_documents(["same words for a document"])[0]
+        second = embedding.embed_queries(["same words for a document"])[0]
+        self.assertEqual(first, second)
+        self.assertEqual(len(first), 768)
+        self.assertAlmostEqual(sum(value * value for value in first), 1.0)
+        self.assertEqual(embedding.name(), "explicit-hash-v1")
+
     def test_documents_and_queries_use_nomic_task_prefixes_and_normalize(self):
         model = FakeModel()
         with patch("framework.adapters.local_embeddings.resolve_model_path", return_value="fixture.gguf"), \

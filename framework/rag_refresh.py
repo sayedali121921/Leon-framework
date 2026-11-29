@@ -10,7 +10,7 @@ from typing import Any
 from uuid import uuid4
 
 from framework.orchestrator import EventLogger
-from framework.adapters.local_embeddings import NomicGGUFEmbedding
+from framework.adapters.local_embeddings import ExplicitHashEmbedding, NomicGGUFEmbedding
 
 
 def load_jsonl_documents(source_file: str | Path) -> tuple[list[str], list[str], list[dict[str, Any]]]:
@@ -54,7 +54,8 @@ def refresh_chroma_snapshot(
     except ImportError as exc:
         raise RuntimeError("refresh requires `pip install .[rag]`") from exc
     client = chromadb.PersistentClient(path=str(destination))
-    embedding = NomicGGUFEmbedding()
+    degraded_hash = os.environ.get("CYBER_AGENT_EMBEDDING_MODE") == "hash"
+    embedding = ExplicitHashEmbedding() if degraded_hash else NomicGGUFEmbedding()
     manifest_path = destination / "snapshot.json"
     previous_collection: str | None = None
     if manifest_path.is_file():
@@ -94,9 +95,12 @@ def refresh_chroma_snapshot(
         "record_count": len(documents),
         "collection": collection_version,
         "embedding": embedding.name(),
-        "embedding_model": str(embedding.model_path),
         "source_file": str(Path(source_file)),
     }
+    if degraded_hash:
+        manifest["degraded"] = True
+    else:
+        manifest["embedding_model"] = str(embedding.model_path)
     temporary_manifest = destination / f".snapshot-{uuid4().hex}.tmp"
     try:
         with temporary_manifest.open("w", encoding="utf-8", newline="\n") as handle:

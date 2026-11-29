@@ -35,7 +35,11 @@ def build_orchestrator(
         try:
             rags[name] = rag_factory(source.collection, source.path)
         except RAGError as exc:
-            rags[name] = UnavailableRAG(name, str(exc))
+            rags[name] = UnavailableRAG(
+                name, str(exc),
+                hash_fallback=lambda collection=source.collection, path=source.path: ChromaRAG(collection, path, explicit_hash=True),
+                nomic_fallback=lambda collection=source.collection, path=source.path: ChromaRAG(collection, path),
+            )
     sandbox = make_sandbox(config.sandbox, logger)
     input_root = config.data_dir / "inputs"
     input_root.mkdir(parents=True, exist_ok=True)

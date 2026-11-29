@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 from functools import lru_cache
+import hashlib
 import math
 import os
 from pathlib import Path
+import re
 import threading
 from typing import Any
 
@@ -108,3 +110,36 @@ class NomicGGUFEmbedding:
     @staticmethod
     def build_from_config(config: dict[str, object]) -> "NomicGGUFEmbedding":
         return NomicGGUFEmbedding(str(config["model_path"]), int(config.get("n_ctx", DEFAULT_CONTEXT)))
+
+
+class ExplicitHashEmbedding:
+    """Deterministic, visibly degraded embedding used only after explicit opt-in."""
+
+    dimension = 768
+    _token = re.compile(r"[a-z0-9_]+", re.IGNORECASE)
+
+    def __call__(self, input: list[str]) -> list[list[float]]:
+        return self.embed_documents(input)
+
+    def embed_documents(self, documents: list[str]) -> list[list[float]]:
+        return [self._vector(document) for document in documents]
+
+    def embed_queries(self, queries: list[str]) -> list[list[float]]:
+        return [self._vector(query) for query in queries]
+
+    def _vector(self, text: str) -> list[float]:
+        vector = [0.0] * self.dimension
+        words = [word.casefold() for word in self._token.findall(text)]
+        features = words + [word[index:index + 3] for word in words for index in range(max(0, len(word) - 2))]
+        for feature in features:
+            digest = hashlib.sha256(feature.encode("utf-8")).digest()
+            index = int.from_bytes(digest[:4], "little") % self.dimension
+            vector[index] += 1.0 if digest[4] & 1 else -1.0
+        norm = math.sqrt(sum(value * value for value in vector))
+        return [value / norm for value in vector] if norm else vector
+
+    def name(self) -> str:
+        return "explicit-hash-v1"
+
+    def get_config(self) -> dict[str, object]:
+        return {"dimension": self.dimension, "mode": self.name()}
