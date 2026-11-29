@@ -19,6 +19,64 @@ STATE_DETAIL_CHARS = 1_200
 STATE_COMPACT_INTERVAL = 12
 STATE_COMPACT_ITEMS = 12
 DEFAULT_EVENT_COMPACTION_INTERVAL = 15
+FAILURE_EVENT_TYPES = frozenset({
+    "watchdog_triggered", "command_rejected", "verification_result", "fallback_selected",
+    "agent_result", "route_decision", "tool_retry", "command_result",
+    "fallback_chain_exhausted", "agent_switch",
+})
+
+
+def classify_failure(event_type: str, content: str, metadata: dict[str, Any] | None = None) -> str | None:
+    """Return a stable failure label for events that record a failure or escalation."""
+    details = metadata or {}
+    explicit = details.get("failure_class")
+    if isinstance(explicit, str) and explicit.strip():
+        return explicit.strip()
+    if event_type not in FAILURE_EVENT_TYPES:
+        return None
+    status = str(details.get("status", "")).casefold()
+    text = " ".join((content, str(details.get("error", "")), str(details.get("reason", "")))).casefold()
+    if "timeout" in text or "timed out" in text:
+        return "timeout"
+    if event_type == "route_decision":
+        if details.get("invalid_route") is True:
+            return "wrong_agent_routed"
+        return None
+    if event_type == "command_rejected":
+        return "hallucinated_command"
+    if event_type == "verification_result":
+        if details.get("passed") is not False:
+            return None
+        return "verification_failed"
+    if event_type == "watchdog_triggered":
+        if any(word in text for word in ("repeat", "loop", "repetition")):
+            return "looping"
+        if "step limit" in text:
+            return "step_limit_exceeded"
+        if "retry limit" in text:
+            return "retry_limit_exceeded"
+        return "watchdog_limit"
+    if event_type == "fallback_selected":
+        return "fallback_escalation"
+    if event_type == "fallback_chain_exhausted":
+        return "fallback_chain_exhausted"
+    if event_type == "agent_switch" and details.get("fallback") is True:
+        return "fallback_escalation"
+    if event_type == "tool_retry":
+        return "retry_attempt"
+    if event_type == "command_result":
+        try:
+            result = json.loads(content)
+        except (TypeError, json.JSONDecodeError):
+            result = {}
+        if isinstance(result, dict) and result.get("error"):
+            return "timeout" if "timeout" in str(result["error"]).casefold() else "tool_error"
+        return None
+    if event_type == "agent_result" and status not in {"error", "failed", "timeout"} and not details.get("error"):
+        return None
+    if any(word in text for word in ("model", "backend", "connection refused", "unavailable")):
+        return "model_error"
+    return "agent_error"
 
 
 class DuplicateTaskError(ValueError):
@@ -158,7 +216,11 @@ class TaskStateStore:
         if not task_id or not agent or not event_type or not isinstance(content, str):
             raise ValueError("task_id, agent, event_type, and string content are required")
         timestamp = datetime.now(UTC).isoformat()
-        encoded_metadata = json.dumps(metadata or {}, sort_keys=True, ensure_ascii=False)
+        event_metadata = dict(metadata or {})
+        failure_class = classify_failure(event_type, content, event_metadata)
+        if failure_class:
+            event_metadata["failure_class"] = failure_class
+        encoded_metadata = json.dumps(event_metadata, sort_keys=True, ensure_ascii=False)
         with self._lock, closing(sqlite3.connect(self.database_path)) as connection, connection:
             cursor = connection.execute(
                 "INSERT INTO task_events(task_id, timestamp, agent, event_type, content, metadata_json) VALUES (?, ?, ?, ?, ?, ?)",
@@ -268,6 +330,51 @@ class TaskStateStore:
              "event_type": row[3], "content": row[4], "metadata": json.loads(row[5])}
             for row in rows
         ]
+
+    def failure_report(self, task_id: str | None = None, since: str | None = None, example_limit: int = 20) -> dict[str, Any]:
+        """Summarize classified failures for one task or across stored task history."""
+        if not 1 <= example_limit <= 200:
+            raise ValueError("example_limit must be between 1 and 200")
+        clauses: list[str] = []
+        parameters: list[Any] = []
+        if task_id is not None:
+            if not task_id:
+                raise ValueError("task_id must not be empty")
+            clauses.append("task_id = ?")
+            parameters.append(task_id)
+        if since is not None:
+            clauses.append("timestamp >= ?")
+            parameters.append(since)
+        query = "SELECT sequence, task_id, timestamp, agent, event_type, content, metadata_json FROM task_events"
+        if clauses:
+            query += " WHERE " + " AND ".join(clauses)
+        query += " ORDER BY sequence DESC"
+        with closing(sqlite3.connect(self.database_path)) as connection:
+            rows = connection.execute(query, parameters).fetchall()
+        counts: dict[str, int] = {}
+        task_counts: dict[str, int] = {}
+        examples: list[dict[str, Any]] = []
+        for row in rows:
+            metadata = json.loads(row[6])
+            failure_class = classify_failure(row[4], row[5], metadata)
+            if not failure_class:
+                continue
+            counts[failure_class] = counts.get(failure_class, 0) + 1
+            task_counts[row[1]] = task_counts.get(row[1], 0) + 1
+            if len(examples) < example_limit:
+                examples.append({
+                    "sequence": row[0], "task_id": row[1], "timestamp": row[2],
+                    "agent": row[3], "event_type": row[4], "failure_class": failure_class,
+                    "content": row[5][:240],
+                })
+        return {
+            "task_id": task_id,
+            "since": since,
+            "total_failures": sum(counts.values()),
+            "by_class": dict(sorted(counts.items(), key=lambda item: (-item[1], item[0]))),
+            "by_task": dict(sorted(task_counts.items(), key=lambda item: (-item[1], item[0]))),
+            "examples": examples,
+        }
 
     def append(self, task_id: str, kind: str, detail: dict[str, Any]) -> dict[str, Any]:
         if not task_id or not kind:

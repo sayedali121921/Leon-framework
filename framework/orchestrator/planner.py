@@ -68,6 +68,10 @@ class Orchestrator:
         disable_tools: bool = False,
     ) -> dict[str, Any]:
         if agent_name not in self.agents:
+            if task_id and self.state:
+                self.state.log_event(task_id, "orchestrator", "route_decision", f"Requested unregistered agent: {agent_name}", {
+                    "requested_agent": agent_name, "agent": None, "invalid_route": True,
+                })
             self._log("error", {"requested_agent": agent_name, "reason": "unknown_agent"}, task_id)
             raise UnknownAgent(agent_name)
         started = perf_counter()
@@ -97,7 +101,10 @@ class Orchestrator:
                 break
             current_task = task
             if task_id and self.state:
-                self.state.log_event(task_id, "orchestrator", "agent_switch", f"Dispatching to {candidate}", {"step": step_number})
+                self.state.log_event(task_id, "orchestrator", "agent_switch", f"Dispatching to {candidate}", {
+                    "step": step_number, "fallback": bool(index),
+                    "failure_class": result.get("failure_class") if index else None,
+                })
                 # Read the durable shared history immediately before the agent acts.
                 prior_state = self.state.get_agent_context(task_id)
                 if prior_state:
@@ -128,7 +135,8 @@ class Orchestrator:
                     candidate,
                     "agent_result",
                     str(result.get("response", "")),
-                    {"status": result.get("status"), "error": result.get("error")},
+                    {"status": result.get("status"), "error": result.get("error"),
+                     "failure_class": result.get("failure_class")},
                 )
                 self.state.append(task_id, "agent_result", {
                     "agent": candidate,
@@ -144,6 +152,10 @@ class Orchestrator:
             if index == len(chain) - 1:
                 result["review_required"] = True
                 result["failure_class"] = "fallback_chain_exhausted"
+                if task_id and self.state:
+                    self.state.log_event(task_id, "orchestrator", "fallback_chain_exhausted", "Configured fallback chain failed", {
+                        "agent": candidate, "failure_class": "fallback_chain_exhausted",
+                    })
         if result.get("status") != "ok" and not result.get("review_required"):
             # A configured fallback may be absent in a hand-built runtime. Treat
             # that as an exhausted chain instead of returning an unreviewed error.
@@ -222,6 +234,15 @@ class Orchestrator:
             task_id,
             {name: agent.role_prompt for name, agent in self.agents.items()},
         )
+        if task_id and self.state:
+            self.state.log_event(task_id, "orchestrator", "route_decision", f"Router selected {decision.agent_name}", {
+                "agent": decision.agent_name,
+                "requested_agent": decision.raw_choice,
+                "available_agents": sorted(self.agents),
+                "invalid_route": decision.raw_choice not in self.agents,
+                "confidence": decision.confidence,
+                "status": decision.status,
+            })
         return decision.agent_name, decision.confidence, decision.status
 
     def loaded_models(self) -> list[dict[str, Any]]:
