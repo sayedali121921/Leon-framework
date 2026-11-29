@@ -4,6 +4,7 @@ const terminal = new Set(['completed','error','rejected','timed_out']);
 window.setupProgress = (message) => { if ($('setup-progress')) $('setup-progress').textContent = message; };
 function renderCheck(check) {
   const list = $('check-list');
+  list.querySelectorAll('p').forEach(item => item.remove());
   let row = Array.from(list.children).find(item => item.dataset.checkKey === check.key);
   if (!row) {
     row = document.createElement('div');
