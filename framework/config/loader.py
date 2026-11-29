@@ -41,6 +41,11 @@ class AgentConfig:
     role: str | None = None
     rag_scope: tuple[str, ...] = ()
     rag_chunk_tokens: int = 256
+    swap_group: str = "default"
+    fallback_chain: tuple[str, ...] = ()
+    idempotent_tools: tuple[str, ...] = ()
+    grammar_file: Path | None = None
+    template_path: Path | None = None
 
 
 @dataclass(frozen=True)
@@ -68,6 +73,7 @@ class AppConfig:
     llama_server_url: str = "http://127.0.0.1:8080"
     low_confidence_agent: str | None = None
     command_allowlist: dict[str, tuple[str, ...]] = field(default_factory=lambda: dict(DEFAULT_COMMAND_ALLOWLIST))
+    tool_definitions: dict[str, dict[str, Any]] = field(default_factory=dict)
 
     def validate(self) -> None:
         try:
@@ -107,6 +113,15 @@ class AppConfig:
             raise ConfigError("command_allowlist contains unsupported payload fields")
         if any(not 1 <= timeout <= 300 for timeout in self.tool_timeouts.values()):
             raise ConfigError("tool timeouts must be between 1 and 300 seconds")
+        if set(self.tool_definitions) - SUPPORTED_TOOLS:
+            raise ConfigError("tool registry contains an unsupported tool")
+        for name, entry in self.tool_definitions.items():
+            definition = entry.get("definition")
+            function = definition.get("function") if isinstance(definition, dict) else None
+            if not isinstance(entry.get("idempotent"), bool) or not isinstance(function, dict):
+                raise ConfigError(f"tool registry entry {name} requires idempotent and definition fields")
+            if function.get("name") != name:
+                raise ConfigError(f"tool registry schema name does not match {name}")
         if self.sandbox not in SUPPORTED_SANDBOXES:
             raise ConfigError(f"unsupported sandbox backend: {self.sandbox}")
         if self.auth not in SUPPORTED_AUTH_METHODS:
@@ -135,6 +150,19 @@ class AppConfig:
                 raise ConfigError(f"agent {agent.name} primary RAG source must be included in rag_scope")
             if not 1 <= agent.rag_chunk_tokens <= 4096:
                 raise ConfigError(f"agent {agent.name} rag_chunk_tokens must be between 1 and 4096")
+            if set(agent.idempotent_tools) - set(agent.tools):
+                raise ConfigError(f"agent {agent.name} marks an unavailable tool idempotent")
+            if any(
+                tool in self.tool_definitions and not self.tool_definitions[tool].get("idempotent", False)
+                for tool in agent.idempotent_tools
+            ):
+                raise ConfigError(f"agent {agent.name} marks a non-idempotent registry tool as idempotent")
+            if any(target not in (set(self.agents) | {"general"}) for target in agent.fallback_chain):
+                raise ConfigError(f"agent {agent.name} fallback chain contains an unknown agent")
+            if not agent.swap_group:
+                raise ConfigError(f"agent {agent.name} swap_group must be non-empty")
+            if agent.template_path is not None and not agent.template_path.is_file():
+                raise ConfigError(f"agent {agent.name} template is missing: {agent.template_path}")
             unknown_tools = set(agent.tools) - SUPPORTED_TOOLS
             if unknown_tools:
                 raise ConfigError(f"agent {agent.name} references unknown tools: {sorted(unknown_tools)}")
@@ -190,6 +218,21 @@ def load_config(config_dir: str | Path, profile: str = "local") -> AppConfig:
         else base_root.parent
     )
     raw = _merge(_read_yaml(base_root / "base.yaml"), _read_yaml(profile_root / f"{profile}.yaml"))
+    tool_definitions: dict[str, dict[str, Any]] = {}
+    registry_name = raw.get("agent_registry")
+    if registry_name:
+        registry_path = Path(registry_name)
+        if not registry_path.is_absolute():
+            registry_path = base_root / registry_path
+        registry = _read_yaml(registry_path)
+        raw["agents"] = registry.get("agents", {})
+        raw["fallback_chains"] = {
+            name: entry.get("fallback_chain", []) for name, entry in raw["agents"].items()
+        }
+        tool_definitions = registry.get("tools", {})
+        raw["command_allowlist"] = {
+            name: definition.get("payload_fields", []) for name, definition in tool_definitions.items()
+        }
     models = raw.get("models", {})
     if not models or not isinstance(models, dict):
         raise ConfigError("models must define at least an orchestrator model")
@@ -223,6 +266,17 @@ def load_config(config_dir: str | Path, profile: str = "local") -> AppConfig:
             role=entry.get("role"),
             rag_scope=tuple(entry.get("rag_scope", ([entry["rag"]] if entry.get("rag") else []))),
             rag_chunk_tokens=int(entry.get("rag_chunk_tokens", 256)),
+            swap_group=str(entry.get("swap_group", "default")),
+            fallback_chain=tuple(entry.get("fallback_chain", [])),
+            idempotent_tools=tuple(entry.get("idempotent_tools", [])),
+            grammar_file=(
+                Path(entry["grammar_file"]) if Path(entry["grammar_file"]).is_absolute()
+                else project_root / entry["grammar_file"]
+            ) if entry.get("grammar_file") else None,
+            template_path=(
+                Path(entry["template_path"]) if Path(entry["template_path"]).is_absolute()
+                else project_root / entry["template_path"]
+            ) if entry.get("template_path") else None,
         )
         for name, entry in raw_agents.items()
     }
@@ -257,6 +311,7 @@ def load_config(config_dir: str | Path, profile: str = "local") -> AppConfig:
         llama_server_url=str(raw.get("llama_server_url", "http://127.0.0.1:8080")),
         low_confidence_agent=str(raw["low_confidence_agent"]) if raw.get("low_confidence_agent") else None,
         command_allowlist={name: tuple(fields) for name, fields in raw.get("command_allowlist", DEFAULT_COMMAND_ALLOWLIST).items()},
+        tool_definitions=tool_definitions,
     )
     config.validate()
     return config

@@ -94,9 +94,12 @@ and portable; the native build is an explicit platform-specific step.
 
 ### 3. Configure models
 
-The default aliases and role assignments are in
-`framework/config/base.yaml`. Edit model names there to match models already
-available from your local Ollama server, then pull them as needed:
+The default model aliases are in `framework/config/base.yaml`; the agent and
+tool registry is in `framework/config/agents.yaml`, with role templates under
+`framework/config/agent_templates/`. Add or change an agent there by assigning
+its model alias, template, fallback chain, RAG scope, and tools. Edit model
+names in `base.yaml` to match models available from your local Ollama server,
+then pull them as needed:
 
 ```powershell
 ollama pull <model-name-from-base.yaml>

@@ -64,6 +64,10 @@ def build_orchestrator(
     )
     for name, agent_config in config.agents.items():
         role = agent_config.role or name
+        role_prompt = (
+            agent_config.template_path.read_text(encoding="utf-8").strip()
+            if agent_config.template_path is not None else ROLE_PROMPTS.get(role, ROLE_PROMPTS["general"])
+        )
         allowed_sources = agent_config.rag_scope or ((agent_config.rag,) if agent_config.rag else ())
         scoped_sources = {source_name: rags[source_name] for source_name in allowed_sources}
         rag_binding = (
@@ -72,7 +76,7 @@ def build_orchestrator(
         )
         orchestrator.register(Agent(
             name=name,
-            role_prompt=ROLE_PROMPTS.get(role, ROLE_PROMPTS["general"]),
+            role_prompt=role_prompt,
             model=models[agent_config.model],
             rag=rag_binding,
             sandbox=sandbox,
@@ -81,6 +85,10 @@ def build_orchestrator(
             logger=logger,
             watchdog=watchdog,
             max_rag_chunk_tokens=agent_config.rag_chunk_tokens,
+            tool_registry=config.tool_definitions,
+            idempotent_tools=agent_config.idempotent_tools,
+            swap_group=agent_config.swap_group,
+            grammar_file=str(agent_config.grammar_file) if agent_config.grammar_file else None,
         ))
     # The general fallback is an implementation invariant, not a user-routed specialist.
     if "general" not in orchestrator.agents:

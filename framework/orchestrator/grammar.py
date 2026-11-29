@@ -54,11 +54,13 @@ def schema_to_gbnf(schema: dict[str, Any]) -> str:
     return "\n".join(rules) + "\n"
 
 
-def write_schema_grammar(schema: dict[str, Any], directory: str | Path, name: str) -> Path:
+def write_schema_grammar(
+    schema: dict[str, Any], directory: str | Path, name: str, grammar_file: str | Path | None = None,
+) -> Path:
     """Write a deterministic grammar file tied to the schema content."""
     safe_name = re.sub(r"[^a-zA-Z0-9_-]+", "_", name).strip("_") or "output"
     fingerprint = hashlib.sha256(json.dumps(schema, sort_keys=True, separators=(",", ":")).encode()).hexdigest()[:12]
-    path = Path(directory) / f"{safe_name}-{fingerprint}.gbnf"
+    path = Path(grammar_file) if grammar_file else Path(directory) / f"{safe_name}-{fingerprint}.gbnf"
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(schema_to_gbnf(schema), encoding="utf-8")
     return path

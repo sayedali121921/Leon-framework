@@ -147,6 +147,10 @@ class Agent:
     logger: EventLogger | None = None
     watchdog: Watchdog | None = None
     max_rag_chunk_tokens: int = 256
+    tool_registry: dict[str, dict[str, Any]] = field(default_factory=dict)
+    idempotent_tools: tuple[str, ...] | None = None
+    swap_group: str = "default"
+    grammar_file: str | None = None
     _rag_cache: OrderedDict[tuple[str, int], tuple[str, ...]] = field(default_factory=OrderedDict, init=False, repr=False)
     _rag_cache_lock: threading.Lock = field(default_factory=threading.Lock, init=False, repr=False)
 
@@ -280,9 +284,10 @@ class Agent:
             }
             required.append("tool_calls")
         schema = {"type": "object", "properties": properties, "required": required, "additionalProperties": False}
-        result = self.model.generate_structured(
-            prompt, system, schema, options={"temperature": 0},
-        )
+        call_options: dict[str, Any] = {"options": {"temperature": 0}}
+        if getattr(self.model, "supports_grammar", False):
+            call_options.update({"grammar_name": self.name, "grammar_file": self.grammar_file})
+        result = self.model.generate_structured(prompt, system, schema, **call_options)
         content = result.get("content", result)
         if isinstance(content, str):
             content = json.loads(content)
@@ -332,7 +337,10 @@ class Agent:
                     state_store.log_event(task_id, "watchdog", "watchdog_triggered", "repeated command in one agent response", {"tool": tool_name})
                 raise ValueError("repeated identical tool call blocked")
             seen.add(signature)
-            retry_limit = self.watchdog.max_command_retries if TOOL_DEFINITIONS.get(tool_name, {}).get("idempotent", False) else 0
+            idempotent_tools = self.idempotent_tools
+            if idempotent_tools is None:
+                idempotent_tools = tuple(name for name, policy in TOOL_DEFINITIONS.items() if policy.get("idempotent", False))
+            retry_limit = self.watchdog.max_command_retries if tool_name in idempotent_tools else 0
             for attempt in range(retry_limit + 1):
                 command_signature = self.watchdog.authorize_command(
                     state_store, task_id, self.name, tool_name, payload,
@@ -425,9 +433,10 @@ class Agent:
     def _tool_definitions(self, allowed_tools: Sequence[str] | None = None) -> list[dict[str, Any]]:
         definitions: list[dict[str, Any]] = []
         for tool_name in self.allowed_tools if allowed_tools is None else allowed_tools:
-            if tool_name not in TOOL_DEFINITIONS:
+            registry_entry = self.tool_registry.get(tool_name)
+            definition = registry_entry.get("definition", registry_entry) if registry_entry else TOOL_DEFINITIONS.get(tool_name)
+            if not isinstance(definition, dict):
                 raise ValueError(f"unknown configured tool: {tool_name}")
-            definition = TOOL_DEFINITIONS[tool_name]
             definitions.append({"type": definition["type"], "function": definition["function"]})
         return definitions
 

@@ -34,26 +34,10 @@ rag_sources:
     path: data/rag_snapshots/logs
     collection: internal_logs
 
-agents:
-  recon: {role: recon, model: fast, rag: mitre_attack, rag_scope: [mitre_attack], rag_chunk_tokens: 256, tools: [parse_nmap, parse_pcap]}
-  log_analyst: {role: log_analyst, model: reasoner, rag: internal_logs, rag_scope: [internal_logs], rag_chunk_tokens: 256, tools: [parse_log]}
-  vuln_triage: {role: vuln_triage, model: reasoner, rag: cve_db, rag_scope: [cve_db], rag_chunk_tokens: 256, tools: []}
-  threat_intel: {role: threat_intel, model: general, rag: mitre_attack, rag_scope: [mitre_attack], rag_chunk_tokens: 256, tools: []}
-  report_writer: {role: report_writer, model: general, rag: null, tools: []}
-  code_auditor: {role: code_auditor, model: coder, rag: null, tools: []}
-  planner: {role: planner, model: reasoner, rag: null, tools: []}
+agent_registry: agents.yaml
 
 pipelines:
   scan_triage_report: [recon, vuln_triage, report_writer]
-
-fallback_chains:
-  recon: [general]
-  log_analyst: [general]
-  vuln_triage: [threat_intel, general]
-  threat_intel: [general]
-  report_writer: [general]
-  code_auditor: [general]
-  planner: [general]
 
 confidence_threshold: 0.6
 low_confidence_agent: planner
@@ -62,8 +46,4 @@ tool_timeouts:
   parse_nmap: 10
   parse_log: 20
   parse_pcap: 30
-command_allowlist:
-  parse_nmap: [xml]
-  parse_log: [path]
-  parse_pcap: [path]
 data_dir: data

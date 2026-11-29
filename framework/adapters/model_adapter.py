@@ -171,11 +171,12 @@ class LlamaServerBackend(ModelBackend):
         return self._complete(prompt, system)
 
     def generate_structured(self, prompt: str, system: str, schema: dict[str, Any],
-                            keep_alive: str | int = "5m", options: dict[str, Any] | None = None) -> dict[str, Any]:
+                            keep_alive: str | int = "5m", options: dict[str, Any] | None = None,
+                            grammar_name: str | None = None, grammar_file: str | None = None) -> dict[str, Any]:
         from framework.orchestrator.grammar import schema_to_gbnf, write_schema_grammar
 
-        grammar_file = write_schema_grammar(schema, self.grammar_dir, self.model_name)
-        return self._complete(prompt, system, grammar=schema_to_gbnf(schema), grammar_file=str(grammar_file), options=options)
+        output_path = write_schema_grammar(schema, self.grammar_dir, grammar_name or self.model_name, grammar_file)
+        return self._complete(prompt, system, grammar=schema_to_gbnf(schema), grammar_file=str(output_path), options=options)
 
     def _complete(self, prompt: str, system: str, grammar: str | None = None,
                   grammar_file: str | None = None, options: dict[str, Any] | None = None) -> dict[str, Any]:

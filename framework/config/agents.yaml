@@ -1,0 +1,134 @@
+tools:
+  parse_nmap:
+    idempotent: true
+    payload_fields: [xml]
+    definition:
+      type: function
+      function:
+        name: parse_nmap
+        description: Parse supplied Nmap XML into structured scan findings.
+        parameters:
+          type: object
+          properties:
+            xml: {type: string}
+          required: [xml]
+  parse_log:
+    idempotent: true
+    payload_fields: [path]
+    definition:
+      type: function
+      function:
+        name: parse_log
+        description: Parse an operator-provided log file under data/inputs.
+        parameters:
+          type: object
+          properties:
+            path: {type: string}
+          required: [path]
+  parse_pcap:
+    idempotent: true
+    payload_fields: [path]
+    definition:
+      type: function
+      function:
+        name: parse_pcap
+        description: Parse an operator-provided PCAP file under data/inputs.
+        parameters:
+          type: object
+          properties:
+            path: {type: string}
+          required: [path]
+
+agents:
+  general:
+    role: general
+    model: general
+    swap_group: resident
+    fallback_chain: []
+    tools: []
+    idempotent_tools: []
+    rag_scope: []
+    rag_chunk_tokens: 256
+    grammar_file: null
+    template_path: framework/config/agent_templates/general.md
+  planner:
+    role: planner
+    model: reasoner
+    swap_group: swappable
+    fallback_chain: [general]
+    tools: []
+    idempotent_tools: []
+    rag_scope: []
+    rag_chunk_tokens: 256
+    grammar_file: null
+    template_path: framework/config/agent_templates/planner.md
+  recon:
+    role: recon
+    model: fast
+    swap_group: swappable
+    fallback_chain: [general]
+    rag: mitre_attack
+    rag_scope: [mitre_attack]
+    rag_chunk_tokens: 256
+    tools: [parse_nmap, parse_pcap]
+    idempotent_tools: [parse_nmap, parse_pcap]
+    grammar_file: null
+    template_path: framework/config/agent_templates/recon.md
+  log_analyst:
+    role: log_analyst
+    model: reasoner
+    swap_group: swappable
+    fallback_chain: [general]
+    rag: internal_logs
+    rag_scope: [internal_logs]
+    rag_chunk_tokens: 256
+    tools: [parse_log]
+    idempotent_tools: [parse_log]
+    grammar_file: null
+    template_path: framework/config/agent_templates/log_analyst.md
+  vuln_triage:
+    role: vuln_triage
+    model: reasoner
+    swap_group: swappable
+    fallback_chain: [threat_intel, general]
+    rag: cve_db
+    rag_scope: [cve_db]
+    rag_chunk_tokens: 256
+    tools: []
+    idempotent_tools: []
+    grammar_file: null
+    template_path: framework/config/agent_templates/vuln_triage.md
+  threat_intel:
+    role: threat_intel
+    model: general
+    swap_group: resident
+    fallback_chain: [general]
+    rag: mitre_attack
+    rag_scope: [mitre_attack]
+    rag_chunk_tokens: 256
+    tools: []
+    idempotent_tools: []
+    grammar_file: null
+    template_path: framework/config/agent_templates/threat_intel.md
+  report_writer:
+    role: report_writer
+    model: general
+    swap_group: resident
+    fallback_chain: [general]
+    rag_scope: []
+    rag_chunk_tokens: 256
+    tools: []
+    idempotent_tools: []
+    grammar_file: null
+    template_path: framework/config/agent_templates/report_writer.md
+  code_auditor:
+    role: code_auditor
+    model: coder
+    swap_group: swappable
+    fallback_chain: [general]
+    rag_scope: []
+    rag_chunk_tokens: 256
+    tools: []
+    idempotent_tools: []
+    grammar_file: null
+    template_path: framework/config/agent_templates/code_auditor.md
