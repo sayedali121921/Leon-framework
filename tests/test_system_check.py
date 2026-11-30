@@ -11,6 +11,8 @@ from framework.system_check import (
     SystemReport,
     detect_gpu_hardware,
     install_embedding_binding,
+    _read_llama_runtime_selection,
+    _write_llama_runtime_selection,
     run_system_check,
     select_llama_server_variant,
 )
@@ -80,6 +82,20 @@ class SystemCheckTests(unittest.TestCase):
         self.assertEqual(gpu.vendor, "unknown")
         self.assertEqual(select_llama_server_variant(gpu, vulkan_available=True), "vulkan")
         self.assertEqual(select_llama_server_variant(gpu, vulkan_available=False), "cpu")
+
+    def test_backend_selection_is_persisted_and_logged(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            selection_path = _write_llama_runtime_selection(
+                root, GPUDevice("amd", "Radeon RX 580 Series", None), "vulkan"
+            )
+            selection = _read_llama_runtime_selection(root)
+            setup_log = (root / "logs" / "setup.log").read_text(encoding="utf-8")
+        self.assertEqual(selection_path.name, "llama-runtime.json")
+        self.assertEqual(selection["variant"], "vulkan")
+        self.assertEqual(selection["gpu_vendor"], "amd")
+        self.assertIn('"check": "llama_server_variant"', setup_log)
+        self.assertIn("VULKAN", setup_log)
 
     def test_illegal_instruction_in_fast_wheel_retries_generic_wheel(self):
         calls = []

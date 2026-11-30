@@ -3,7 +3,7 @@ import unittest
 from pathlib import Path
 
 from framework.config import load_config
-from framework.llama_swap import render_swap_config
+from framework.llama_swap import render_swap_config, write_swap_config
 
 
 class LlamaSwapConfigTests(unittest.TestCase):
@@ -33,6 +33,20 @@ class LlamaSwapConfigTests(unittest.TestCase):
             rendered = render_swap_config(config, "llama-server")
         cleaner_model = config.models["cleaner"]
         self.assertIn("missing.gguf", rendered["models"][cleaner_model]["cmd"])
+
+    def test_generated_config_records_selected_runtime_backend(self):
+        config = load_config(Path(__file__).parents[1] / "framework" / "config")
+        with tempfile.TemporaryDirectory() as directory:
+            destination = Path(directory) / "llama-swap.yaml"
+            write_swap_config(config, "llama-server", destination, runtime_backend="vulkan")
+            content = destination.read_text(encoding="utf-8")
+        self.assertTrue(content.startswith("# Project Leon llama.cpp backend: vulkan\n"))
+
+    def test_generated_config_rejects_unknown_runtime_backend(self):
+        config = load_config(Path(__file__).parents[1] / "framework" / "config")
+        with tempfile.TemporaryDirectory() as directory:
+            with self.assertRaisesRegex(ValueError, "unsupported llama.cpp runtime backend"):
+                write_swap_config(config, "llama-server", Path(directory) / "llama-swap.yaml", runtime_backend="rocm")
 
 
 if __name__ == "__main__":

@@ -52,7 +52,12 @@ def render_swap_config(config: AppConfig, llama_server: str | Path) -> dict[str,
     }
 
 
-def write_swap_config(config: AppConfig, llama_server: str | Path, destination: str | Path) -> Path:
+def write_swap_config(
+    config: AppConfig,
+    llama_server: str | Path,
+    destination: str | Path,
+    runtime_backend: str | None = None,
+) -> Path:
     try:
         import yaml
     except ImportError as exc:
@@ -60,6 +65,10 @@ def write_swap_config(config: AppConfig, llama_server: str | Path, destination: 
     path = Path(destination)
     path.parent.mkdir(parents=True, exist_ok=True)
     content = yaml.safe_dump(render_swap_config(config, llama_server), sort_keys=False, allow_unicode=True)
+    if runtime_backend is not None:
+        if runtime_backend not in {"cpu", "cuda", "vulkan"}:
+            raise ValueError(f"unsupported llama.cpp runtime backend: {runtime_backend}")
+        content = f"# Project Leon llama.cpp backend: {runtime_backend}\n" + content
     temporary = path.with_suffix(path.suffix + ".tmp")
     temporary.write_text(content, encoding="utf-8")
     temporary.replace(path)

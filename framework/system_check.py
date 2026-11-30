@@ -4,7 +4,6 @@ from __future__ import annotations
 
 from dataclasses import asdict, dataclass
 from datetime import UTC, datetime
-import json
 import hashlib
 import json
 import os
@@ -28,9 +27,15 @@ WINDOWS_LLAMA_CPP_BASE = "https://github.com/ggml-org/llama.cpp/releases/downloa
 WINDOWS_LLAMA_SWAP_URL = "https://github.com/mostlygeek/llama-swap/releases/download/v272/llama-swap_272_windows_amd64.zip"
 WINDOWS_LLAMA_SWAP_SHA256 = "a1784767d662503bdc85649f939747109229306bd818e77a417c52da28c0084c"
 WINDOWS_LLAMA_SERVER_ASSETS = {
-    "cpu": ("llama-b12644-bin-win-cpu-x64.zip", "245c62729788171ee29259cc7c6a69ed2af79701dc537983d677c841d9076029"),
-    "cuda": ("llama-b12644-bin-win-cuda-12.4-x64.zip", "b72264d4a3222828ce9c6a818e38766797948f8503742b217937bfc823929a5d"),
+    "cpu": ("llama-b12644-bin-win-cpu-x64.zip", "245c62729788171ee29259cc7c6a69ed2af79701dc537983d677c841d9076029", 25_097_513),
+    "cuda": ("llama-b12644-bin-win-cuda-12.4-x64.zip", "b72264d4a3222828ce9c6a818e38766797948f8503742b217937bfc823929a5d", 358_032_118),
+    "vulkan": ("llama-b12644-bin-win-vulkan-x64.zip", "8ff3afebf1ee0d030c3f30450868f9177d0caf053b1aadcab1780067527c6f22", 38_939_678),
 }
+WINDOWS_LLAMA_CUDART_ASSET = (
+    "cudart-llama-bin-win-cuda-12.4-x64.zip",
+    "8c79a9b226de4b3cacfd1f83d24f962d0773be79f1e7b75c6af4ded7e32ae1d6",
+    391_443_627,
+)
 GENERIC_WHEEL_INDEX = "https://abetlen.github.io/llama-cpp-python/whl/cpu"
 WHEEL_VARIANTS = {
     # The upstream CPU index is the conservative baseline. An AVX2 wheel must be
@@ -308,6 +313,11 @@ def run_system_check(
     backend_message = f"Selected the Windows {llama_variant.upper()} llama.cpp backend for {gpu.vendor} GPU detection."
     if llama_variant == "cpu":
         backend_message += " Model inference will be slower without GPU acceleration."
+    try:
+        installed_selection = _read_llama_runtime_selection(root_path)
+        backend_message += f" Installed binary is {str(installed_selection['variant']).upper()}."
+    except RuntimeError:
+        backend_message += " The selected binary has not been installed yet."
     add("llama_backend", "llama.cpp backend", "warning" if llama_variant == "cpu" else "pass", backend_message, True)
 
     ram = get_system_memory_gb()
@@ -339,7 +349,10 @@ def run_system_check(
             from framework.llama_swap import render_swap_config
             configured = yaml.safe_load(swap_config.read_text(encoding="utf-8"))
             expected = render_swap_config(app_config, binary)
-            swap_ok = configured == expected
+            installed_selection = _read_llama_runtime_selection(root_path)
+            backend_header = f"# Project Leon llama.cpp backend: {installed_selection['variant']}"
+            config_text = swap_config.read_text(encoding="utf-8")
+            swap_ok = configured == expected and config_text.startswith(backend_header + "\n")
         except Exception as exc:
             swap_ok = False
             config_error = str(exc)
@@ -403,7 +416,9 @@ def run_system_check(
     free = _get_free_disk_bytes(root_path)
     required_bytes = 0 if embedding_ok else EXPECTED_EMBEDDING_BYTES
     if not binary_ok:
-        archive_estimate = {"cuda": 450_000_000, "vulkan": 200_000_000, "cpu": 25_097_513}[llama_variant]
+        archive_estimate = WINDOWS_LLAMA_SERVER_ASSETS[llama_variant][2]
+        if llama_variant == "cuda":
+            archive_estimate += WINDOWS_LLAMA_CUDART_ASSET[2]
         required_bytes += archive_estimate * 3
     if not swap_ok:
         required_bytes += 24_174_334 * 3
@@ -443,6 +458,48 @@ def _download_file(url: str, destination: Path, progress: Callable[[int, int | N
                 if progress:
                     progress(downloaded, total)
     part.replace(destination)
+
+
+def _write_llama_runtime_selection(root: Path, gpu: GPUDevice, variant: str) -> Path:
+    if variant not in WINDOWS_LLAMA_SERVER_ASSETS:
+        raise ValueError(f"unsupported llama.cpp backend: {variant}")
+    selection_path = root / "config" / "llama-runtime.json"
+    selection_path.parent.mkdir(parents=True, exist_ok=True)
+    selection = {
+        "build": "b12644",
+        "variant": variant,
+        "gpu_vendor": gpu.vendor,
+        "gpu_name": gpu.name,
+    }
+    selection_path.write_text(json.dumps(selection, indent=2) + "\n", encoding="utf-8")
+    message = f"Selected and installed llama.cpp backend: {variant.upper()} ({gpu.vendor} GPU detection)."
+    if variant == "cpu":
+        message += " Inference will be slower without GPU acceleration."
+    _log_setup_check(root / "logs" / "setup.log", "llama_server_variant", "warning" if variant == "cpu" else "pass", message)
+    return selection_path
+
+
+def _read_llama_runtime_selection(root: Path) -> dict[str, str | None]:
+    selection_path = root / "config" / "llama-runtime.json"
+    try:
+        selection = json.loads(selection_path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as exc:
+        raise RuntimeError(f"llama.cpp backend selection is missing or invalid at {selection_path}: {exc}") from exc
+    if not isinstance(selection, dict) or selection.get("variant") not in WINDOWS_LLAMA_SERVER_ASSETS:
+        raise RuntimeError(f"llama.cpp backend selection is invalid at {selection_path}")
+    return selection
+
+
+def _extract_verified_zip(archive: Path, destination: Path) -> None:
+    import zipfile
+
+    destination.mkdir(parents=True, exist_ok=True)
+    with zipfile.ZipFile(archive) as bundle:
+        for member in bundle.infolist():
+            candidate = (destination / member.filename).resolve()
+            if destination.resolve() not in candidate.parents and candidate != destination.resolve():
+                raise RuntimeError(f"The official llama.cpp archive contains an unsafe path: {member.filename}")
+        bundle.extractall(destination)
 
 
 def download_embedding_model(root: str | Path | None = None, progress: Callable[[int, int | None], None] | None = None) -> Path:
@@ -538,51 +595,52 @@ def install_embedding_binding(
 
 
 def install_llama_server(root: str | Path | None = None, progress: Callable[[str], None] | None = None) -> Path:
-    """Install the exact, checksum-pinned llama.cpp Windows build."""
+    """Install the checksum-pinned llama.cpp build selected for this GPU/runtime."""
     if os.name != "nt":
         raise RuntimeError("Automatic llama-server download currently supports Windows only. Use the manual llama.cpp instructions for this operating system.")
     root_path = Path(root) if root else app_data_dir()
-    gpu_name, _ = detect_gpu_and_vram()
-    suffix = "cuda" if gpu_name else "cpu"
+    gpu = detect_gpu_hardware()
+    variant = select_llama_server_variant(gpu, is_vulkan_available())
     if "avx2" not in get_cpu_instruction_flags():
         raise RuntimeError("The pinned llama.cpp Windows build requires AVX2, which this CPU does not report. Install a generic CPU build manually or use an AVX2-capable system.")
-    asset_name, expected_hash = WINDOWS_LLAMA_SERVER_ASSETS[suffix]
-    asset_url = WINDOWS_LLAMA_CPP_BASE + asset_name
-    archive_bytes = 358_032_118 if suffix == "cuda" else 25_097_513
+    asset_name, expected_hash, _ = WINDOWS_LLAMA_SERVER_ASSETS[variant]
+    assets = [(asset_name, expected_hash)]
+    if variant == "cuda":
+        assets.append((WINDOWS_LLAMA_CUDART_ASSET[0], WINDOWS_LLAMA_CUDART_ASSET[1]))
+    archive_bytes = WINDOWS_LLAMA_SERVER_ASSETS[variant][2]
+    if variant == "cuda":
+        archive_bytes += WINDOWS_LLAMA_CUDART_ASSET[2]
     model_path = root_path / "models" / EMBEDDING_MODEL
     model_bytes = 0 if model_path.is_file() and model_path.stat().st_size >= MIN_EMBEDDING_BYTES else EXPECTED_EMBEDDING_BYTES
     required = archive_bytes * 3 + model_bytes
     free = _get_free_disk_bytes(root_path)
     if free is not None and free < required:
         raise RuntimeError(f"Not enough free disk space for the binary archive, extracted files, and model: about {required / 1_000_000_000:.2f} GB is needed, {free / 1_000_000_000:.2f} GB is available.")
-    archive = root_path / "downloads" / asset_name
-    if progress:
-        progress(f"Downloading pinned llama.cpp b12644 {suffix.upper()} package...")
-    def transfer(downloaded: int, total: int | None) -> None:
-        if progress:
-            percentage = f"{downloaded / total * 100:.0f}%" if total else f"{downloaded / 1_000_000:.0f} MB"
-            progress(f"Downloading pinned llama.cpp b12644 {suffix.upper()} package: {percentage}")
-
-    _download_file(asset_url, archive, transfer)
-    actual_hash = _calculate_sha256(archive)
-    if actual_hash.casefold() != expected_hash:
-        archive.unlink(missing_ok=True)
-        raise RuntimeError(f"The downloaded llama.cpp archive failed SHA256 verification (expected {expected_hash}, got {actual_hash}); it was removed.")
-    import zipfile
     destination = root_path / "bin"
-    destination.mkdir(parents=True, exist_ok=True)
-    with zipfile.ZipFile(archive) as bundle:
-        for member in bundle.infolist():
-            candidate = (destination / member.filename).resolve()
-            if destination.resolve() not in candidate.parents and candidate != destination.resolve():
-                raise RuntimeError("The official llama.cpp archive contains an unsafe path and was not extracted.")
-        bundle.extractall(destination)
-    archive.unlink(missing_ok=True)
+    for package_name, package_hash in assets:
+        archive = root_path / "downloads" / package_name
+        package_url = WINDOWS_LLAMA_CPP_BASE + package_name
+        if progress:
+            progress(f"Downloading pinned llama.cpp b12644 {variant.upper()} package {package_name}...")
+
+        def transfer(downloaded: int, total: int | None) -> None:
+            if progress:
+                percentage = f"{downloaded / total * 100:.0f}%" if total else f"{downloaded / 1_000_000:.0f} MB"
+                progress(f"Downloading {package_name}: {percentage}")
+
+        _download_file(package_url, archive, transfer)
+        actual_hash = _calculate_sha256(archive)
+        if actual_hash.casefold() != package_hash:
+            archive.unlink(missing_ok=True)
+            raise RuntimeError(f"The downloaded llama.cpp archive {package_name} failed SHA256 verification (expected {package_hash}, got {actual_hash}); it was removed.")
+        _extract_verified_zip(archive, destination)
+        archive.unlink(missing_ok=True)
     binary = destination / "llama-server.exe"
     valid, message = _check_binary_version(binary)
     if not valid:
         raise RuntimeError(message)
-    _log_setup_check(root_path / "logs" / "setup.log", "llama_server", "pass", message, "installed pinned llama.cpp b12644 " + suffix)
+    selection_path = _write_llama_runtime_selection(root_path, gpu, variant)
+    _log_setup_check(root_path / "logs" / "setup.log", "llama_server", "pass", message, f"installed pinned llama.cpp b12644 {variant}; selection saved to {selection_path}")
     return binary
 
 
@@ -628,8 +686,14 @@ def install_llama_swap(root: str | Path | None = None, progress: Callable[[str],
     from framework.llama_swap import write_swap_config
     config_dir = Path(os.environ.get("CYBER_AGENT_CONFIG_DIR", Path(__file__).parent / "config"))
     app_config = load_config(config_dir, "local")
-    config_path = write_swap_config(app_config, destination / "llama-server.exe", root_path / "config" / "llama-swap.yaml")
-    _log_setup_check(root_path / "logs" / "setup.log", "llama_swap", "pass", f"Generated {config_path} from pinned local model paths.", "installed pinned llama-swap v272")
+    selection = _read_llama_runtime_selection(root_path)
+    config_path = write_swap_config(
+        app_config,
+        destination / "llama-server.exe",
+        root_path / "config" / "llama-swap.yaml",
+        runtime_backend=str(selection["variant"]),
+    )
+    _log_setup_check(root_path / "logs" / "setup.log", "llama_swap", "pass", f"Generated {config_path} with the selected {selection['variant']} llama.cpp backend.", "installed pinned llama-swap v272")
     return executable
 
 
