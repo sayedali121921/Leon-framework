@@ -3,7 +3,7 @@ tools:
     idempotent: true
     payload_fields: [xml]
     binary: python
-    argv_template: &worker_argv ["-m", framework.tools.worker, "--tool", "{tool}", "--timeout", "{timeout}", "--max-mem-mb", "{memory}", "--input-root", "{input_root}"]
+    argv_template: &worker_argv ["-m", framework.tools.parser_worker, "--tool", "{tool}", "--timeout", "{timeout}", "--max-mem-mb", "{memory}", "--input-root", "{input_root}"]
     definition:
       type: function
       function:

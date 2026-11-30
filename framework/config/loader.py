@@ -20,14 +20,14 @@ SUPPORTED_AUTH_METHODS = frozenset({"static_token"})
 SUPPORTED_RAG_BACKENDS = frozenset({"chroma"})
 SUPPORTED_TOOLS = frozenset({"parse_nmap", "parse_log", "parse_pcap"})
 DEFAULT_TOOL_TIMEOUTS = {"parse_nmap": 10, "parse_log": 20, "parse_pcap": 30}
-DEFAULT_WORKER_ARGV = [
-    "-m", "framework.tools.worker", "--tool", "{tool}", "--timeout", "{timeout}",
+DEFAULT_PARSER_WORKER_ARGUMENT_TEMPLATE = [
+    "-m", "framework.tools.parser_worker", "--tool", "{tool}", "--timeout", "{timeout}",
     "--max-mem-mb", "{memory}", "--input-root", "{input_root}",
 ]
 DEFAULT_COMMAND_ALLOWLIST = {
-    "parse_nmap": {"binary": "python", "argv_template": DEFAULT_WORKER_ARGV, "payload_fields": ["xml"]},
-    "parse_log": {"binary": "python", "argv_template": DEFAULT_WORKER_ARGV, "payload_fields": ["path"]},
-    "parse_pcap": {"binary": "python", "argv_template": DEFAULT_WORKER_ARGV, "payload_fields": ["path"]},
+    "parse_nmap": {"binary": "python", "argv_template": DEFAULT_PARSER_WORKER_ARGUMENT_TEMPLATE, "payload_fields": ["xml"]},
+    "parse_log": {"binary": "python", "argv_template": DEFAULT_PARSER_WORKER_ARGUMENT_TEMPLATE, "payload_fields": ["path"]},
+    "parse_pcap": {"binary": "python", "argv_template": DEFAULT_PARSER_WORKER_ARGUMENT_TEMPLATE, "payload_fields": ["path"]},
 }
 
 

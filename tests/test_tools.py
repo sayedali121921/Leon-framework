@@ -6,11 +6,11 @@ from unittest.mock import patch
 
 from framework.adapters import PythonFallbackSandbox
 from framework.tools import ToolAccessDenied, ToolDispatcher
-from framework.tools.parsers import ParseError, _native, parse_pcap
-from framework.tools.worker import _input_path
+from framework.tools.parsers import ParseError, _load_native_parser_extension, parse_pcap
+from framework.tools.parser_worker import _resolve_approved_input_file
 
 
-_cyber_core = _native()
+_cyber_core = _load_native_parser_extension()
 
 
 NMAP_XML = """<nmaprun><host><status state=\"up\"/><address addr=\"10.0.0.7\"/>\
@@ -49,7 +49,7 @@ class ToolDispatcherTests(unittest.TestCase):
 
     def test_rejects_parser_output_that_fails_deterministic_verification(self) -> None:
         with self.assertRaisesRegex(ValueError, "invalid result shape"):
-            ToolDispatcher._verify_result("parse_pcap", {"packet_count": -1, "captured_bytes": 3})
+            ToolDispatcher._verify_parser_result("parse_pcap", {"packet_count": -1, "captured_bytes": 3})
 
     def test_file_tool_paths_must_stay_under_the_configured_input_root(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
@@ -58,14 +58,14 @@ class ToolDispatcherTests(unittest.TestCase):
             (root / "events.log").write_text("ERROR example\n", encoding="utf-8")
             dispatcher = ToolDispatcher(PythonFallbackSandbox(), root)
             self.assertEqual(
-                dispatcher._validate_input_path({"path": "events.log"}),
+                dispatcher._validate_and_resolve_tool_input_path({"path": "events.log"}),
                 (root / "events.log").resolve(),
             )
             for path in (str(root / "events.log"), "../events.log", "missing.log"):
                 with self.subTest(path=path), self.assertRaises(ValueError):
-                    dispatcher._validate_input_path({"path": path})
+                    dispatcher._validate_and_resolve_tool_input_path({"path": path})
             with self.assertRaises(ValueError):
-                _input_path("../events.log", root)
+                _resolve_approved_input_file("../events.log", root)
 
     def test_dispatches_relative_log_file_from_approved_input_root(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
@@ -84,7 +84,7 @@ class ToolDispatcherTests(unittest.TestCase):
             capture.write_bytes(
                 b"\xd4\xc3\xb2\xa1" + b"\x00" * 20 + struct.pack("<IIII", 0, 0, 3, 3) + b"abc"
             )
-            with patch("framework.tools.parsers._native", return_value=None):
+            with patch("framework.tools.parsers._load_native_parser_extension", return_value=None):
                 result = parse_pcap(capture)
         self.assertEqual(result["parser"], "python")
         self.assertEqual(result["packet_count"], 1)
@@ -95,12 +95,12 @@ class ToolDispatcherTests(unittest.TestCase):
             root = Path(directory)
             truncated = root / "truncated.pcap"
             truncated.write_bytes(b"\xd4\xc3\xb2\xa1" + b"\x00" * 20 + struct.pack("<IIII", 0, 0, 3, 3) + b"ab")
-            with patch("framework.tools.parsers._native", return_value=None):
+            with patch("framework.tools.parsers._load_native_parser_extension", return_value=None):
                 with self.assertRaisesRegex(ParseError, "truncated"):
                     parse_pcap(truncated)
             invalid = root / "invalid.pcap"
             invalid.write_bytes(b"\xd4\xc3\xb2\xa1" + b"\x00" * 20 + struct.pack("<IIII", 0, 0, 3, 2) + b"abc")
-            with patch("framework.tools.parsers._native", return_value=None):
+            with patch("framework.tools.parsers._load_native_parser_extension", return_value=None):
                 with self.assertRaisesRegex(ParseError, "captured length"):
                     parse_pcap(invalid)
 

@@ -22,7 +22,7 @@ class ParseError(ValueError):
 _NATIVE_DLL_HANDLES: list[object] = []
 
 
-def _register_native_runtime_dirs(module_path: str | None) -> None:
+def _register_native_parser_dll_directories(module_path: str | None) -> None:
     """Expose MinGW's dependent DLLs to Python's secure extension loader."""
     if os.name != "nt":
         return
@@ -46,11 +46,11 @@ def _register_native_runtime_dirs(module_path: str | None) -> None:
         return
 
 
-def _native() -> Any | None:
+def _load_native_parser_extension() -> Any | None:
     spec = importlib.util.find_spec("cyber_core")
     if spec is None:
         return None
-    _register_native_runtime_dirs(spec.origin)
+    _register_native_parser_dll_directories(spec.origin)
     try:
         return importlib.import_module("cyber_core")
     except (ImportError, OSError) as exc:
@@ -60,7 +60,7 @@ def _native() -> Any | None:
 
 
 def parse_nmap_xml(xml_text: str) -> dict[str, Any]:
-    native = _native()
+    native = _load_native_parser_extension()
     if native:
         return dict(native.parse_nmap_xml(xml_text))
     try:
@@ -92,7 +92,7 @@ def parse_nmap_xml(xml_text: str) -> dict[str, Any]:
 
 
 def parse_large_log(filepath: str | Path, max_lines: int = 2_000_000) -> dict[str, Any]:
-    native = _native()
+    native = _load_native_parser_extension()
     if native:
         return dict(native.parse_large_log(str(filepath)))
     path = Path(filepath)
@@ -118,7 +118,7 @@ def parse_large_log(filepath: str | Path, max_lines: int = 2_000_000) -> dict[st
 
 def parse_pcap(filepath: str | Path, max_packets: int = 5_000_000) -> dict[str, Any]:
     """Count PCAP records in a streaming fallback; native mode provides richer fields."""
-    native = _native()
+    native = _load_native_parser_extension()
     if native:
         return dict(native.parse_pcap(str(filepath)))
     path = Path(filepath)

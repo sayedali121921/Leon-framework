@@ -12,7 +12,7 @@ from pathlib import Path
 from typing import Any
 
 from framework.adapters.sandbox_adapter import ToolSandbox
-from framework.config.loader import DEFAULT_COMMAND_ALLOWLIST, DEFAULT_TOOL_TIMEOUTS, DEFAULT_WORKER_ARGV
+from framework.config.loader import DEFAULT_COMMAND_ALLOWLIST, DEFAULT_TOOL_TIMEOUTS, DEFAULT_PARSER_WORKER_ARGUMENT_TEMPLATE
 
 
 class ToolAccessDenied(PermissionError):
@@ -48,7 +48,7 @@ class ToolDispatcher:
                 }
             else:  # Compatibility for callers using the original field-only policy shape.
                 self.command_allowlist[name] = {
-                    "binary": "python", "argv_template": list(DEFAULT_WORKER_ARGV),
+                    "binary": "python", "argv_template": list(DEFAULT_PARSER_WORKER_ARGUMENT_TEMPLATE),
                     "payload_fields": frozenset(policy),
                 }
         self._cache: OrderedDict[str, dict[str, Any]] = OrderedDict()
@@ -85,8 +85,8 @@ class ToolDispatcher:
         timeout = self.timeouts[tool_name] if timeout is None else timeout
         if not 1 <= timeout <= 300:
             raise ValueError("tool timeout must be between 1 and 300 seconds")
-        resolved_path = self._validate_input_path(payload) if tool_name in {"parse_log", "parse_pcap"} else None
-        cache_key = self._cache_key(tool_name, payload, resolved_path)
+        resolved_path = self._validate_and_resolve_tool_input_path(payload) if tool_name in {"parse_log", "parse_pcap"} else None
+        cache_key = self._build_tool_result_cache_key(tool_name, payload, resolved_path)
         with self._cache_lock:
             cached = self._cache.get(cache_key)
             if cached is not None:
@@ -96,7 +96,7 @@ class ToolDispatcher:
         if len(encoded.encode("utf-8")) > 64 * 1024:
             raise ValueError("tool payload must be under 64 KiB; pass a local file path for large inputs")
         arguments = [
-            "-m", "framework.tools.worker", "--tool", tool_name,
+            "-m", "framework.tools.parser_worker", "--tool", tool_name,
             "--timeout", str(timeout), "--max-mem-mb", str(max_mem_mb),
             "--input-root", str(self.input_root),
         ]
@@ -110,7 +110,7 @@ class ToolDispatcher:
         parsed = json.loads(output)
         if not isinstance(parsed, dict):
             raise ValueError("tool worker returned an invalid result")
-        self._verify_result(tool_name, parsed)
+        self._verify_parser_result(tool_name, parsed)
         with self._cache_lock:
             self._cache[cache_key] = json.loads(json.dumps(parsed))
             self._cache.move_to_end(cache_key)
@@ -132,7 +132,7 @@ class ToolDispatcher:
             raise ToolAccessDenied("worker binary or flags are outside the command allowlist")
 
     @staticmethod
-    def _cache_key(tool_name: str, payload: dict[str, Any], resolved_path: Path | None) -> str:
+    def _build_tool_result_cache_key(tool_name: str, payload: dict[str, Any], resolved_path: Path | None) -> str:
         cache_input: dict[str, Any] = {"tool": tool_name}
         if resolved_path is not None:
             stat = resolved_path.stat()
@@ -145,24 +145,24 @@ class ToolDispatcher:
         return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
 
     @staticmethod
-    def _verify_result(tool_name: str, result: dict[str, Any]) -> None:
+    def _verify_parser_result(tool_name: str, result: dict[str, Any]) -> None:
         """Validate parser output shape and scalar types before returning it to a model."""
-        def is_count(value: Any) -> bool:
+        def is_nonnegative_integer(value: Any) -> bool:
             return isinstance(value, int) and not isinstance(value, bool) and value >= 0
 
         if tool_name == "parse_nmap":
-            if not is_count(result.get("host_count")) or not isinstance(result.get("hosts"), list):
+            if not is_nonnegative_integer(result.get("host_count")) or not isinstance(result.get("hosts"), list):
                 raise ValueError("parse_nmap returned an invalid result shape")
             if any(not isinstance(host, dict) or not isinstance(host.get("ports"), list) for host in result["hosts"]):
                 raise ValueError("parse_nmap returned an invalid host record")
         elif tool_name == "parse_log":
-            if not is_count(result.get("line_count")) or not isinstance(result.get("levels"), dict):
+            if not is_nonnegative_integer(result.get("line_count")) or not isinstance(result.get("levels"), dict):
                 raise ValueError("parse_log returned an invalid result shape")
         elif tool_name == "parse_pcap":
-            if not is_count(result.get("packet_count")) or not is_count(result.get("captured_bytes")):
+            if not is_nonnegative_integer(result.get("packet_count")) or not is_nonnegative_integer(result.get("captured_bytes")):
                 raise ValueError("parse_pcap returned an invalid result shape")
 
-    def _validate_input_path(self, payload: dict[str, Any]) -> Path:
+    def _validate_and_resolve_tool_input_path(self, payload: dict[str, Any]) -> Path:
         raw_path = payload.get("path")
         if not isinstance(raw_path, str) or not raw_path.strip():
             raise ValueError("file parser requires a non-empty relative path")

@@ -12,7 +12,7 @@ from typing import Any
 from .parsers import parse_large_log, parse_nmap_xml, parse_pcap
 
 
-def _input_path(value: Any, input_root: Path) -> str:
+def _resolve_approved_input_file(value: Any, input_root: Path) -> str:
     if not isinstance(value, str) or not value.strip() or Path(value).is_absolute() or Path(value).drive:
         raise ValueError("file parser paths must be non-empty and relative to data/inputs")
     root = input_root.resolve()
@@ -27,13 +27,13 @@ def _input_path(value: Any, input_root: Path) -> str:
     return str(path)
 
 
-def run(tool: str, payload: dict[str, Any], input_root: Path = Path("data/inputs")) -> dict[str, Any]:
+def run_parser_tool(tool: str, payload: dict[str, Any], input_root: Path = Path("data/inputs")) -> dict[str, Any]:
     if tool == "parse_nmap":
         return parse_nmap_xml(str(payload["xml"]))
     if tool == "parse_log":
-        return parse_large_log(_input_path(payload.get("path"), input_root))
+        return parse_large_log(_resolve_approved_input_file(payload.get("path"), input_root))
     if tool == "parse_pcap":
-        return parse_pcap(_input_path(payload.get("path"), input_root))
+        return parse_pcap(_resolve_approved_input_file(payload.get("path"), input_root))
     raise ValueError(f"unsupported worker tool: {tool}")
 
 
@@ -50,7 +50,7 @@ def main() -> None:
         memory = arguments.max_mem_mb * 1024 * 1024
         resource.setrlimit(resource.RLIMIT_AS, (memory, memory))
         resource.setrlimit(resource.RLIMIT_CPU, (arguments.timeout, arguments.timeout))
-    print(json.dumps(run(arguments.tool, json.load(sys.stdin), arguments.input_root), sort_keys=True))
+    print(json.dumps(run_parser_tool(arguments.tool, json.load(sys.stdin), arguments.input_root), sort_keys=True))
 
 
 if __name__ == "__main__":
