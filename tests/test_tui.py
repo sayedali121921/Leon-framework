@@ -3,7 +3,7 @@ import unittest
 import threading
 from unittest.mock import patch
 
-from framework.interface.client import APIUnavailable
+from framework.interface.api_client import APIUnavailable
 from framework.interface.tui import build_app
 
 
@@ -11,10 +11,10 @@ class FakeClient:
     def __init__(self, _connection=None):
         self.closed = False
 
-    def status(self):
+    def get_backend_status(self):
         return {"active_agent": "recon", "resources": {"ram_used_gb": 2, "ram_total_gb": 8}, "running_tasks": []}
 
-    def stream(self, _task_id=None):
+    def stream_task_events(self, _task_id=None):
         raise APIUnavailable("fixture disconnect")
         yield {}
 
@@ -24,7 +24,7 @@ class FakeClient:
 
 class TUITests(unittest.IsolatedAsyncioTestCase):
     async def test_app_renders_with_basic_terminal_size_and_disconnect_notice(self):
-        with patch("framework.interface.tui.InterfaceClient", FakeClient):
+        with patch("framework.interface.tui.APIClient", FakeClient):
             app = build_app()()
             async with app.run_test(size=(80, 24)) as pilot:
                 await pilot.pause(0.2)
@@ -38,7 +38,7 @@ class TUITests(unittest.IsolatedAsyncioTestCase):
         approved = threading.Event()
 
         class PendingClient(FakeClient):
-            def status(self):
+            def get_backend_status(self):
                 return {
                     "active_agent": "recon",
                     "resources": {},
@@ -49,12 +49,12 @@ class TUITests(unittest.IsolatedAsyncioTestCase):
                     }],
                 }
 
-            def approve(self, task_id):
+            def approve_task(self, task_id):
                 self.approved_task = task_id
                 approved.set()
                 return {"status": "approved"}
 
-        with patch("framework.interface.tui.InterfaceClient", PendingClient):
+        with patch("framework.interface.tui.APIClient", PendingClient):
             app = build_app()()
             async with app.run_test(size=(80, 24)) as pilot:
                 await pilot.pause(0.2)

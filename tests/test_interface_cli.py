@@ -23,13 +23,13 @@ class InterfaceCliTests(unittest.TestCase):
 
     def test_status_warns_when_degraded_embeddings_are_active(self):
         class FakeClient:
-            def status(self):
+            def get_backend_status(self):
                 return {"degraded_embeddings": True, "active_agent": "idle"}
 
             def close(self):
                 pass
 
-        with patch("framework.interface.cli._with_client", return_value=FakeClient()):
+        with patch("framework.interface.cli._create_context_interface_client", return_value=FakeClient()):
             result = CliRunner().invoke(agentctl, ["status"])
 
         self.assertEqual(result.exit_code, 0, result.output)

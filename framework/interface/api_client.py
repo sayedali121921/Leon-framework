@@ -14,7 +14,7 @@ class APIUnavailable(RuntimeError):
     """The shared control API could not be reached or returned an error."""
 
 
-class InterfaceClient:
+class APIClient:
     def __init__(self, connection: APIConnection | None = None) -> None:
         self.connection = connection or load_connection()
         if not self.connection.token:
@@ -28,7 +28,7 @@ class InterfaceClient:
     def close(self) -> None:
         self._http.close()
 
-    def _request(self, method: str, path: str, **kwargs: Any) -> Any:
+    def _send_api_request(self, method: str, path: str, **kwargs: Any) -> Any:
         try:
             response = self._http.request(method, path, **kwargs)
             if response.is_error:
@@ -45,34 +45,34 @@ class InterfaceClient:
         except httpx.HTTPError as exc:
             raise APIUnavailable(f"The request to the agent backend failed: {exc}") from exc
 
-    def submit(self, task: str, target: str, preset: str | None = None, safe_mode: bool = True) -> dict[str, Any]:
-        return self._request("POST", "/task", json={"task": task, "target": target, "preset": preset, "safe_mode": safe_mode})
+    def submit_task(self, task: str, target: str, preset: str | None = None, safe_mode: bool = True) -> dict[str, Any]:
+        return self._send_api_request("POST", "/task", json={"task": task, "target": target, "preset": preset, "safe_mode": safe_mode})
 
-    def status(self) -> dict[str, Any]:
-        return self._request("GET", "/status")
+    def get_backend_status(self) -> dict[str, Any]:
+        return self._send_api_request("GET", "/status")
 
-    def task_status(self, task_id: str) -> dict[str, Any]:
-        return self._request("GET", f"/task/{task_id}/status")
+    def get_task_status(self, task_id: str) -> dict[str, Any]:
+        return self._send_api_request("GET", f"/task/{task_id}/status")
 
-    def task(self, task_id: str) -> dict[str, Any]:
-        return self._request("GET", f"/task/{task_id}")
+    def get_task_record(self, task_id: str) -> dict[str, Any]:
+        return self._send_api_request("GET", f"/task/{task_id}")
 
-    def history(self, last: int = 50, target: str | None = None) -> list[dict[str, Any]]:
+    def list_task_history(self, last: int = 50, target: str | None = None) -> list[dict[str, Any]]:
         params: dict[str, Any] = {"last": last}
         if target:
             params["target"] = target
-        return self._request("GET", "/history", params=params)
+        return self._send_api_request("GET", "/history", params=params)
 
-    def logs(self, task_id: str) -> dict[str, Any]:
-        return self._request("GET", f"/history/{task_id}/logs")
+    def get_task_logs(self, task_id: str) -> dict[str, Any]:
+        return self._send_api_request("GET", f"/history/{task_id}/logs")
 
-    def approve(self, task_id: str, auto_safe: bool = False) -> dict[str, Any]:
-        return self._request("POST", f"/approve/{task_id}", params={"auto_safe": str(auto_safe).lower()})
+    def approve_task(self, task_id: str, auto_safe: bool = False) -> dict[str, Any]:
+        return self._send_api_request("POST", f"/approve/{task_id}", params={"auto_safe": str(auto_safe).lower()})
 
-    def reject(self, task_id: str) -> dict[str, Any]:
-        return self._request("POST", f"/reject/{task_id}")
+    def reject_task(self, task_id: str) -> dict[str, Any]:
+        return self._send_api_request("POST", f"/reject/{task_id}")
 
-    def stream(self, task_id: str | None = None) -> Iterator[dict[str, Any]]:
+    def stream_task_events(self, task_id: str | None = None) -> Iterator[dict[str, Any]]:
         try:
             from websockets.sync.client import connect
         except ImportError as exc:

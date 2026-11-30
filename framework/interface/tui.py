@@ -9,11 +9,11 @@ import threading
 import time
 from typing import Any
 
-from .client import APIUnavailable, InterfaceClient
+from .api_client import APIUnavailable, APIClient
 from .connection import load_connection
 
 
-def _safe_target(value: str) -> str:
+def _validate_target_scope(value: str) -> str:
     value = value.strip()
     if not value or len(value) > 2048:
         raise ValueError("Enter a target or scope (up to 2048 characters).")
@@ -98,7 +98,7 @@ def build_app():
 
         def __init__(self, connection=None):
             super().__init__()
-            self.client = InterfaceClient(connection or load_connection())
+            self.client = APIClient(connection or load_connection())
             self.details = False
             self.safe_mode = True
             self.task_id: str | None = None
@@ -140,7 +140,7 @@ def build_app():
         def _stream_events(self) -> None:
             while not self._stop.is_set():
                 try:
-                    for event in self.client.stream(self.task_id):
+                    for event in self.client.stream_task_events(self.task_id):
                         if self._stop.is_set():
                             break
                         self.call_from_thread(self._set_stream_state, "Live")
@@ -163,7 +163,7 @@ def build_app():
         def _refresh_status(self) -> None:
             def request():
                 try:
-                    status = self.client.status()
+                    status = self.client.get_backend_status()
                     resources = status.get("resources") or {}
                     running = status.get("running_tasks") or []
                     text = (
@@ -201,7 +201,7 @@ def build_app():
                 return
             def request():
                 try:
-                    result = self.client.approve(task_id) if decision == "approve" else self.client.reject(task_id)
+                    result = self.client.approve_task(task_id) if decision == "approve" else self.client.reject_task(task_id)
                     self.call_from_thread(self._append, f"Checkpoint {result.get('status')}; task {task_id}.")
                 except APIUnavailable as exc:
                     self.call_from_thread(self._append, f"Approval could not be sent: {exc}")
@@ -212,14 +212,14 @@ def build_app():
         @on(Button.Pressed, "#submit")
         def submit_task(self) -> None:
             try:
-                target = _safe_target(self.query_one("#target", Input).value)
+                target = _validate_target_scope(self.query_one("#target", Input).value)
                 description = self.query_one("#task", TextArea).text.strip()
                 if not description:
                     raise ValueError("Enter a task description.")
                 preset = self.query_one("#preset", Select).value
                 if preset is Select.BLANK:
                     preset = ""
-                result = self.client.submit(description, target, str(preset) or None, self.safe_mode)
+                result = self.client.submit_task(description, target, str(preset) or None, self.safe_mode)
                 self.task_id = result["task_id"]
                 self._append(f"Task submitted: {self.task_id}")
                 self._refresh_status()
@@ -234,7 +234,7 @@ def build_app():
             self.push_screen(HistoryScreen())
             def load():
                 try:
-                    records = self.client.history(100)
+                    records = self.client.list_task_history(100)
                     self.call_from_thread(self._render_history, records)
                 except APIUnavailable as exc:
                     self.call_from_thread(self._append, f"History unavailable: {exc}")
@@ -256,7 +256,7 @@ def build_app():
             self.pop_screen()
             def load():
                 try:
-                    result = self.client.logs(task_id)
+                    result = self.client.get_task_logs(task_id)
                     self.call_from_thread(self._render_logs, result.get("events", []), task_id)
                 except APIUnavailable as exc:
                     self.call_from_thread(self._append, f"Task logs unavailable: {exc}")
