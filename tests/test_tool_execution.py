@@ -8,6 +8,7 @@ from unittest.mock import Mock
 from framework.orchestrator.task_state import TaskStateStore
 from framework.tools.execution import RegisteredToolExecutor, ToolExecutionError
 from framework.tools.registry import RegisteredTool
+from framework.tools.scope import TargetScope
 
 
 class RegisteredToolExecutorTests(unittest.TestCase):
@@ -93,6 +94,7 @@ class RegisteredToolExecutorTests(unittest.TestCase):
         )
         executor = RegisteredToolExecutor(
             {"nmap": nmap}, self.state, execution_enabled=True, runner=runner,
+            target_scope=TargetScope(allowed_cidrs=["127.0.0.0/8"]),
         )
 
         with self.assertRaisesRegex(ToolExecutionError, "were rejected"):
@@ -102,6 +104,73 @@ class RegisteredToolExecutorTests(unittest.TestCase):
         event = self.state.list_recent_task_state_events("task-5")[0]
         self.assertEqual(event["kind"], "tool_execution_rejected")
         self.assertEqual(event["detail"]["reason"], "argument_validation_failed")
+
+    def test_in_range_target_is_allowed_by_configured_cidr(self):
+        runner = Mock(return_value=subprocess.CompletedProcess([], 0, "ok", ""))
+        nmap = RegisteredTool(
+            name="nmap",
+            binary_path=sys.executable,
+            argument_template=["-oX", "-", "{target}"],
+            timeout_seconds=3,
+            idempotent=True,
+            risk_level="recon",
+            requires_approval=False,
+        )
+        executor = RegisteredToolExecutor(
+            {"nmap": nmap}, self.state, execution_enabled=True, runner=runner,
+            target_scope=TargetScope(allowed_cidrs=["192.168.56.0/24"]),
+        )
+
+        result = executor.execute("task-8", "nmap", ["-oX", "-", "192.168.56.10"])
+
+        self.assertEqual(result["returncode"], 0)
+        runner.assert_called_once()
+
+    def test_out_of_range_target_is_rejected_before_execution(self):
+        runner = Mock()
+        nmap = RegisteredTool(
+            name="nmap",
+            binary_path=sys.executable,
+            argument_template=["-oX", "-", "{target}"],
+            timeout_seconds=3,
+            idempotent=True,
+            risk_level="recon",
+            requires_approval=False,
+        )
+        executor = RegisteredToolExecutor(
+            {"nmap": nmap}, self.state, execution_enabled=True, runner=runner,
+            target_scope=TargetScope(allowed_cidrs=["192.168.56.0/24"]),
+        )
+
+        with self.assertRaisesRegex(ToolExecutionError, "outside the configured CIDR"):
+            executor.execute("task-9", "nmap", ["-oX", "-", "10.0.0.1"])
+
+        runner.assert_not_called()
+        event = self.state.list_recent_task_state_events("task-9")[0]
+        self.assertEqual(event["detail"]["reason"], "target_out_of_scope")
+
+    def test_malformed_target_is_rejected_by_scope_validation(self):
+        runner = Mock()
+        nmap = RegisteredTool(
+            name="nmap",
+            binary_path=sys.executable,
+            argument_template=["-oX", "-", "{target}"],
+            timeout_seconds=3,
+            idempotent=True,
+            risk_level="recon",
+            requires_approval=False,
+        )
+        executor = RegisteredToolExecutor(
+            {"nmap": nmap}, self.state, execution_enabled=True, runner=runner,
+            target_scope=TargetScope(allowed_cidrs=["192.168.56.0/24"]),
+        )
+
+        with self.assertRaisesRegex(ToolExecutionError, "valid IP address or CIDR"):
+            executor.execute("task-10", "nmap", ["-oX", "-", "wintermute.lab"])
+
+        runner.assert_not_called()
+        event = self.state.list_recent_task_state_events("task-10")[0]
+        self.assertEqual(event["detail"]["reason"], "target_out_of_scope")
 
     def test_valid_argument_vector_matches_the_registered_template(self):
         runner = Mock(return_value=subprocess.CompletedProcess([], 0, "<nmaprun/>", ""))
@@ -116,6 +185,7 @@ class RegisteredToolExecutorTests(unittest.TestCase):
         )
         executor = RegisteredToolExecutor(
             {"nmap": nmap}, self.state, execution_enabled=True, runner=runner,
+            target_scope=TargetScope(allowed_cidrs=["127.0.0.0/8"]),
         )
 
         result = executor.execute("task-7", "nmap", ["-oX", "-", "127.0.0.1"])

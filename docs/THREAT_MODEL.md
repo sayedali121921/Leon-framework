@@ -2,13 +2,13 @@
 
 ## Intended use
 
-Project Leon is built for authorized CTF competitions, isolated security labs, and security analysis. The operator is responsible for confirming permission and defining scope. A target string in a task is descriptive metadata today; it is not a technical target allowlist because the built-in tools do not initiate network requests.
+Project Leon is built for authorized CTF competitions, isolated security labs, and security analysis. The operator is responsible for confirming permission and configuring the lab CIDR allowlist. The registered-tool executor is a separate, opt-in subprocess path and is not yet wired into the orchestrator or any user interface.
 
 ## What currently runs
 
 - All model inference uses a local llama-swap proxy and llama.cpp server. The default endpoint is loopback; `host.docker.internal` is accepted only for a same-host Docker deployment. Remote model URLs fail configuration validation.
 - SQLite task and event databases, RAG snapshots, model files, and inputs are local application data.
-- The fixed tool catalog parses user-supplied Nmap XML, logs, and PCAP. It does not scan, exploit, brute-force credentials, or make changes to targets.
+- The fixed parser catalog parses user-supplied Nmap XML, logs, and PCAP. A separate registered-tool subprocess executor exists, but it defaults to disabled and is not connected to the API, GUI, TUI, CLI task flow, or agent tool calls. Tests use only local commands; no lab target has been scanned through this path.
 - The API defaults to loopback and rejects wildcard/public binds. A private bind can be used to connect an SSH TUI client to the host. API tokens are required.
 - The pywebview GUI connects only to loopback. Use the TUI over SSH for a remote client to the machine doing inference.
 - Routing, confidence, RAG versions, tool activity, approval decisions, and errors are recorded in local SQLite audit/state stores.
@@ -16,10 +16,12 @@ Project Leon is built for authorized CTF competitions, isolated security labs, a
 ## Controls and limits
 
 - Agent capabilities and tool names come from a YAML registry. The dispatcher validates the tool and payload before launching a fixed argv-only worker.
+- The registered-tool executor accepts only registry members and argv vectors that match the configured argument template. It launches without a shell and logs results to task state. This path runs as the framework service user and is not sandboxed.
+- Before a registered-tool network invocation can start, its target IP or CIDR (including an IP-literal URL host) must fit a CIDR in `framework/tools/target_scope.yaml`. The checked-in list is empty, so network invocations fail closed until an operator configures the lab range. Hostname targets are rejected; there is no DNS resolution in the scope check.
 - Log and PCAP paths are confined to `data/inputs/`; parser inputs and execution times are bounded.
 - Tool output and retrieved text are treated as untrusted data. Prompt wording is a supporting control, not a security boundary.
 - The watchdog limits steps and repeated calls. Code-level verification checks structured parser results; it does not establish that a remote target behaved in a particular way.
-- Approval checkpoints are available to workflows, but no active network or exploitation tool currently invokes them. Adding such a tool requires explicit scope enforcement, deterministic result checks, bounded execution, audit logging, and human approval appropriate to its risk.
+- Approval checkpoints are available to workflows, but registered-tool execution does not yet invoke them. The executor's opt-in flag is not a substitute for the approval gate.
 - The child worker shares the service user's permissions and is not a full OS sandbox. On Windows the Python fallback has no kernel-enforced memory or CPU limits.
 
 ## Known limits
@@ -29,7 +31,7 @@ Project Leon is built for authorized CTF competitions, isolated security labs, a
 - API authentication is a shared static token. Private-interface access should be limited to trusted SSH/VPN clients.
 - Local databases may contain prompts, targets, and evidence. Protect and back them up as sensitive data.
 - A model can be wrong or manipulated by supplied challenge content. Verify factual claims from tool results and keep retrieved/tool text inert.
-- Active pentest workflows, target CIDR controls, flag-format verification, and a standalone executable release build are not implemented yet. See `ENGINEERING_READINESS.md`.
+- Active-tool integration with the task pipeline, approval gating, OS-level sandboxing, and a standalone executable release build are not implemented yet. The CIDR check currently protects only the standalone registered-tool executor. See `ENGINEERING_READINESS.md`.
 
 ## Operating guidance
 
@@ -38,4 +40,4 @@ Project Leon is built for authorized CTF competitions, isolated security labs, a
 3. Keep the API on loopback unless an SSH/TUI workflow needs a specific private interface; never use a wildcard or public bind.
 4. Limit `data/inputs/` to files approved for analysis and avoid running under an administrator account.
 5. Review model output and the local audit trail. Confidence is a routing signal, not proof.
-6. Before adding active tools, implement target restrictions and approvals in code, not only in prompts.
+6. Keep registered-tool execution disabled until approval gating and OS-level sandboxing are implemented and verified.

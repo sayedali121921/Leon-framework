@@ -1,0 +1,86 @@
+"""IP/CIDR scope policy for registered live-tool invocations."""
+
+from __future__ import annotations
+
+import ipaddress
+from pathlib import Path
+from typing import Any
+from urllib.parse import urlsplit
+
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
+
+
+class TargetScopeError(ValueError):
+    """A target is malformed or outside the configured lab CIDR ranges."""
+
+
+class TargetScope(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    allowed_cidrs: list[str] = Field(default_factory=list)
+
+    @field_validator("allowed_cidrs")
+    @classmethod
+    def cidrs_are_valid(cls, values: list[str]) -> list[str]:
+        for value in values:
+            try:
+                ipaddress.ip_network(value, strict=True)
+            except ValueError as exc:
+                raise ValueError(f"invalid target-scope CIDR {value!r}: {exc}") from exc
+        return values
+
+    def validate_tool_arguments(self, tool: Any, arguments: list[str]) -> None:
+        """Check every target-bearing template value before execution."""
+        for template, value in zip(tool.argument_template, arguments, strict=True):
+            if template == "{target}":
+                self.validate_target(value)
+            elif template == "{url}":
+                parsed = urlsplit(value)
+                host = parsed.hostname
+                if host is None:
+                    raise TargetScopeError("URL target must contain an IP address in its host")
+                self.validate_target(host)
+
+    def validate_target(self, value: str) -> None:
+        try:
+            try:
+                target: ipaddress.IPv4Address | ipaddress.IPv6Address | ipaddress.IPv4Network | ipaddress.IPv6Network
+                target = ipaddress.ip_address(value)
+            except ValueError:
+                target = ipaddress.ip_network(value, strict=True)
+        except ValueError as exc:
+            raise TargetScopeError("target must be a valid IP address or CIDR network") from exc
+
+        if not self.allowed_cidrs:
+            raise TargetScopeError("no target CIDRs are configured; live network execution is disabled")
+
+        for configured in self.allowed_cidrs:
+            network = ipaddress.ip_network(configured, strict=True)
+            if isinstance(target, (ipaddress.IPv4Network, ipaddress.IPv6Network)):
+                if target.version == network.version and target.subnet_of(network):
+                    return
+            elif target.version == network.version and target in network:
+                return
+        raise TargetScopeError(f"target {value!r} is outside the configured CIDR allowlist")
+
+
+DEFAULT_TARGET_SCOPE_PATH = Path(__file__).with_name("target_scope.yaml")
+
+
+def load_target_scope(path: str | Path = DEFAULT_TARGET_SCOPE_PATH) -> TargetScope:
+    """Load the configured CIDR allowlist; an empty list deliberately fails closed."""
+    try:
+        import yaml
+    except ImportError as exc:
+        raise TargetScopeError("PyYAML is required to load target scope") from exc
+
+    try:
+        with Path(path).open("r", encoding="utf-8") as handle:
+            raw = yaml.safe_load(handle)
+        return TargetScope.model_validate(raw)
+    except OSError as exc:
+        raise TargetScopeError(f"cannot read target-scope config {path}: {exc}") from exc
+    except yaml.YAMLError as exc:
+        raise TargetScopeError(f"invalid YAML in target-scope config {path}: {exc}") from exc
+    except ValidationError as exc:
+        raise TargetScopeError(f"invalid target-scope config {path}: {exc}") from exc

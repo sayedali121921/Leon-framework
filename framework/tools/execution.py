@@ -6,12 +6,12 @@ target scope, or approval gate. Keep it disabled until those controls are wired.
 
 from __future__ import annotations
 
+import ipaddress
+import re
 import subprocess
 import time
 from collections.abc import Callable, Mapping
 from pathlib import Path
-import ipaddress
-import re
 from typing import TYPE_CHECKING, Any
 from urllib.parse import urlsplit
 
@@ -19,6 +19,7 @@ if TYPE_CHECKING:
     from framework.orchestrator.task_state import TaskStateStore
 
 from .registry import RegisteredTool
+from .scope import TargetScope, TargetScopeError, load_target_scope
 
 
 class ToolExecutionError(RuntimeError):
@@ -31,8 +32,8 @@ class RegisteredToolExecutor:
     Registry membership is the tool-name allowlist, and each argument vector must
     match its registered template exactly, with validation for placeholder values.
     ``execution_enabled`` defaults to false as a safety latch. Enabling it is
-    temporary: callers must use only loopback/test commands until the allowlist,
-    scope, approval, and sandbox phases are complete.
+    temporary: callers must use only loopback/test commands until approval and
+    sandbox phases are complete.
     """
 
     def __init__(
@@ -42,11 +43,13 @@ class RegisteredToolExecutor:
         *,
         execution_enabled: bool = False,
         runner: Callable[..., subprocess.CompletedProcess[str]] = subprocess.run,
+        target_scope: TargetScope | None = None,
     ) -> None:
         self.registry = dict(registry)
         self.state_store = state_store
         self.execution_enabled = execution_enabled
         self.runner = runner
+        self.target_scope = target_scope or load_target_scope()
 
     def execute(
         self,
@@ -77,6 +80,11 @@ class RegisteredToolExecutor:
         except ValueError as exc:
             self._reject(task_id, tool_name, "argument_validation_failed")
             raise ToolExecutionError(f"arguments for registered tool {tool_name!r} were rejected: {exc}") from exc
+        try:
+            self.target_scope.validate_tool_arguments(tool, arguments)
+        except TargetScopeError as exc:
+            self._reject(task_id, tool_name, "target_out_of_scope")
+            raise ToolExecutionError(f"target scope rejected tool {tool_name!r}: {exc}") from exc
 
         argv = [tool.binary_path, *arguments]
         started = time.monotonic()
