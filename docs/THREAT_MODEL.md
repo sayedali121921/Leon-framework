@@ -8,7 +8,7 @@ Project Leon is built for authorized CTF competitions, isolated security labs, a
 
 - All model inference uses a local llama-swap proxy and llama.cpp server. The default endpoint is loopback; `host.docker.internal` is accepted only for a same-host Docker deployment. Remote model URLs fail configuration validation.
 - SQLite task and event databases, RAG snapshots, model files, and inputs are local application data.
-- The fixed parser catalog parses user-supplied Nmap XML, logs, and PCAP. A separate registered-tool subprocess executor exists, but it defaults to disabled and is not connected to the API, GUI, TUI, CLI task flow, or agent tool calls. Tests use only local commands; no lab target has been scanned through this path.
+- The fixed parser catalog parses user-supplied Nmap XML, logs, and PCAP. A separate registered-tool executor exists, but it defaults to disabled and is not connected to the API, GUI, TUI, CLI task flow, or agent tool calls. The production execution route requires the Kali WSL sandbox runner. Tests use local commands or a provisioned WSL isolation test; no lab target has been scanned through this path.
 - The API defaults to loopback and rejects wildcard/public binds. A private bind can be used to connect an SSH TUI client to the host. API tokens are required.
 - The pywebview GUI connects only to loopback. Use the TUI over SSH for a remote client to the machine doing inference.
 - Routing, confidence, RAG versions, tool activity, approval decisions, and errors are recorded in local SQLite audit/state stores.
@@ -16,13 +16,16 @@ Project Leon is built for authorized CTF competitions, isolated security labs, a
 ## Controls and limits
 
 - Agent capabilities and tool names come from a YAML registry. The dispatcher validates the tool and payload before launching a fixed argv-only worker.
-- The registered-tool executor accepts only registry members and argv vectors that match the configured argument template. It launches without a shell and logs results to task state. This path runs as the framework service user and is not sandboxed.
+- The registered-tool executor accepts only registry members and argv vectors that match the configured argument template. It launches without a shell and logs results to task state. With `WSLSandboxRunner`, the Windows-hosted backend asks the configured Kali WSL distro to run the tool under the dedicated `leon-sandbox` account in Bubblewrap.
+- Generated Python source can use `WSLSandboxRunner.run_generated_code`; the root helper creates it with an exclusive, no-follow file open inside that task's workspace and runs it with the same Bubblewrap and nftables policy. No model-generated-code execution is currently connected to the task pipeline.
 - Before a registered-tool network invocation can start, its target IP or CIDR (including an IP-literal URL host) must fit a CIDR in `framework/tools/target_scope.yaml`. The checked-in list is empty, so network invocations fail closed until an operator configures the lab range. Hostname targets are rejected; there is no DNS resolution in the scope check.
 - Log and PCAP paths are confined to `data/inputs/`; parser inputs and execution times are bounded.
 - Tool output and retrieved text are treated as untrusted data. Prompt wording is a supporting control, not a security boundary.
 - The watchdog limits steps and repeated calls. Code-level verification checks structured parser results; it does not establish that a remote target behaved in a particular way.
 - Tools marked `requires_approval` block in the existing `ApprovalGate`; a missing gate causes rejection. The executor must be given the same gate instance used by the API for GUI/TUI/CLI decisions. The executor is not yet wired into the service task pipeline, and its opt-in flag is not a substitute for the approval gate.
-- The child worker shares the service user's permissions and is not a full OS sandbox. On Windows the Python fallback has no kernel-enforced memory or CPU limits.
+- The Kali WSL tool process runs as the non-login `leon-sandbox` UID, with no retained capabilities, in a Bubblewrap mount and PID namespace. Its filesystem view contains `/usr`, `/bin`, and `/lib` read-only, a private `/tmp`, a minimal `/dev`, `/proc` for its PID namespace, optional read-only CA certificates, and one writable task directory under `/var/lib/leon-framework/tasks/`. It cannot see the Windows `/mnt` mounts, the user's home, or arbitrary WSL files such as `/etc/hostname`. This is Linux namespace isolation within WSL, not a separate VM or protection from a Windows/WSL administrator.
+- A root-owned WSL helper serializes executions and updates a dedicated nftables output filter for the sandbox UID. Only the configured IPv4/IPv6 CIDR sets are accepted; all other traffic is dropped. Empty scope means no network access. The policy is applied in WSL's network namespace and does not govern host-side API or model traffic. The helper re-creates its fail-closed table after WSL restarts and refuses an existing table missing required rules.
+- This sandbox currently requires a provisioned Kali WSL distro with Bubblewrap, nftables, and the root-owned helper installed by `framework/tools/setup_wsl_sandbox.sh`. The registered tools themselves must also be installed inside WSL. Other host platforms have no production sandbox runner, so enabled execution without an explicitly configured runner is rejected. Bubblewrap does not impose CPU or memory quotas.
 
 ## Known limits
 
@@ -31,7 +34,7 @@ Project Leon is built for authorized CTF competitions, isolated security labs, a
 - API authentication is a shared static token. Private-interface access should be limited to trusted SSH/VPN clients.
 - Local databases may contain prompts, targets, and evidence. Protect and back them up as sensitive data.
 - A model can be wrong or manipulated by supplied challenge content. Verify factual claims from tool results and keep retrieved/tool text inert.
-- Active-tool integration with the task pipeline, approval gating, OS-level sandboxing, and a standalone executable release build are not implemented yet. The CIDR check currently protects only the standalone registered-tool executor. See `ENGINEERING_READINESS.md`.
+- Active-tool integration with the task pipeline and user interfaces, WSL tool installation and per-platform registry resolution, and a standalone executable release build are not implemented yet. The CIDR check and WSL isolation currently protect only the standalone registered-tool executor. See `ENGINEERING_READINESS.md`.
 
 ## Operating guidance
 
@@ -40,4 +43,4 @@ Project Leon is built for authorized CTF competitions, isolated security labs, a
 3. Keep the API on loopback unless an SSH/TUI workflow needs a specific private interface; never use a wildcard or public bind.
 4. Limit `data/inputs/` to files approved for analysis and avoid running under an administrator account.
 5. Review model output and the local audit trail. Confidence is a routing signal, not proof.
-6. Keep registered-tool execution disabled until approval gating and OS-level sandboxing are implemented and verified.
+6. Keep registered-tool execution disabled until it is integrated with the task pipeline and the operator has provisioned and verified the WSL sandbox and lab CIDR policy.

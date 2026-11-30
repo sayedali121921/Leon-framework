@@ -1,9 +1,4 @@
-"""Temporary subprocess path for registered tools.
-
-The runner enforces registry arguments and configured target scope. Approval is
-required for marked tools when an API ApprovalGate is supplied. This path is
-not sandboxed or integrated into the API's task pipeline yet.
-"""
+"""Subprocess path for registered tools with an explicit sandbox boundary."""
 
 from __future__ import annotations
 
@@ -22,6 +17,9 @@ if TYPE_CHECKING:
 
 from .registry import RegisteredTool
 from .scope import TargetScope, TargetScopeError, load_target_scope
+
+if TYPE_CHECKING:
+    from .wsl_sandbox import WSLSandboxRunner
 
 
 class ToolExecutionError(RuntimeError):
@@ -44,7 +42,8 @@ class RegisteredToolExecutor:
         state_store: TaskStateStore,
         *,
         execution_enabled: bool = False,
-        runner: Callable[..., subprocess.CompletedProcess[str]] = subprocess.run,
+        runner: Callable[..., subprocess.CompletedProcess[str]] | None = None,
+        sandbox_runner: WSLSandboxRunner | None = None,
         target_scope: TargetScope | None = None,
         approval_gate: ApprovalGate | None = None,
     ) -> None:
@@ -52,6 +51,7 @@ class RegisteredToolExecutor:
         self.state_store = state_store
         self.execution_enabled = execution_enabled
         self.runner = runner
+        self.sandbox_runner = sandbox_runner
         self.target_scope = target_scope or load_target_scope()
         self.approval_gate = approval_gate
 
@@ -75,6 +75,11 @@ class RegisteredToolExecutor:
             })
             raise ToolExecutionError(
                 "registered tool execution is disabled until live-tool safety controls are wired"
+            )
+        if self.runner is None and self.sandbox_runner is None:
+            self._reject(task_id, tool_name, "sandbox_runner_unavailable")
+            raise ToolExecutionError(
+                "registered tool execution requires a configured sandbox runner"
             )
         if not isinstance(arguments, list) or any(not isinstance(arg, str) or "\x00" in arg for arg in arguments):
             self._reject(task_id, tool_name, "invalid_argument_vector")
@@ -122,15 +127,28 @@ class RegisteredToolExecutor:
         argv = [tool.binary_path, *arguments]
         started = time.monotonic()
         try:
-            completed = self.runner(
-                argv,
-                capture_output=True,
-                text=True,
-                timeout=tool.timeout_seconds,
-                cwd=str(cwd) if cwd is not None else None,
-                shell=False,
-                check=False,
-            )
+            if self.sandbox_runner is not None:
+                completed = self.sandbox_runner.run_tool(
+                    task_id=task_id,
+                    tool_name=tool.name,
+                    arguments=arguments,
+                    timeout_seconds=tool.timeout_seconds,
+                    allowed_cidrs=self.target_scope.allowed_cidrs,
+                )
+            else:
+                # An explicitly injected runner is retained for unit tests and
+                # controlled local commands. Production callers must configure
+                # the OS-enforced sandbox runner above.
+                assert self.runner is not None
+                completed = self.runner(
+                    argv,
+                    capture_output=True,
+                    text=True,
+                    timeout=tool.timeout_seconds,
+                    cwd=str(cwd) if cwd is not None else None,
+                    shell=False,
+                    check=False,
+                )
         except subprocess.TimeoutExpired as exc:
             elapsed = time.monotonic() - started
             result = {

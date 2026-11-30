@@ -41,7 +41,9 @@ class RegisteredToolExecutorTests(unittest.TestCase):
         self.assertEqual(events[0]["detail"]["reason"], "execution_disabled")
 
     def test_captures_real_local_process_output_and_logs_execution(self):
-        executor = RegisteredToolExecutor({"safe_test": self.tool}, self.state, execution_enabled=True)
+        executor = RegisteredToolExecutor(
+            {"safe_test": self.tool}, self.state, execution_enabled=True, runner=subprocess.run,
+        )
 
         result = executor.execute("task-2", "safe_test", self.tool.argument_template)
 
@@ -60,6 +62,7 @@ class RegisteredToolExecutorTests(unittest.TestCase):
         })
         executor = RegisteredToolExecutor(
             {"safe_test": short_timeout_tool}, self.state, execution_enabled=True,
+            runner=subprocess.run,
         )
 
         result = executor.execute("task-3", "safe_test", short_timeout_tool.argument_template)
@@ -69,6 +72,48 @@ class RegisteredToolExecutorTests(unittest.TestCase):
         self.assertGreaterEqual(result["elapsed_seconds"], 1)
         event = self.state.list_recent_task_state_events("task-3")[0]
         self.assertTrue(event["detail"]["timed_out"])
+
+    def test_enabled_execution_without_sandbox_or_injected_test_runner_is_blocked(self):
+        executor = RegisteredToolExecutor(
+            {"safe_test": self.tool}, self.state, execution_enabled=True,
+        )
+
+        with self.assertRaisesRegex(ToolExecutionError, "requires a configured sandbox runner"):
+            executor.execute("task-no-sandbox", "safe_test", self.tool.argument_template)
+
+        event = self.state.list_recent_task_state_events("task-no-sandbox")[0]
+        self.assertEqual(event["detail"]["reason"], "sandbox_runner_unavailable")
+
+    def test_executor_routes_registered_tool_through_sandbox_runner(self):
+        sandbox_runner = Mock()
+        sandbox_runner.run_tool.return_value = subprocess.CompletedProcess(
+            ["nmap"], 0, "sandbox-output", "",
+        )
+        nmap = RegisteredTool(
+            name="nmap",
+            binary_path="ignored-host-binary",
+            argument_template=["-oX", "-", "{target}"],
+            timeout_seconds=17,
+            idempotent=True,
+            risk_level="recon",
+            requires_approval=False,
+        )
+        scope = TargetScope(allowed_cidrs=["192.168.56.0/24"])
+        executor = RegisteredToolExecutor(
+            {"nmap": nmap}, self.state, execution_enabled=True,
+            sandbox_runner=sandbox_runner, target_scope=scope,
+        )
+
+        result = executor.execute("task-sandbox", "nmap", ["-oX", "-", "192.168.56.10"])
+
+        self.assertEqual(result["stdout"], "sandbox-output")
+        sandbox_runner.run_tool.assert_called_once_with(
+            task_id="task-sandbox",
+            tool_name="nmap",
+            arguments=["-oX", "-", "192.168.56.10"],
+            timeout_seconds=17,
+            allowed_cidrs=["192.168.56.0/24"],
+        )
 
     def test_unregistered_tool_is_rejected_and_logged_before_execution(self):
         runner = Mock()
