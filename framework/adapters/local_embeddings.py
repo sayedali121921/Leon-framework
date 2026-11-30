@@ -11,6 +11,8 @@ import re
 import threading
 from typing import Any
 
+from framework.paths import models_dir
+
 
 MODEL_FILENAME = "nomic-embed-text-v1.5.Q4_K_M.gguf"
 EMBEDDING_NAME = "nomic-embed-text-v1.5-gguf"
@@ -22,12 +24,12 @@ class EmbeddingError(RuntimeError):
 
 
 def resolve_model_path(model_path: str | Path | None = None) -> Path:
-    """Resolve an explicit model path, env override, project model, or ~/models file."""
+    """Resolve an explicit path, configured model directory, or repository fallback."""
     candidates = [Path(model_path)] if model_path else []
     if not candidates and os.environ.get("CYBER_AGENT_EMBEDDING_MODEL"):
         candidates.append(Path(os.environ["CYBER_AGENT_EMBEDDING_MODEL"]))
     if not candidates:
-        candidates.extend((Path(__file__).resolve().parents[2] / "models" / MODEL_FILENAME, Path.home() / "models" / MODEL_FILENAME))
+        candidates.extend((models_dir() / MODEL_FILENAME, Path(__file__).resolve().parents[2] / "models" / MODEL_FILENAME))
     for candidate in candidates:
         resolved = candidate.expanduser().resolve()
         if resolved.is_file():

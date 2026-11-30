@@ -13,12 +13,20 @@ from framework.system_check import (
     install_embedding_binding,
     _read_llama_runtime_selection,
     _write_llama_runtime_selection,
+    app_data_dir,
+    app_log_dir,
     run_system_check,
     select_llama_server_variant,
 )
 
 
 class SystemCheckTests(unittest.TestCase):
+    def test_default_application_data_and_logs_use_platformdirs(self):
+        with patch("framework.paths.user_data_dir", return_value="/home/operator/.local/share/CyberAgentFramework"), \
+                patch("framework.paths.user_log_dir", return_value="/home/operator/.local/state/CyberAgentFramework/log"):
+            self.assertEqual(app_data_dir(), Path("/home/operator/.local/share/CyberAgentFramework"))
+            self.assertEqual(app_log_dir(), Path("/home/operator/.local/state/CyberAgentFramework/log"))
+
     def test_reports_order_and_blocks_missing_hard_requirements(self):
         with tempfile.TemporaryDirectory() as directory:
             updates = []

@@ -102,7 +102,10 @@ Download the configured Q4_K_M GGUFs with the Hugging Face CLI. First install it
 
 ```powershell
 python -m pip install huggingface_hub
-$ModelDir = Join-Path $PWD "models"
+# Optional: choose a different model directory. By default the profile uses
+# platformdirs' per-user application data directory plus `models/`.
+# $env:CYBER_AGENT_MODELS_DIR = Join-Path $HOME "models"
+$ModelDir = python -c "from framework.paths import models_dir; print(models_dir())"
 New-Item -ItemType Directory -Force -Path $ModelDir | Out-Null
 hf download bartowski/Qwen_Qwen3-4B-Instruct-2507-GGUF Qwen_Qwen3-4B-Instruct-2507-Q4_K_M.gguf --local-dir $ModelDir
 hf download bartowski/Qwen_Qwen3-4B-Thinking-2507-GGUF Qwen_Qwen3-4B-Thinking-2507-Q4_K_M.gguf --local-dir $ModelDir
@@ -111,9 +114,9 @@ hf download bartowski/Qwen_Qwen3-1.7B-GGUF Qwen_Qwen3-1.7B-Q4_K_M.gguf --local-d
 hf download nomic-ai/nomic-embed-text-v1.5-GGUF nomic-embed-text-v1.5.Q4_K_M.gguf --local-dir $ModelDir
 ```
 
-The checked-in local profile currently contains machine-specific paths under `C:/Users/user/models/` and uses shortened Qwen filenames. Before running on another machine, edit each `path` in `framework/config/local.yaml` to match your files. For the 1.7B file, either set the configured path to the downloaded `Qwen_Qwen3-1.7B-Q4_K_M.gguf`, or rename the file to the configured basename. Keep the YAML SHA256 values aligned with the actual files; the loader validates file pins before model use. Do not treat the unresolved `general_fallback` file as a reproducible download until its source is resolved.
+The checked-in local profile stores model filenames without machine-specific directory paths. They resolve under `CYBER_AGENT_MODELS_DIR` when set, or under the platformdirs user data directory's `models/` folder by default. The profile expects the basenames listed in `framework/config/local.yaml`; for the 1.7B model, rename the downloaded `Qwen_Qwen3-1.7B-Q4_K_M.gguf` to `Qwen3-1.7B-Q4_K_M.gguf` or update the basename while preserving the configured SHA256. Do not treat the unresolved `general_fallback` file as a reproducible download until its source is resolved.
 
-The local profile expects the llama-swap proxy at `http://127.0.0.1:8080`. The packaged first-run setup generates `%LOCALAPPDATA%\CyberAgentFramework\config\llama-swap.yaml` from `local.yaml` and starts pinned binaries. For a source installation, install the compatible llama.cpp/llama-swap binaries yourself and generate a config from the edited model paths:
+The local profile expects the llama-swap proxy at `http://127.0.0.1:8080`. The packaged first-run setup generates `config/llama-swap.yaml` in the platformdirs user data directory from `local.yaml` and starts pinned binaries. For a source installation, install compatible llama.cpp/llama-swap binaries yourself and generate a config from the configured model directory:
 
 ```powershell
 $env:LEON_LLAMA_SERVER = Read-Host "Absolute path to llama-server.exe"
@@ -215,11 +218,11 @@ The agent registry defines:
 | `rag` / `rag_scope`, `rag_chunk_tokens` | Named retrieval collection access and per-agent chunk budget. |
 | `grammar_file` | Optional grammar file setting for an agent. |
 
-`base.yaml` also contains model contexts, RAG source names/paths/collections, pipelines, confidence threshold, step and repetition limits, parser timeouts, data directory, and compaction settings. `local.yaml` contains model IDs, absolute local GGUF paths, SHA256 values, context/offload settings, auxiliary model inventory, API bind, and local llama-server URL. Secrets belong in environment variables, not YAML. Backend connection settings are in `framework/config/interface.yaml` and can be overridden with `CYBER_AGENT_API_URL`, `CYBER_AGENT_API_HOST`, `CYBER_AGENT_API_PORT`, and `CYBER_AGENT_TOKEN`.
+`base.yaml` also contains model contexts, RAG source names/paths/collections, pipelines, confidence threshold, step and repetition limits, parser timeouts, and compaction settings. `local.yaml` contains model IDs and filenames, SHA256 values, context/offload settings, auxiliary model inventory, API bind, and local llama-server URL. `CYBER_AGENT_MODELS_DIR` can point the whole model roster at another directory. `CYBER_AGENT_DATA_DIR` can override the shared task/RAG data directory. Secrets belong in environment variables, not YAML. Backend connection settings are in `framework/config/interface.yaml` and can be overridden with `CYBER_AGENT_API_URL`, `CYBER_AGENT_API_HOST`, `CYBER_AGENT_API_PORT`, and `CYBER_AGENT_TOKEN`.
 
 ### Data and logs
 
-The default `data/` directory stores task state (`tasks.db`), event/evaluation trace data (`eval_logs.db`), inputs (`inputs/`), and configured RAG snapshots (`rag_snapshots/`). The packaged setup log is `%LOCALAPPDATA%\CyberAgentFramework\logs\setup.log`. Task databases and snapshots may contain prompts, target labels, or evidence: back them up as sensitive data. Do not delete these files to troubleshoot without first deciding that you can lose task history or locally indexed data. Re-downloadable model binaries and generated caches can be rebuilt, but retain the YAML/hash configuration used to validate them.
+By default, task state (`tasks.db`), event/evaluation trace data (`eval_logs.db`), inputs (`inputs/`), and configured RAG snapshots (`rag_snapshots/`) live under `data/` in the platformdirs user data directory. CLI and GUI use the same resolved directory. Setup and runtime logs use the platformdirs user log directory; print it with `python -c "from framework.paths import app_log_dir; print(app_log_dir())"`. `CYBER_AGENT_DATA_DIR` can override the data location. Task databases and snapshots may contain prompts, target labels, or evidence: back them up as sensitive data. Do not delete these files to troubleshoot without first deciding that you can lose task history or locally indexed data. Re-downloadable model binaries and generated caches can be rebuilt, but retain the YAML/hash configuration used to validate them.
 
 ## Known limitations and verification status
 
@@ -235,16 +238,16 @@ The default `data/` directory stores task state (`tasks.db`), event/evaluation t
 - **Supply chain:** local model files have configured SHA256 checks, but their HF revisions are not pinned in YAML. The abliterated auxiliary model's repository provenance is unresolved. Recheck the pinned `diskcache==5.6.3` advisory in [`docs/SECURITY_NOTES.md`](docs/SECURITY_NOTES.md) before releases; its status is time-sensitive and this README does not assert that the advisory has cleared.
 - **Licensing:** the repository currently has no root project `LICENSE` or third-party notices file. Review [License](#license) before redistribution.
 
-The current source profile records the Nomic embedding path under `C:/Users/user/models/`, while packaged setup checks `%LOCALAPPDATA%\CyberAgentFramework\models\`. That machine-specific mismatch has not been resolved generally; edit the profile or place the model where the active setup expects it.
+Nomic embedding discovery uses the same configured model directory as the local GGUF roster, then checks the repository's `models/` folder for development use. Setup logs use platformdirs' user log directory on Windows, macOS, and Linux.
 
 ## Troubleshooting
 
 - **`hf` is not recognized:** install/update `huggingface_hub` in the active environment, then reopen PowerShell so the virtual environment's `Scripts` directory is on `PATH`. Check with `Get-Command hf`.
 - **`0xC000001D` / illegal instruction loading `llama-cpp-python`:** this indicates the wheel uses CPU instructions unavailable on the host. The installer can retry with its generic CPU wheel and then explicitly fall back to labeled hash embeddings. Restart the system check and confirm the UI/API reports degraded retrieval; do not assume that fallback has been validated on your physical CPU.
-- **Model not found or hash mismatch:** compare each `models.*.path` in `framework/config/local.yaml` with the downloaded filename and verify `sha256`. The default paths are machine-specific. The configured aliases require exact files; renaming means also ensuring the expected digest matches.
+- **Model not found or hash mismatch:** check the configured basenames in `framework/config/local.yaml`, set `CYBER_AGENT_MODELS_DIR` to the directory containing those files, and verify each `sha256`. Renaming a GGUF does not change its digest, but keep the profile's basename aligned with the file.
 - **Imports appear to omit current source changes:** confirm the editable install points to this checkout, not an older package: `python -c "import framework; print(framework.__file__)"`. Reinstall with `python -m pip install -e ".[dev]"` if needed.
 - **Backend connection/auth error:** start the API, use the same `CYBER_AGENT_TOKEN` in both processes, and check the host/port in `framework/config/interface.yaml` or the `CYBER_AGENT_API_*` variables.
-- **Setup failure reports:** the packaged setup log is `%LOCALAPPDATA%\CyberAgentFramework\logs\setup.log`. Source-only users should also retain the terminal output from `python main.py --check-system`.
+- **Setup failure reports:** print the platformdirs log location with `python -c "from framework.paths import app_log_dir; print(app_log_dir())"`. Source-only users should also retain the terminal output from `python main.py --check-system`.
 
 ## Contributing and development
 

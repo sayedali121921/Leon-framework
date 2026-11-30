@@ -11,7 +11,6 @@ import sys
 import subprocess
 import threading
 import time
-from dataclasses import replace
 from typing import Any
 from urllib.parse import urlparse
 from urllib.request import urlopen, Request
@@ -20,6 +19,7 @@ from framework.interface.connection import APIConnection, load_connection
 from framework.system_check import (
     SystemCheckResult,
     app_data_dir,
+    app_log_dir,
     download_embedding_model,
     install_embedding_binding,
     install_llama_server,
@@ -34,9 +34,10 @@ class SetupBridge:
     def __init__(self, connection: APIConnection, packaged: bool, root: Path | None = None) -> None:
         self.connection = connection
         self.packaged = packaged
+        self._root_override = root
         self.root = root or app_data_dir()
         self.state_path = self.root / "config" / "setup-state.json"
-        self.log_path = self.root / "logs" / "setup.log"
+        self.log_path = app_log_dir(root) / "setup.log"
         self.window: Any = None
         self.swap_process: subprocess.Popen[Any] | None = None
         self.swap_api_url: str | None = None
@@ -77,7 +78,7 @@ class SetupBridge:
             return {}
 
     def _report(self) -> dict[str, Any]:
-        report = run_system_check(self.root, progress=self._check_progress)
+        report = run_system_check(self._root_override, progress=self._check_progress)
         state = self._state()
         checks = {check.key: check for check in report.checks}
         report_data = report.as_dict()
@@ -108,23 +109,23 @@ class SetupBridge:
 
     def fix_check(self, key: str) -> dict[str, Any]:
         try:
-            report = run_system_check(self.root)
+            report = run_system_check(self._root_override)
             disk = next(check for check in report.checks if check.key == "disk")
             if key in {"llama_server", "llama_swap", "models"} and disk.status != "pass":
                 raise RuntimeError(disk.message)
             if key == "llama_server":
-                install_llama_server(self.root, self._progress)
+                install_llama_server(self._root_override, self._progress)
                 binary_dir = str(self.root / "bin")
                 os.environ["PATH"] = binary_dir + os.pathsep + os.environ.get("PATH", "")
             elif key == "llama_swap":
-                install_llama_swap(self.root, self._progress)
+                install_llama_swap(self._root_override, self._progress)
                 self.start_runtime()
             elif key == "models":
-                download_embedding_model(self.root, self._download_progress)
-                os.environ["CYBER_AGENT_EMBEDDING_MODEL"] = str(self.root / "models" / "nomic-embed-text-v1.5.Q4_K_M.gguf")
+                model_path = download_embedding_model(self._root_override, self._download_progress)
+                os.environ["CYBER_AGENT_EMBEDDING_MODEL"] = str(model_path)
             elif key == "embedding_binding":
                 self._progress("Installing a CPU-compatible prebuilt embedding wheel and checking that it can run…")
-                ok, message, degraded = install_embedding_binding(self.root, self._progress)
+                ok, message, degraded = install_embedding_binding(self._root_override, self._progress)
                 if degraded:
                     self._write_state({**self._state(), "embedding_skipped": True, "degraded_embeddings": True, "warning": message})
                     os.environ["CYBER_AGENT_EMBEDDING_MODE"] = "hash"
@@ -154,7 +155,7 @@ class SetupBridge:
     def finish_setup(self, reduced: bool = False) -> dict[str, Any]:
         if not self.packaged:
             return {"degraded_embeddings": os.environ.get("CYBER_AGENT_EMBEDDING_MODE") == "hash"}
-        report = run_system_check(self.root)
+        report = run_system_check(self._root_override)
         if not report.continue_enabled:
             raise RuntimeError("Pinned GGUF files, llama-server, llama-swap, and enough disk space must be ready before continuing.")
         binding = next(check for check in report.checks if check.key == "embedding_binding")
@@ -165,9 +166,9 @@ class SetupBridge:
         if degraded:
             if not state.get("embedding_skipped"):
                 self._progress("Trying the safe prebuilt embedding runtime before enabling reduced hash retrieval…")
-                installed, message, degraded = install_embedding_binding(self.root, self._progress)
+                installed, message, degraded = install_embedding_binding(self._root_override, self._progress)
                 if installed:
-                    binding_report = run_system_check(self.root)
+                    binding_report = run_system_check(self._root_override)
                     if next(check for check in binding_report.checks if check.key == "embedding_binding").status == "pass":
                         degraded = False
                 elif not degraded:
@@ -199,7 +200,7 @@ class SetupBridge:
         parsed = urlparse(app_config.llama_server_url)
         listen = f"{parsed.hostname or '127.0.0.1'}:{parsed.port or 8080}"
         self.swap_api_url = f"http://{listen}"
-        log_path = self.root / "logs" / "llama-swap.log"
+        log_path = self.log_path.parent / "llama-swap.log"
         log_path.parent.mkdir(parents=True, exist_ok=True)
         with log_path.open("ab") as output:
             self.swap_process = subprocess.Popen(
@@ -275,11 +276,10 @@ def _start_local_api(connection: APIConnection, token: str) -> tuple[Any, thread
 
     config_dir = Path(os.environ.get("CYBER_AGENT_CONFIG_DIR", Path(__file__).parents[1] / "framework" / "config"))
     config = load_config(config_dir, "local")
-    app_root = app_data_dir()
-    config = replace(config, data_dir=app_root / "data")
     config.data_dir.mkdir(parents=True, exist_ok=True)
-    model_path = app_root / "models" / "nomic-embed-text-v1.5.Q4_K_M.gguf"
-    if model_path.is_file():
+    model_pin = config.auxiliary_models.get("nomic_embedding", {})
+    model_path = model_pin.get("path")
+    if isinstance(model_path, Path) and model_path.is_file():
         os.environ.setdefault("CYBER_AGENT_EMBEDDING_MODEL", str(model_path))
     event_logger = EventLogger(config.data_dir / "eval_logs.db")
     orchestrator = build_orchestrator(config, event_logger)

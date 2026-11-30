@@ -23,15 +23,15 @@ repetition_window: 5
 rag_sources:
   cve_db:
     backend: chroma
-    path: data/rag_snapshots/cve
+    path: rag_snapshots/cve
     collection: cve_db
   mitre_attack:
     backend: chroma
-    path: data/rag_snapshots/mitre
+    path: rag_snapshots/mitre
     collection: mitre_attack
   internal_logs:
     backend: chroma
-    path: data/rag_snapshots/logs
+    path: rag_snapshots/logs
     collection: internal_logs
 
 agent_registry: agents.yaml
@@ -47,5 +47,4 @@ tool_timeouts:
   parse_nmap: 10
   parse_log: 20
   parse_pcap: 30
-data_dir: data
 llama_server_url: http://127.0.0.1:8080

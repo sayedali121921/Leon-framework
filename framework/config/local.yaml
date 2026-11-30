@@ -1,36 +1,38 @@
+# Relative model filenames resolve under CYBER_AGENT_MODELS_DIR, or the
+# platformdirs user data directory's models/ folder by default.
 models:
   orchestrator:
     id: leon-qwen3-4b-instruct
-    path: C:/Users/user/models/Qwen3-4B-Instruct-2507-Q4_K_M.gguf
+    path: Qwen3-4B-Instruct-2507-Q4_K_M.gguf
     sha256: 3605803B982CB64AEAD44F6C1B2AE36E3ACDB41D8E46C8A94C6533BC4C67E597
   fast:
     id: leon-qwen3-4b-instruct
-    path: C:/Users/user/models/Qwen3-4B-Instruct-2507-Q4_K_M.gguf
+    path: Qwen3-4B-Instruct-2507-Q4_K_M.gguf
     sha256: 3605803B982CB64AEAD44F6C1B2AE36E3ACDB41D8E46C8A94C6533BC4C67E597
   reasoner:
     id: leon-qwen3-4b-thinking
-    path: C:/Users/user/models/Qwen3-4B-Thinking-2507-Q4_K_M.gguf
+    path: Qwen3-4B-Thinking-2507-Q4_K_M.gguf
     sha256: DDD52E18200BAAB281C5C46F70D544CE4D4FE4846EAB1608F2FFF48A64554212
   coder:
     id: leon-whiterabbitneo-7b
-    path: C:/Users/user/models/WhiteRabbitNeo-2.5-Qwen-2.5-Coder-7B-Q4_K_M.gguf
+    path: WhiteRabbitNeo-2.5-Qwen-2.5-Coder-7B-Q4_K_M.gguf
     sha256: 3790B0BF2C505FCBD144B6B69354FE45A83AC09238A87469DB0082027C127DE4
   general:
     id: leon-qwen3-4b-instruct
-    path: C:/Users/user/models/Qwen3-4B-Instruct-2507-Q4_K_M.gguf
+    path: Qwen3-4B-Instruct-2507-Q4_K_M.gguf
     sha256: 3605803B982CB64AEAD44F6C1B2AE36E3ACDB41D8E46C8A94C6533BC4C67E597
   cleaner:
     id: leon-qwen3-1.7b
-    path: C:/Users/user/models/Qwen3-1.7B-Q4_K_M.gguf
+    path: Qwen3-1.7B-Q4_K_M.gguf
     sha256: B139949C5BD74937AD8ED8C8CF3D9FFB1E99C866C823204DC42C0D91FA181897
 
 # Pinned inventory includes the consult/fallback and embedding GGUFs as well.
 auxiliary_models:
   general_fallback:
-    path: C:/Users/user/models/Meta-Llama-3.1-8B-Instruct-abliterated-Q4_K_M.gguf
+    path: Meta-Llama-3.1-8B-Instruct-abliterated-Q4_K_M.gguf
     sha256: C6BE866583F7BDDB437B8CCD988FC499C98F1846934A1F3D48DE7777313057CB
   nomic_embedding:
-    path: C:/Users/user/models/nomic-embed-text-v1.5.Q4_K_M.gguf
+    path: nomic-embed-text-v1.5.Q4_K_M.gguf
     sha256: D4E388894E09CF3816E8B0896D81D265B55E7A9FFF9AB03FE8BF4EF5E11295AC
 
 model_ngl:

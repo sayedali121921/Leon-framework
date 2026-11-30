@@ -15,7 +15,7 @@ class ConfigTests(unittest.TestCase):
             config_dir.mkdir(parents=True)
             (config_dir / "base.yaml").write_text(
                 "models: {orchestrator: router, general: general}\n"
-                "rag_sources: {mitre: {path: data/rag, collection: mitre}}\n"
+                "rag_sources: {mitre: {path: rag, collection: mitre}}\n"
                 "agents: {}\n"
                 "data_dir: data\n",
                 encoding="utf-8",
@@ -48,6 +48,41 @@ class ConfigTests(unittest.TestCase):
             PureWindowsPath(str(config.model_paths["orchestrator"])).as_posix(),
             "C:/model-store/router.gguf",
         )
+
+    def test_resolves_relative_model_paths_from_linux_style_models_dir(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            config_dir = Path(directory) / "framework" / "config"
+            config_dir.mkdir(parents=True)
+            (config_dir / "base.yaml").write_text(
+                "models:\n"
+                "  orchestrator:\n"
+                "    id: router\n"
+                "    path: router.gguf\n"
+                f"    sha256: '{'0' * 64}'\n"
+                "  general:\n"
+                "    id: general\n"
+                "    path: general.gguf\n"
+                f"    sha256: '{'1' * 64}'\n"
+                "agents: {}\n",
+                encoding="utf-8",
+            )
+            (config_dir / "local.yaml").write_text("{}\n", encoding="utf-8")
+            with patch.dict("os.environ", {"CYBER_AGENT_MODELS_DIR": "/var/lib/leon/models"}):
+                config = load_config(config_dir)
+        self.assertEqual(config.model_paths["orchestrator"].as_posix(), "/var/lib/leon/models/router.gguf")
+
+    def test_uses_platformdirs_data_directory_for_cli_and_gui_default(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            config_dir = Path(directory) / "framework" / "config"
+            config_dir.mkdir(parents=True)
+            (config_dir / "base.yaml").write_text(
+                "models: {orchestrator: router, general: general}\nagents: {}\n",
+                encoding="utf-8",
+            )
+            (config_dir / "local.yaml").write_text("{}\n", encoding="utf-8")
+            with patch("framework.paths.user_data_dir", return_value=str(Path(directory) / "user-data")):
+                config = load_config(config_dir)
+        self.assertEqual(config.data_dir, Path(directory) / "user-data" / "data")
 
     def test_rejects_public_api_bind_addresses(self) -> None:
         with tempfile.TemporaryDirectory() as directory:

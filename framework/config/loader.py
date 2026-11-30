@@ -6,9 +6,11 @@ from dataclasses import dataclass, field
 import ipaddress
 import hashlib
 import os
-from pathlib import Path, PureWindowsPath
+from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
+
+from framework.paths import app_data_dir, data_dir as resolve_data_dir, models_dir as resolve_models_dir, resolve_config_path
 
 
 class ConfigError(ValueError):
@@ -68,7 +70,7 @@ class AppConfig:
     confidence_threshold: float = 0.6
     max_steps_per_task: int = 12
     tool_timeouts: dict[str, int] = field(default_factory=lambda: dict(DEFAULT_TOOL_TIMEOUTS))
-    data_dir: Path = Path("data")
+    data_dir: Path = field(default_factory=lambda: app_data_dir() / "data")
     profile: str = "local"
     pipelines: dict[str, tuple[str, ...]] = field(default_factory=dict)
     fallback_chains: dict[str, tuple[str, ...]] = field(default_factory=dict)
@@ -250,6 +252,7 @@ def load_config(config_dir: str | Path, profile: str = "local") -> AppConfig:
         else base_root.parent
     )
     raw = _deep_merge_config(_read_yaml_config(base_root / "base.yaml"), _read_yaml_config(profile_root / f"{profile}.yaml"))
+    resolved_data_dir = resolve_data_dir(raw.get("data_dir"), project_root)
     tool_definitions: dict[str, dict[str, Any]] = {}
     registry_name = raw.get("agent_registry")
     if registry_name:
@@ -289,7 +292,7 @@ def load_config(config_dir: str | Path, profile: str = "local") -> AppConfig:
         name: RAGConfig(
             name=name,
             backend=entry.get("backend", "chroma"),
-            path=(Path(entry["path"]) if Path(entry["path"]).is_absolute() else project_root / entry["path"]),
+            path=resolve_config_path(entry["path"], resolved_data_dir),
             collection=entry.get("collection", name),
         )
         for name, entry in raw_sources.items()
@@ -320,14 +323,12 @@ def load_config(config_dir: str | Path, profile: str = "local") -> AppConfig:
     model_paths: dict[str, Path] = {}
     model_hashes: dict[str, str] = {}
     model_ids: dict[str, str] = {}
+    configured_models_dir = resolve_models_dir(raw.get("models_dir"), project_root)
     for alias, value in models.items():
         if isinstance(value, dict):
             model_ids[str(alias)] = str(value.get("id", alias))
             if value.get("path"):
-                model_path = str(value["path"])
-                candidate = Path(model_path)
-                is_absolute = candidate.is_absolute() or PureWindowsPath(model_path).is_absolute()
-                model_paths[str(alias)] = candidate if is_absolute else project_root / candidate
+                model_paths[str(alias)] = resolve_config_path(value["path"], configured_models_dir)
             if value.get("sha256"):
                 model_hashes[str(alias)] = str(value["sha256"])
         else:
@@ -347,11 +348,7 @@ def load_config(config_dir: str | Path, profile: str = "local") -> AppConfig:
             **DEFAULT_TOOL_TIMEOUTS,
             **{str(name): int(timeout) for name, timeout in raw.get("tool_timeouts", {}).items()},
         },
-        data_dir=(
-            Path(raw.get("data_dir", "data"))
-            if Path(raw.get("data_dir", "data")).is_absolute()
-            else project_root / raw.get("data_dir", "data")
-        ),
+        data_dir=resolved_data_dir,
         profile=profile,
         pipelines={name: tuple(value) for name, value in raw.get("pipelines", {}).items()},
         fallback_chains={name: tuple(value) for name, value in raw.get("fallback_chains", {}).items()},
@@ -364,7 +361,7 @@ def load_config(config_dir: str | Path, profile: str = "local") -> AppConfig:
         model_ngl={str(k): int(v) for k, v in raw.get("model_ngl", {}).items()},
         auxiliary_models={
             str(name): {
-                "path": (Path(str(entry["path"])) if Path(str(entry["path"])).is_absolute() else project_root / str(entry["path"])),
+                "path": resolve_config_path(entry["path"], configured_models_dir),
                 "sha256": str(entry["sha256"]),
             }
             for name, entry in raw.get("auxiliary_models", {}).items()

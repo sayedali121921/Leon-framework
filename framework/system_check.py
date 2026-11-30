@@ -14,8 +14,14 @@ import sys
 import urllib.request
 from typing import Callable, Iterable
 
+from framework.paths import (
+    APPLICATION_NAME as APPLICATION_DISPLAY_NAME,
+    app_data_dir as platform_app_data_dir,
+    app_log_dir as platform_app_log_dir,
+    models_dir as configured_models_dir,
+)
 
-APPLICATION_DISPLAY_NAME = "CyberAgentFramework"
+
 EMBEDDING_MODEL = "nomic-embed-text-v1.5.Q4_K_M.gguf"
 EMBEDDING_MODEL_URL = (
     "https://huggingface.co/nomic-ai/nomic-embed-text-v1.5-GGUF/resolve/main/"
@@ -46,12 +52,15 @@ WHEEL_VARIANTS = {
 
 
 def app_data_dir() -> Path:
-    root = os.environ.get("LOCALAPPDATA")
-    if root:
-        return Path(root) / APPLICATION_DISPLAY_NAME
-    if os.name == "nt":
-        return Path.home() / "AppData" / "Local" / APPLICATION_DISPLAY_NAME
-    return Path.home() / ".local" / "share" / APPLICATION_DISPLAY_NAME
+    return platform_app_data_dir()
+
+
+def app_log_dir(root: str | Path | None = None) -> Path:
+    return Path(root) / "logs" if root is not None else platform_app_log_dir()
+
+
+def setup_log_path(root: str | Path | None = None) -> Path:
+    return app_log_dir(root) / "setup.log"
 
 
 @dataclass(frozen=True)
@@ -260,11 +269,11 @@ def run_system_check(
 ) -> SystemReport:
     """Run the checks in onboarding order without changing the machine."""
     root_path = Path(root) if root else app_data_dir()
-    model_dir = root_path / "models"
+    model_dir = configured_models_dir(default_root=root_path)
     binary = root_path / "bin" / "llama-server.exe"
     swap_binary = root_path / "bin" / "llama-swap.exe"
     swap_config = root_path / "config" / "llama-swap.yaml"
-    log_path = root_path / "logs" / "setup.log"
+    log_path = setup_log_path(root)
     checks: list[SystemCheckResult] = []
 
     def update(item: SystemCheckResult) -> None:
@@ -460,7 +469,7 @@ def _download_file(url: str, destination: Path, progress: Callable[[int, int | N
     part.replace(destination)
 
 
-def _write_llama_runtime_selection(root: Path, gpu: GPUDevice, variant: str) -> Path:
+def _write_llama_runtime_selection(root: Path, gpu: GPUDevice, variant: str, log_path: Path | None = None) -> Path:
     if variant not in WINDOWS_LLAMA_SERVER_ASSETS:
         raise ValueError(f"unsupported llama.cpp backend: {variant}")
     selection_path = root / "config" / "llama-runtime.json"
@@ -475,7 +484,7 @@ def _write_llama_runtime_selection(root: Path, gpu: GPUDevice, variant: str) -> 
     message = f"Selected and installed llama.cpp backend: {variant.upper()} ({gpu.vendor} GPU detection)."
     if variant == "cpu":
         message += " Inference will be slower without GPU acceleration."
-    _log_setup_check(root / "logs" / "setup.log", "llama_server_variant", "warning" if variant == "cpu" else "pass", message)
+    _log_setup_check(log_path or root / "logs" / "setup.log", "llama_server_variant", "warning" if variant == "cpu" else "pass", message)
     return selection_path
 
 
@@ -507,7 +516,7 @@ def download_embedding_model(root: str | Path | None = None, progress: Callable[
     disk = _get_free_disk_bytes(root_path)
     if disk is not None and disk < EXPECTED_EMBEDDING_BYTES:
         raise RuntimeError(f"Need {EXPECTED_EMBEDDING_BYTES / 1_000_000_000:.2f} GB free, but only {disk / 1_000_000_000:.2f} GB is available.")
-    destination = root_path / "models" / EMBEDDING_MODEL
+    destination = configured_models_dir(default_root=root_path) / EMBEDDING_MODEL
     _download_file(EMBEDDING_MODEL_URL, destination, progress)
     if destination.stat().st_size < MIN_EMBEDDING_BYTES:
         destination.unlink(missing_ok=True)
@@ -517,7 +526,7 @@ def download_embedding_model(root: str | Path | None = None, progress: Callable[
     if actual_hash.casefold() != expected_hash.casefold():
         destination.unlink(missing_ok=True)
         raise RuntimeError(f"The downloaded Nomic model failed SHA256 verification (expected {expected_hash}, got {actual_hash}); it was removed.")
-    _log_setup_check(root_path / "logs" / "setup.log", "models", "pass", f"Downloaded {destination.stat().st_size} bytes.", "resumable Hugging Face download")
+    _log_setup_check(setup_log_path(root), "models", "pass", f"Downloaded {destination.stat().st_size} bytes.", "resumable Hugging Face download")
     return destination
 
 
@@ -556,7 +565,7 @@ def install_embedding_binding(
         dependency_error = (dependencies.stdout or "") + (dependencies.stderr or "")
     if dependencies is None or dependencies.returncode != 0:
         message = f"Could not install the prebuilt Python dependencies for Nomic embeddings: {dependency_error[-500:]}"
-        _log_setup_check(root_path / "logs" / "setup.log", "embedding_binding", "fail", message, "prebuilt dependencies unavailable")
+        _log_setup_check(setup_log_path(root), "embedding_binding", "fail", message, "prebuilt dependencies unavailable")
         warning = "This system's CPU isn't compatible with the AI retrieval component in the way we expected - the app will still work, but search/retrieval quality will be reduced."
         return False, warning, True
     for variant, index in candidates:
@@ -576,11 +585,11 @@ def install_embedding_binding(
             output = (installed.stdout or "") + (installed.stderr or "")
         ok, message, code = selected_probe() if installed is not None and installed.returncode == 0 else (False, output[-500:], getattr(installed, "returncode", None))
         if ok:
-            _log_setup_check(root_path / "logs" / "setup.log", "embedding_binding", "pass", message, f"installed {variant} prebuilt wheel")
+            _log_setup_check(setup_log_path(root), "embedding_binding", "pass", message, f"installed {variant} prebuilt wheel")
             return True, message, False
         unsigned = code & 0xFFFFFFFF if isinstance(code, int) else 0
         illegal = unsigned == 0xC000001D or "illegal instruction" in message.casefold() or "illegal instruction" in output.casefold()
-        _log_setup_check(root_path / "logs" / "setup.log", "embedding_binding", "fail", message, f"{variant} wheel failed")
+        _log_setup_check(setup_log_path(root), "embedding_binding", "fail", message, f"{variant} wheel failed")
         if variant == "avx2" and illegal:
             continue
         if variant == "generic":
@@ -590,7 +599,7 @@ def install_embedding_binding(
             continue
         break
     warning = "This system's CPU isn't compatible with the AI retrieval component in the way we expected — the app will still work, but search/retrieval quality will be reduced."
-    _log_setup_check(root_path / "logs" / "setup.log", "embedding_binding", "warning", warning, "explicit hash embedding fallback")
+    _log_setup_check(setup_log_path(root), "embedding_binding", "warning", warning, "explicit hash embedding fallback")
     return False, warning, True
 
 
@@ -610,7 +619,7 @@ def install_llama_server(root: str | Path | None = None, progress: Callable[[str
     archive_bytes = WINDOWS_LLAMA_SERVER_ASSETS[variant][2]
     if variant == "cuda":
         archive_bytes += WINDOWS_LLAMA_CUDART_ASSET[2]
-    model_path = root_path / "models" / EMBEDDING_MODEL
+    model_path = configured_models_dir(default_root=root_path) / EMBEDDING_MODEL
     model_bytes = 0 if model_path.is_file() and model_path.stat().st_size >= MIN_EMBEDDING_BYTES else EXPECTED_EMBEDDING_BYTES
     required = archive_bytes * 3 + model_bytes
     free = _get_free_disk_bytes(root_path)
@@ -639,8 +648,9 @@ def install_llama_server(root: str | Path | None = None, progress: Callable[[str
     valid, message = _check_binary_version(binary)
     if not valid:
         raise RuntimeError(message)
-    selection_path = _write_llama_runtime_selection(root_path, gpu, variant)
-    _log_setup_check(root_path / "logs" / "setup.log", "llama_server", "pass", message, f"installed pinned llama.cpp b12644 {variant}; selection saved to {selection_path}")
+    selected_log = setup_log_path(root)
+    selection_path = _write_llama_runtime_selection(root_path, gpu, variant, selected_log)
+    _log_setup_check(selected_log, "llama_server", "pass", message, f"installed pinned llama.cpp b12644 {variant}; selection saved to {selection_path}")
     return binary
 
 
@@ -693,7 +703,7 @@ def install_llama_swap(root: str | Path | None = None, progress: Callable[[str],
         root_path / "config" / "llama-swap.yaml",
         runtime_backend=str(selection["variant"]),
     )
-    _log_setup_check(root_path / "logs" / "setup.log", "llama_swap", "pass", f"Generated {config_path} with the selected {selection['variant']} llama.cpp backend.", "installed pinned llama-swap v272")
+    _log_setup_check(setup_log_path(root), "llama_swap", "pass", f"Generated {config_path} with the selected {selection['variant']} llama.cpp backend.", "installed pinned llama-swap v272")
     return executable
 
 

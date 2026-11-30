@@ -1,6 +1,7 @@
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 from framework.config import load_config
 from framework.llama_swap import render_swap_config, write_swap_config
@@ -8,12 +9,13 @@ from framework.llama_swap import render_swap_config, write_swap_config
 
 class LlamaSwapConfigTests(unittest.TestCase):
     def test_local_roster_generates_context_gpu_and_group_settings(self):
-        config = load_config(Path(__file__).parents[1] / "framework" / "config")
-        rendered = render_swap_config(config, r"C:\Local App\bin\llama-server.exe")
+        with patch.dict("os.environ", {"CYBER_AGENT_MODELS_DIR": "/var/lib/project-leon/models"}):
+            config = load_config(Path(__file__).parents[1] / "framework" / "config")
+        rendered = render_swap_config(config, "/usr/local/bin/llama-server")
         models = rendered["models"]
         groups = rendered["routing"]["router"]["settings"]["groups"]
 
-        self.assertIn("--model \"C:/Users/user/models/Qwen3-1.7B-Q4_K_M.gguf\"", models["leon-qwen3-1.7b"]["cmd"])
+        self.assertIn("\"/usr/local/bin/llama-server\" --model \"/var/lib/project-leon/models/Qwen3-1.7B-Q4_K_M.gguf\"", models["leon-qwen3-1.7b"]["cmd"])
         self.assertIn("-c 8192 -ngl 99", models["leon-whiterabbitneo-7b"]["cmd"])
         self.assertEqual(models["leon-qwen3-1.7b"]["ttl"], 0)
         self.assertEqual(

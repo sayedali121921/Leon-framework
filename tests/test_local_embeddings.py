@@ -1,7 +1,9 @@
 import unittest
+import tempfile
+from pathlib import Path
 from unittest.mock import patch
 
-from framework.adapters.local_embeddings import ExplicitHashEmbedding, NomicGGUFEmbedding
+from framework.adapters.local_embeddings import ExplicitHashEmbedding, NomicGGUFEmbedding, resolve_model_path
 
 
 class FakeModel:
@@ -14,6 +16,16 @@ class FakeModel:
 
 
 class LocalEmbeddingTests(unittest.TestCase):
+    def test_embedding_discovery_uses_platform_models_directory(self):
+        with tempfile.TemporaryDirectory() as directory:
+            model_dir = Path(directory) / "models"
+            model_dir.mkdir()
+            expected = model_dir / "nomic-embed-text-v1.5.Q4_K_M.gguf"
+            expected.touch()
+            with patch.dict("os.environ", {}, clear=True), \
+                    patch("framework.adapters.local_embeddings.models_dir", return_value=model_dir):
+                self.assertEqual(resolve_model_path(), expected.resolve())
+
     def test_explicit_hash_embedding_is_stable_and_normalized(self):
         embedding = ExplicitHashEmbedding()
         first = embedding.embed_documents(["same words for a document"])[0]
