@@ -1,5 +1,5 @@
-from .base_agent import Agent
+from .base_agent import RoleAgent
 
 
-class LogAnalystAgent(Agent):
+class LogAnalystAgent(RoleAgent):
     """Specialist marker for security log analysis."""

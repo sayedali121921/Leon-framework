@@ -40,9 +40,9 @@ class DeterministicVerifierTests(unittest.TestCase):
         worker.start()
         try:
             verifier = DeterministicVerifier()
-            port = verifier.port_open("127.0.0.1", server.server_port)
-            status = verifier.http_status(f"http://127.0.0.1:{server.server_port}/", 202)
-            flag = verifier.flag_format("flag{known_value}", r"flag\{[^{}]+\}")
+            port = verifier.verify_port_is_open("127.0.0.1", server.server_port)
+            status = verifier.verify_http_status(f"http://127.0.0.1:{server.server_port}/", 202)
+            flag = verifier.verify_flag_format("flag{known_value}", r"flag\{[^{}]+\}")
         finally:
             server.shutdown()
             worker.join(timeout=2)

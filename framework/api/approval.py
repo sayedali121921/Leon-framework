@@ -80,7 +80,7 @@ class ApprovalGate:
         self.publish(task_id, f"approval_{decision}d" if decision == "approve" else "approval_rejected", result)
         return result
 
-    def pending(self) -> dict[str, dict[str, Any]]:
+    def list_pending_approvals(self) -> dict[str, dict[str, Any]]:
         with self._lock:
             return {
                 task_id: {key: value for key, value in detail.items() if key not in {"event", "decision"}}

@@ -13,7 +13,7 @@ import difflib
 
 from framework.orchestrator.grammar import schema_to_gbnf
 from framework.orchestrator.router import ROUTE_SCHEMA
-from framework.orchestrator.planner import Orchestrator
+from framework.orchestrator.orchestrator import Orchestrator
 from framework.prompts import (AGENT_SCHEMAS, MAX_TASK_CHARS, MAX_STATE_CHARS,
                                MAX_CHUNK_CHARS, output_format_from_schema,
                                prompt_template_names, render_prompt)

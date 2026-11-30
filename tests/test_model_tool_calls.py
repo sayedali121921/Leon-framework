@@ -6,7 +6,7 @@ from typing import Any
 from unittest.mock import patch
 
 from framework.adapters import ModelBackend, PythonFallbackSandbox
-from framework.agents import make_role_agent
+from framework.agents import create_role_agent
 from framework.agents.base_agent import TOOL_DEFINITIONS
 from framework.tools import ToolDispatcher
 from framework.orchestrator import EventLogger, TaskStateStore, Watchdog
@@ -34,7 +34,7 @@ class ModelToolCallTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             logger = EventLogger(Path(directory) / "events.db")
             dispatcher = ToolDispatcher(PythonFallbackSandbox())
-            agent = make_role_agent(
+            agent = create_role_agent(
                 "recon", backend, allowed_tools=("parse_nmap",),
                 sandbox=PythonFallbackSandbox(),
                 tool_dispatcher=dispatcher, logger=logger,
@@ -42,8 +42,8 @@ class ModelToolCallTests(unittest.TestCase):
             parser_result = {"parser": "python", "host_count": 1, "hosts": [{"address": "10.0.0.7", "status": "up", "ports": [{"port": 443, "service": "https"}]}]}
             with patch.object(dispatcher, "invoke", return_value=parser_result):
                 result = agent.run("summarize this scan", task_id="tool-task")
-            events = logger.recent(task_id="tool-task")
-            state = TaskStateStore(Path(directory) / "events.db").recent("tool-task")
+            events = logger.list_recent_events(task_id="tool-task")
+            state = TaskStateStore(Path(directory) / "events.db").list_recent_task_state_events("tool-task")
 
         self.assertEqual(result["status"], "ok")
         self.assertEqual(result["response"], "443/tcp is open")
@@ -57,7 +57,7 @@ class ModelToolCallTests(unittest.TestCase):
 
     def test_duplicate_identical_tool_requests_are_blocked(self) -> None:
         dispatcher = ToolDispatcher(PythonFallbackSandbox())
-        agent = make_role_agent(
+        agent = create_role_agent(
             "recon", ToolCallingBackend(), allowed_tools=("parse_nmap",),
             sandbox=PythonFallbackSandbox(), tool_dispatcher=dispatcher,
         )
@@ -70,7 +70,7 @@ class ModelToolCallTests(unittest.TestCase):
 
     def test_deterministic_tool_result_verifier_rejects_invalid_counts(self) -> None:
         with self.assertRaisesRegex(ValueError, "invalid result shape"):
-            ToolDispatcher._verify_result("parse_pcap", {"packet_count": -1, "captured_bytes": 3})
+            ToolDispatcher._verify_parser_result("parse_pcap", {"packet_count": -1, "captured_bytes": 3})
 
     def test_tool_timeout_is_selected_from_per_tool_policy(self) -> None:
         class CapturingSandbox:
@@ -105,7 +105,7 @@ class ModelToolCallTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             logger = EventLogger(Path(directory) / "events.db")
             dispatcher = ToolDispatcher(PythonFallbackSandbox())
-            agent = make_role_agent(
+            agent = create_role_agent(
                 "recon", ModelBackendForTest(), allowed_tools=("parse_nmap",),
                 sandbox=PythonFallbackSandbox(), tool_dispatcher=dispatcher, logger=logger,
             )
@@ -135,7 +135,7 @@ class ModelToolCallTests(unittest.TestCase):
 
         backend = PlainBackend()
         dispatcher = ToolDispatcher(PythonFallbackSandbox())
-        agent = make_role_agent(
+        agent = create_role_agent(
             "recon", backend, allowed_tools=("parse_nmap",),
             sandbox=PythonFallbackSandbox(), tool_dispatcher=dispatcher,
         )
@@ -161,7 +161,7 @@ class ModelToolCallTests(unittest.TestCase):
             logger = EventLogger(Path(directory) / "events.db")
             sandbox = PythonFallbackSandbox()
             dispatcher = ToolDispatcher(sandbox, command_allowlist={"parse_nmap": ("xml",)})
-            agent = make_role_agent(
+            agent = create_role_agent(
                 "recon", ProposingBackend(), allowed_tools=("parse_nmap",),
                 sandbox=sandbox, tool_dispatcher=dispatcher, logger=logger,
             )
@@ -175,7 +175,7 @@ class ModelToolCallTests(unittest.TestCase):
 
     def test_idempotent_command_retries_after_failure(self):
         dispatcher = ToolDispatcher(PythonFallbackSandbox())
-        agent = make_role_agent(
+        agent = create_role_agent(
             "recon", ModelBackendForTest(), allowed_tools=("parse_nmap",),
             sandbox=PythonFallbackSandbox(), tool_dispatcher=dispatcher,
         )
@@ -189,7 +189,7 @@ class ModelToolCallTests(unittest.TestCase):
 
     def test_non_idempotent_command_failure_is_not_retried(self):
         dispatcher = ToolDispatcher(PythonFallbackSandbox())
-        agent = make_role_agent(
+        agent = create_role_agent(
             "recon", ModelBackendForTest(), allowed_tools=("parse_nmap",),
             sandbox=PythonFallbackSandbox(), tool_dispatcher=dispatcher,
         )

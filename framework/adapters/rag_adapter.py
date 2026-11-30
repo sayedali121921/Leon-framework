@@ -15,7 +15,7 @@ class RAGError(RuntimeError):
     """A local vector-store or snapshot metadata error."""
 
 
-def _relevant_documents(query: str, documents: list[str]) -> list[str]:
+def _select_relevant_documents(query: str, documents: list[str]) -> list[str]:
     terms = {term.strip(".,:;()[]{}") for term in query.casefold().split() if len(term) >= 3}
     if not terms:
         return []
@@ -132,7 +132,7 @@ class ChromaRAG(RAGSource):
             documents = results.get("documents", [[]])[0]
         except Exception as exc:
             raise RAGError(f"local Chroma query failed: {exc}") from exc
-        return _relevant_documents(text, [str(document) for document in documents if document is not None])
+        return _select_relevant_documents(text, [str(document) for document in documents if document is not None])
 
     def snapshot_info(self) -> dict[str, object]:
         manifest = self._active_manifest

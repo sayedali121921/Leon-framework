@@ -6,7 +6,7 @@ import hashlib
 import json
 from typing import Any
 
-from .memory import TaskStateStore
+from .task_state import TaskStateStore
 
 
 class WatchdogBlocked(RuntimeError):

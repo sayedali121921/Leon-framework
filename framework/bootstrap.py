@@ -3,12 +3,11 @@
 from __future__ import annotations
 
 from collections.abc import Callable
-import hashlib
 from pathlib import Path
 
-from framework.adapters import ChromaRAG, LlamaServerBackend, ModelBackend, ModelBackendError, RAGError, RAGSource, ScopedRAG, UnavailableRAG, make_sandbox
+from framework.adapters import ChromaRAG, LlamaServerBackend, ModelBackend, RAGError, RAGSource, ScopedRAG, UnavailableRAG, create_tool_sandbox
 from framework.agents import (
-    Agent,
+    RoleAgent,
 )
 from framework.agents.base_agent import ROLE_PROMPTS
 from framework.config import AppConfig
@@ -26,11 +25,11 @@ def build_orchestrator(
     """Create all configured agents, strictly from config plus injected adapters."""
     config.validate()
     if model_factory is None:
-        _verify_model_pins(config)
         models = {
             alias: LlamaServerBackend(
                 config.llama_server_url, model_name, str(config.data_dir / "grammars"),
                 num_ctx=config.model_contexts.get(alias, 8192),
+                model_path=config.model_paths.get(alias), model_sha256=config.model_hashes.get(alias),
             )
             for alias, model_name in config.models.items()
         }
@@ -46,7 +45,7 @@ def build_orchestrator(
                 hash_fallback=lambda collection=source.collection, path=source.path: ChromaRAG(collection, path, explicit_hash=True),
                 nomic_fallback=lambda collection=source.collection, path=source.path: ChromaRAG(collection, path),
             )
-    sandbox = make_sandbox(config.sandbox, logger)
+    sandbox = create_tool_sandbox(config.sandbox, logger)
     input_root = config.data_dir / "inputs"
     input_root.mkdir(parents=True, exist_ok=True)
     dispatcher = ToolDispatcher(sandbox, input_root, config.tool_timeouts, config.command_allowlist)
@@ -73,7 +72,7 @@ def build_orchestrator(
             next(iter(scoped_sources.values())) if len(scoped_sources) == 1
             else ScopedRAG(scoped_sources) if scoped_sources else None
         )
-        orchestrator.register(Agent(
+        orchestrator.register_agent(RoleAgent(
             name=name,
             role_prompt=role_prompt,
             model=models[agent_config.model],
@@ -91,7 +90,7 @@ def build_orchestrator(
         ))
     # The general fallback is an implementation invariant, not a user-routed specialist.
     if "general" not in orchestrator.agents:
-        orchestrator.register(Agent(
+        orchestrator.register_agent(RoleAgent(
             name="general",
             role_prompt=ROLE_PROMPTS["general"],
             model=models["general"],
@@ -101,22 +100,3 @@ def build_orchestrator(
             watchdog=watchdog,
         ))
     return orchestrator
-
-
-def _verify_model_pins(config: AppConfig) -> None:
-    """Refuse inference startup when a GGUF is missing or differs from its pin."""
-    if not config.model_paths or set(config.model_paths) != set(config.models):
-        raise ModelBackendError("Every llama-server model needs an explicit local GGUF path and SHA256 in local.yaml.")
-    checked: dict[Path, str] = {}
-    for alias, path in config.model_paths.items():
-        if not path.is_file():
-            raise ModelBackendError(f"Model file for {alias} is missing: {path}")
-        if path not in checked:
-            digest = hashlib.sha256()
-            with path.open("rb") as model_file:
-                for block in iter(lambda: model_file.read(1024 * 1024), b""):
-                    digest.update(block)
-            checked[path] = digest.hexdigest()
-        expected = config.model_hashes.get(alias, "").casefold()
-        if checked[path].casefold() != expected:
-            raise ModelBackendError(f"Model file integrity check failed for {alias}: expected SHA256 {expected}, got {checked[path]}.")

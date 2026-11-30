@@ -119,7 +119,7 @@ class NativeRlimitSandbox(ToolSandbox):
         return str(output)
 
 
-def make_sandbox(backend: str, logger: EventLogger | None = None) -> ToolSandbox:
+def create_tool_sandbox(backend: str, logger: EventLogger | None = None) -> ToolSandbox:
     if backend == "python_fallback":
         return PythonFallbackSandbox(logger)
     if backend == "native_rlimit":

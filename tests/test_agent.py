@@ -3,7 +3,7 @@ import unittest
 from pathlib import Path
 
 from framework.adapters import InMemoryRAG, StaticBackend
-from framework.agents import make_role_agent
+from framework.agents import create_role_agent
 from framework.agents.base_agent import count_rag_tokens, truncate_rag_chunk
 from framework.orchestrator import EventLogger
 
@@ -12,7 +12,7 @@ class AgentTests(unittest.TestCase):
     def test_includes_snapshot_metadata_and_writes_audit_event(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             logger = EventLogger(Path(directory) / "events.db")
-            agent = make_role_agent(
+            agent = create_role_agent(
                 "threat_intel",
                 StaticBackend("contextualized"),
                 rag=InMemoryRAG(["ATT&CK technique data"], version="mitre-2026.1"),
@@ -22,7 +22,7 @@ class AgentTests(unittest.TestCase):
 
             self.assertEqual(result["status"], "ok")
             self.assertEqual(result["rag_snapshot"]["version"], "mitre-2026.1")
-            event = logger.recent(task_id="task-7")[0]
+            event = logger.list_recent_events(task_id="task-7")[0]
             self.assertEqual(event.component, "agent:threat_intel")
             self.assertEqual(event.detail["response"], "contextualized")
 
@@ -35,9 +35,9 @@ class AgentTests(unittest.TestCase):
                 return super().query(text, k)
 
         rag = CountingRAG(["technique " + ("evidence " * 2_000)])
-        agent = make_role_agent("threat_intel", StaticBackend("answer"), rag=rag)
-        first, hit_first = agent._retrieve("technique")
-        second, hit_second = agent._retrieve("technique")
+        agent = create_role_agent("threat_intel", StaticBackend("answer"), rag=rag)
+        first, hit_first = agent._retrieve_rag_documents("technique")
+        second, hit_second = agent._retrieve_rag_documents("technique")
 
         self.assertFalse(hit_first)
         self.assertTrue(hit_second)

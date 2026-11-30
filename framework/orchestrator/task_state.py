@@ -124,7 +124,7 @@ class TaskStore:
             if cursor.rowcount != 1:
                 raise KeyError(task_id)
 
-    def get(self, task_id: str) -> dict[str, Any]:
+    def get_task(self, task_id: str) -> dict[str, Any]:
         with closing(sqlite3.connect(self.database_path)) as connection:
             row = connection.execute("SELECT task_id, created_at, updated_at, status, result_json, request_json FROM tasks WHERE task_id = ?", (task_id,)).fetchone()
         if row is None:
@@ -135,7 +135,7 @@ class TaskStore:
             "request": json.loads(row[5]) if row[5] else None,
         }
 
-    def list(self, limit: int = 100, target: str | None = None) -> list[dict[str, Any]]:
+    def list_tasks(self, limit: int = 100, target: str | None = None) -> list[dict[str, Any]]:
         """Return newest task summaries, optionally scoped to one exact target."""
         if not 1 <= limit <= 1000:
             raise ValueError("limit must be between 1 and 1000")
@@ -148,9 +148,9 @@ class TaskStore:
         values += (limit,)
         with closing(sqlite3.connect(self.database_path)) as connection:
             ids = [row[0] for row in connection.execute(query, values).fetchall()]
-        return [self.get(task_id) for task_id in ids]
+        return [self.get_task(task_id) for task_id in ids]
 
-    def recoverable(self) -> list[dict[str, Any]]:
+    def list_recoverable_tasks(self) -> list[dict[str, Any]]:
         """Return unfinished requests so an API process can resume them at startup."""
         with closing(sqlite3.connect(self.database_path)) as connection:
             rows = connection.execute(
@@ -233,10 +233,10 @@ class TaskStateStore:
             "metadata": json.loads(encoded_metadata),
         }
         if event_type != "compaction_summary":
-            self.compact_events_if_due(task_id)
+            self.compact_task_event_history_if_due(task_id)
         return event
 
-    def compact_events_if_due(self, task_id: str) -> bool:
+    def compact_task_event_history_if_due(self, task_id: str) -> bool:
         """Summarize a configured batch of raw events and persist the structured result."""
         if self.compactor is None:
             return False
@@ -331,7 +331,7 @@ class TaskStateStore:
             for row in rows
         ]
 
-    def failure_report(self, task_id: str | None = None, since: str | None = None, example_limit: int = 20) -> dict[str, Any]:
+    def build_failure_report(self, task_id: str | None = None, since: str | None = None, example_limit: int = 20) -> dict[str, Any]:
         """Summarize classified failures for one task or across stored task history."""
         if not 1 <= example_limit <= 200:
             raise ValueError("example_limit must be between 1 and 200")
@@ -376,7 +376,7 @@ class TaskStateStore:
             "examples": examples,
         }
 
-    def append(self, task_id: str, kind: str, detail: dict[str, Any]) -> dict[str, Any]:
+    def append_task_state_event(self, task_id: str, kind: str, detail: dict[str, Any]) -> dict[str, Any]:
         if not task_id or not kind:
             raise ValueError("task_id and kind are required")
         from datetime import UTC, datetime
@@ -394,10 +394,10 @@ class TaskStateStore:
                 (event["event_id"], task_id, event["timestamp"], kind, json.dumps(detail, sort_keys=True)),
             )
         if kind != "compaction":
-            self.compact_if_due(task_id)
+            self.compact_task_state_if_due(task_id)
         return event
 
-    def recent(self, task_id: str, limit: int = 100) -> list[dict[str, Any]]:
+    def list_recent_task_state_events(self, task_id: str, limit: int = 100) -> list[dict[str, Any]]:
         if not task_id or not 1 <= limit <= 10_000:
             raise ValueError("task_id is required and limit must be between 1 and 10000")
         with closing(sqlite3.connect(self.database_path)) as connection:
@@ -410,7 +410,7 @@ class TaskStateStore:
             for row in reversed(rows)
         ]
 
-    def count_kind(self, task_id: str, kind: str) -> int:
+    def count_task_state_events_by_kind(self, task_id: str, kind: str) -> int:
         with closing(sqlite3.connect(self.database_path)) as connection:
             row = connection.execute(
                 "SELECT COUNT(*) FROM task_state WHERE task_id = ? AND kind = ?", (task_id, kind)
@@ -434,10 +434,10 @@ class TaskStateStore:
                 "INSERT INTO task_state(event_id, task_id, timestamp, kind, detail_json) VALUES (?, ?, ?, 'agent_started', ?)",
                 (str(uuid.uuid4()), task_id, timestamp, json.dumps(detail, sort_keys=True)),
             )
-        self.compact_if_due(task_id)
+        self.compact_task_state_if_due(task_id)
         return int(count) + 1
 
-    def compact_if_due(self, task_id: str) -> bool:
+    def compact_task_state_if_due(self, task_id: str) -> bool:
         """Fold each 12 new events into a bounded deterministic state snapshot."""
         with self._lock, closing(sqlite3.connect(self.database_path)) as connection, connection:
             previous = connection.execute(
@@ -480,9 +480,9 @@ class TaskStateStore:
             )
             return True
 
-    def summary(self, task_id: str, max_events: int = STATE_SUMMARY_EVENTS) -> str:
+    def render_task_state_summary(self, task_id: str, max_events: int = STATE_SUMMARY_EVENTS) -> str:
         """Render recent structured facts as bounded, explicitly untrusted context."""
-        events = self.recent(task_id, limit=max_events)
+        events = self.list_recent_task_state_events(task_id, limit=max_events)
         if not events:
             return ""
         compact = []

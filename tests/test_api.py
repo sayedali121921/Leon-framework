@@ -11,8 +11,8 @@ from fastapi.testclient import TestClient
 from framework.adapters import StaticBackend
 from framework.api import create_app
 from framework.orchestrator import EventLogger, Orchestrator, TaskStore
-from framework.agents import make_role_agent
-from framework.interface.client import InterfaceClient
+from framework.agents import create_role_agent
+from framework.interface.api_client import APIClient
 from framework.interface.cli import agentctl
 from framework.interface.connection import APIConnection
 
@@ -29,7 +29,7 @@ class ApiRecoveryTests(unittest.TestCase):
                 "agents": None, "tools": None,
             })
             orchestrator = Orchestrator(logger=logger, router_model=StaticBackend('{"ready":true}'))
-            orchestrator.register(make_role_agent("general", StaticBackend("resumed")))
+            orchestrator.register_agent(create_role_agent("general", StaticBackend("resumed")))
             app = create_app(orchestrator, task_store, expected_token="test-token")
 
             with TestClient(app) as client:
@@ -144,7 +144,7 @@ class ApiInterfaceTests(unittest.TestCase):
 
             app, _ = self.make_stub_app(Path(directory), runner)
 
-            class TestInterfaceClient(InterfaceClient):
+            class TestInterfaceClient(APIClient):
                 def __init__(self, transport):
                     self.connection = APIConnection("http://testserver", "test-token")
                     self._http = transport
@@ -156,13 +156,13 @@ class ApiInterfaceTests(unittest.TestCase):
             with TestClient(app) as transport:
                 submitter = TestInterfaceClient(transport)
                 approver = TestInterfaceClient(transport)
-                created = submitter.submit("Review", "lab.local")
+                created = submitter.submit_task("Review", "lab.local")
                 task_id = created["task_id"]
 
                 deadline = time.monotonic() + 2
                 pending = None
                 while time.monotonic() < deadline:
-                    status = approver.status()
+                    status = approver.get_backend_status()
                     pending = next((task for task in status["running_tasks"] if task["task_id"] == task_id), None)
                     if pending and pending["status"] == "pending_approval":
                         break
@@ -171,7 +171,7 @@ class ApiInterfaceTests(unittest.TestCase):
                 self.assertIsNotNone(pending)
                 self.assertEqual(pending["approval"]["risk"], "high")
                 self.assertFalse(progressed.is_set())
-                with patch("framework.interface.cli._client", return_value=approver):
+                with patch("framework.interface.cli._create_interface_client", return_value=approver):
                     approval = CliRunner().invoke(agentctl, ["approve", task_id])
                 self.assertEqual(approval.exit_code, 0, approval.output)
                 self.assertIn(f"Task approved: {task_id}", approval.output)
@@ -181,7 +181,7 @@ class ApiInterfaceTests(unittest.TestCase):
                     time.sleep(0.01)
 
                 self.assertTrue(progressed.is_set())
-                self.assertEqual(submitter.task(task_id)["result"]["response"], "continued")
+                self.assertEqual(submitter.get_task_record(task_id)["result"]["response"], "continued")
 
     def test_rejecting_checkpoint_stops_runner(self):
         with tempfile.TemporaryDirectory() as directory:

@@ -1,6 +1,6 @@
-from .base_agent import Agent
+from .base_agent import RoleAgent
 
 
-class ReportWriterAgent(Agent):
+class ReportWriterAgent(RoleAgent):
     """Specialist marker for transforming findings into reports."""
 

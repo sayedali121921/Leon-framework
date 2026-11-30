@@ -1,5 +1,5 @@
-from .base_agent import Agent
+from .base_agent import RoleAgent
 
 
-class ReconAgent(Agent):
+class ReconAgent(RoleAgent):
     """Specialist marker for authorized lab and CTF reconnaissance analysis."""

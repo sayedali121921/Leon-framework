@@ -31,7 +31,7 @@ class SlidingWindowRateLimiter:
         self._next_cleanup = 0.0
         self._lock = threading.Lock()
 
-    def allow(self, client: str) -> bool:
+    def allow_request(self, client: str) -> bool:
         now = monotonic()
         cutoff = now - self.window_seconds
         with self._lock:
@@ -58,7 +58,7 @@ class SlidingWindowRateLimiter:
             return True
 
 
-def _safe_target(target: str) -> str:
+def _validate_target_scope(target: str) -> str:
     value = target.strip()
     if not value or len(value) > 2048:
         raise ValueError("target/scope is required and must be at most 2048 characters")
@@ -67,7 +67,7 @@ def _safe_target(target: str) -> str:
     return value
 
 
-def _plain_message(event: Mapping[str, Any]) -> str:
+def format_task_activity_message(event: Mapping[str, Any]) -> str:
     detail = event.get("detail") if isinstance(event.get("detail"), Mapping) else {}
     explicit = detail.get("message")
     if isinstance(explicit, str) and explicit:
@@ -135,7 +135,7 @@ def create_app(
         @field_validator("target")
         @classmethod
         def validate_target(cls, value: str) -> str:
-            return _safe_target(value)
+            return _validate_target_scope(value)
 
         @field_validator("preset")
         @classmethod
@@ -153,7 +153,7 @@ def create_app(
     event_lock = threading.Lock()
 
     def publish(task_id: str, event_type: str, raw: dict[str, Any], message: str | None = None) -> None:
-        detail = {"event": event_type, "message": message or _plain_message({"detail": {"event": event_type}}), **raw}
+        detail = {"event": event_type, "message": message or format_task_activity_message({"detail": {"event": event_type}}), **raw}
         logger = getattr(orchestrator, "logger", None)
         if logger:
             logger.log("interface", "ok", detail, task_id=task_id)
@@ -172,7 +172,7 @@ def create_app(
         @app.middleware("http")
         async def apply_rate_limit(request: Request, call_next):
             client = request.client.host if request.client else "unknown"
-            if not limiter.allow(client):
+            if not limiter.allow_request(client):
                 return JSONResponse(status_code=429, content={"detail": "rate limit exceeded"})
             return await call_next(request)
 
@@ -184,14 +184,14 @@ def create_app(
         prompt = f"Target/scope: {request['target']}\nPreset: {request.get('preset') or 'general'}\n\nTask: {request['task']}"
         disable_tools = request.get("safe_mode", True)
         if request.get("pipeline"):
-            steps = orchestrator.pipeline(prompt, configured_pipelines[request["pipeline"]], task_id, disable_tools)
+            steps = orchestrator.run_pipeline(prompt, configured_pipelines[request["pipeline"]], task_id, disable_tools)
             return {**steps[-1], "pipeline": request["pipeline"], "steps": steps}
         if request.get("agents"):
-            steps = orchestrator.parallel(prompt, request["agents"], task_id, disable_tools)
+            steps = orchestrator.dispatch_parallel(prompt, request["agents"], task_id, disable_tools)
             return {**steps[-1], "parallel_agents": request["agents"], "steps": steps}
         if request.get("agent"):
-            return orchestrator.dispatch(prompt, request["agent"], task_id, request.get("tools"), disable_tools)
-        return orchestrator.dispatch_auto(prompt, task_id, disable_tools)
+            return orchestrator.dispatch_task(prompt, request["agent"], task_id, request.get("tools"), disable_tools)
+        return orchestrator.dispatch_routed_task(prompt, task_id, disable_tools)
 
     runner = task_runner or default_runner
 
@@ -228,8 +228,8 @@ def create_app(
     @asynccontextmanager
     async def lifespan(_app):
         if task_runner is None:
-            await asyncio.to_thread(orchestrator.prewarm_resident)
-        for record in task_store.recoverable():
+            await asyncio.to_thread(orchestrator.prewarm_router_model)
+        for record in task_store.list_recoverable_tasks():
             if record["status"] == "running":
                 task_store.update(record["task_id"], "queued")
             try:
@@ -297,7 +297,7 @@ def create_app(
     @app.get("/task/{task_id}/status")
     def task_status(task_id: str, _: None = Depends(verify_token)) -> dict[str, Any]:
         try:
-            record = task_store.get(task_id)
+            record = task_store.get_task(task_id)
         except KeyError:
             raise HTTPException(status_code=404, detail="task not found") from None
         return {key: record[key] for key in ("task_id", "created_at", "updated_at", "status")}
@@ -305,7 +305,7 @@ def create_app(
     @app.get("/task/{task_id}")
     def task_result(task_id: str, _: None = Depends(verify_token)) -> dict[str, Any]:
         try:
-            return task_store.get(task_id)
+            return task_store.get_task(task_id)
         except KeyError:
             raise HTTPException(status_code=404, detail="task not found") from None
 
@@ -330,7 +330,7 @@ def create_app(
     @app.get("/status")
     def status(_: None = Depends(verify_token)) -> dict[str, Any]:
         try:
-            loaded_models = orchestrator.loaded_models()
+            loaded_models = orchestrator.get_loaded_models()
         except Exception:
             loaded_models = [{"status": "unavailable"}]
         try:
@@ -339,10 +339,10 @@ def create_app(
             resources = asdict(read_resource_usage())
         except Exception:
             resources = {"ram_used_gb": None, "ram_total_gb": None, "vram_used_gb": None, "vram_total_gb": None, "gpu_name": None}
-        active = orchestrator.runtime_status() if hasattr(orchestrator, "runtime_status") else {"active_tasks": []}
+        active = orchestrator.get_runtime_status() if hasattr(orchestrator, "get_runtime_status") else {"active_tasks": []}
         running = []
         now = datetime.now(UTC)
-        for record in task_store.list(limit=1000):
+        for record in task_store.list_tasks(limit=1000):
             if record["status"] not in {"queued", "running", "pending_approval"}:
                 continue
             created = datetime.fromisoformat(record["created_at"])
@@ -350,7 +350,7 @@ def create_app(
                 "task_id": record["task_id"], "status": record["status"],
                 "elapsed_seconds": max(0.0, (now - created).total_seconds()),
                 "target": (record.get("request") or {}).get("target"),
-                "approval": approval_gate.pending().get(record["task_id"]),
+                "approval": approval_gate.list_pending_approvals().get(record["task_id"]),
             })
         active_tasks = active.get("active_tasks", [])
         return {
@@ -370,7 +370,7 @@ def create_app(
         if not 1 <= last <= 1000:
             raise HTTPException(status_code=422, detail="last must be between 1 and 1000")
         result = []
-        for record in task_store.list(last, target):
+        for record in task_store.list_tasks(last, target):
             request_data = record.get("request") or {}
             started = datetime.fromisoformat(record["created_at"])
             ended = datetime.fromisoformat(record["updated_at"])
@@ -386,17 +386,17 @@ def create_app(
     @app.get("/history/{task_id}/logs")
     def task_logs(task_id: str, _: None = Depends(verify_token)) -> dict[str, Any]:
         try:
-            task_store.get(task_id)
+            task_store.get_task(task_id)
         except KeyError:
             raise HTTPException(status_code=404, detail="task not found") from None
         logger = getattr(orchestrator, "logger", None)
         if logger:
-            events = logger.export(limit=10_000, task_id=task_id)
+            events = logger.export_events(limit=10_000, task_id=task_id)
         else:
             with event_lock:
                 events = [event for event in fallback_events if event.get("task_id") == task_id]
         return {"task_id": task_id, "events": [
-            {**event, "message": _plain_message(event), "raw": event}
+            {**event, "message": format_task_activity_message(event), "raw": event}
             for event in events
         ]}
 
@@ -412,7 +412,7 @@ def create_app(
         try:
             while True:
                 if logger:
-                    events = logger.export(limit=250, task_id=task_id)
+                    events = logger.export_events(limit=250, task_id=task_id)
                 else:
                     with event_lock:
                         events = [event for event in fallback_events if task_id is None or event.get("task_id") == task_id]
@@ -427,7 +427,7 @@ def create_app(
                     await websocket.send_json({
                         "task_id": event.get("task_id"), "timestamp": event.get("timestamp"),
                         "type": event.get("detail", {}).get("event", event.get("component")),
-                        "message": _plain_message(event), "raw": event,
+                        "message": format_task_activity_message(event), "raw": event,
                     })
                 await asyncio.sleep(0.25)
         except WebSocketDisconnect:

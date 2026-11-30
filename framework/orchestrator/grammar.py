@@ -9,7 +9,7 @@ from pathlib import Path
 from typing import Any
 
 
-_PRIMITIVES = {
+JSON_SCHEMA_PRIMITIVE_GBNF_RULES = {
     "string": '"\\"" ( [^"\\\\] | "\\\\" ( ["\\\\/bfnrt] | "u" [0-9a-fA-F]{4} ) )* "\\""',
     "number": "-? (0 | [1-9] [0-9]*) (\\. [0-9]+)? ([eE] [+-]? [0-9]+)?",
     "integer": "-? (0 | [1-9] [0-9]*)",
@@ -21,7 +21,7 @@ _PRIMITIVES = {
 def schema_to_gbnf(schema: dict[str, Any]) -> str:
     """Convert the JSON Schema subset used by Leon responses into valid GBNF."""
     rules: list[str] = []
-    def build(node: dict[str, Any]) -> str:
+    def build_grammar_rule(node: dict[str, Any]) -> str:
         kind = node.get("type")
         if "enum" in node:
             values = node["enum"]
@@ -32,10 +32,10 @@ def schema_to_gbnf(schema: dict[str, Any]) -> str:
             return '("0" ("." [0-9]+)? | "1" ("." "0"+)? )'
         if kind == "number" and ({"minimum", "maximum"} & set(node)):
             raise ValueError("unsupported numeric bounds for GBNF generation")
-        if kind in _PRIMITIVES:
-            return _PRIMITIVES[kind]
+        if kind in JSON_SCHEMA_PRIMITIVE_GBNF_RULES:
+            return JSON_SCHEMA_PRIMITIVE_GBNF_RULES[kind]
         if kind == "array":
-            item = build(node.get("items", {}))
+            item = build_grammar_rule(node.get("items", {}))
             return f'"[" ws ({item} (ws "," ws {item})*)? ws "]"'
         if kind == "object":
             properties = node.get("properties", {})
@@ -44,11 +44,11 @@ def schema_to_gbnf(schema: dict[str, Any]) -> str:
                 raise ValueError("GBNF object schemas must require every declared property")
             if node.get("additionalProperties", False) is not False:
                 raise ValueError("GBNF object schemas must disable additional properties")
-            fields = [f'{json.dumps(key, ensure_ascii=False)} ws ":" ws {build(value)}' for key, value in properties.items()]
+            fields = [f'{json.dumps(key, ensure_ascii=False)} ws ":" ws {build_grammar_rule(value)}' for key, value in properties.items()]
             return '"{" ws ' + ' ws "," ws '.join(fields) + ' ws "}"'
         raise ValueError(f"unsupported JSON Schema type for GBNF: {kind!r}")
 
-    value = build(schema)
+    value = build_grammar_rule(schema)
     rules.append(f"root ::= ws {value} ws")
     rules.append('ws ::= [ \\t\\n\\r]*')
     return "\n".join(rules) + "\n"

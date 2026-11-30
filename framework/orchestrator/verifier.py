@@ -10,7 +10,7 @@ from typing import Any
 from urllib.error import HTTPError, URLError
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 
-from .memory import TaskStateStore
+from .task_state import TaskStateStore
 
 
 @dataclass(frozen=True)
@@ -43,13 +43,13 @@ class DeterministicVerifier:
     ) -> VerificationResult:
         """Ignore the model's claim and return the result of the requested real check."""
         if check == "port_open":
-            result = self.port_open(parameters["host"], parameters["port"], parameters.get("timeout", 2.0))
+            result = self.verify_port_is_open(parameters["host"], parameters["port"], parameters.get("timeout", 2.0))
         elif check == "file_exists":
-            result = self.file_exists(parameters["path"])
+            result = self.verify_file_exists(parameters["path"])
         elif check == "http_status":
-            result = self.http_status(parameters["url"], parameters["expected_status"], parameters.get("timeout", 4.0))
+            result = self.verify_http_status(parameters["url"], parameters["expected_status"], parameters.get("timeout", 4.0))
         elif check == "flag_format":
-            result = self.flag_format(parameters["value"], parameters["pattern"])
+            result = self.verify_flag_format(parameters["value"], parameters["pattern"])
         else:
             raise ValueError(f"unsupported verification check: {check}")
         if self.state_store:
@@ -60,7 +60,7 @@ class DeterministicVerifier:
         return result
 
     @staticmethod
-    def port_open(host: str, port: int, timeout: float = 2.0) -> VerificationResult:
+    def verify_port_is_open(host: str, port: int, timeout: float = 2.0) -> VerificationResult:
         if not host or not isinstance(port, int) or isinstance(port, bool) or not 1 <= port <= 65535:
             raise ValueError("port-open verification requires a host and a valid TCP port")
         try:
@@ -70,13 +70,13 @@ class DeterministicVerifier:
             return VerificationResult("port_open", False, "TCP connection succeeds", type(exc).__name__, "TCP connection could not be established")
 
     @staticmethod
-    def file_exists(path: str | Path) -> VerificationResult:
+    def verify_file_exists(path: str | Path) -> VerificationResult:
         candidate = Path(path)
         exists = candidate.is_file()
         return VerificationResult("file_exists", exists, "regular file exists", exists, "file exists" if exists else "file does not exist")
 
     @staticmethod
-    def http_status(url: str, expected_status: int, timeout: float = 4.0) -> VerificationResult:
+    def verify_http_status(url: str, expected_status: int, timeout: float = 4.0) -> VerificationResult:
         if not isinstance(url, str) or not url.startswith(("http://", "https://")) or not isinstance(expected_status, int):
             raise ValueError("HTTP verification requires an http(s) URL and an integer status")
         request = Request(url, method="GET", headers={"User-Agent": "ProjectLeon-Verifier/1.0"})
@@ -92,7 +92,7 @@ class DeterministicVerifier:
                                   "HTTP status matched" if actual == expected_status else "HTTP status did not match")
 
     @staticmethod
-    def flag_format(value: str, pattern: str) -> VerificationResult:
+    def verify_flag_format(value: str, pattern: str) -> VerificationResult:
         if not isinstance(value, str) or len(value) > 4096:
             raise ValueError("flag value must be a string no longer than 4096 characters")
         try:

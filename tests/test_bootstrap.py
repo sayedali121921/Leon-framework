@@ -25,18 +25,13 @@ class BootstrapTests(unittest.TestCase):
             runtime = build_orchestrator(config, EventLogger(Path(directory) / "events.db"))
         self.assertIsInstance(runtime._router_model, LlamaServerBackend)
 
-    def test_rejects_model_hash_mismatch_before_startup(self) -> None:
+    def test_rejects_model_hash_mismatch_before_request(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "model.gguf"
             path.write_bytes(b"corrupted model")
-            config = AppConfig(
-                models={"orchestrator": "router", "general": "general"},
-                model_paths={"orchestrator": path, "general": path},
-                model_hashes={"orchestrator": "0" * 64, "general": "0" * 64},
-                rag_sources={}, agents={},
-            )
+            backend = LlamaServerBackend("http://127.0.0.1:8080", "router", model_path=path, model_sha256="0" * 64)
             with self.assertRaisesRegex(RuntimeError, "integrity check failed"):
-                build_orchestrator(config, EventLogger(Path(directory) / "events.db"))
+                backend._verify_model_pin()
 
     def test_shipped_agent_registry_supplies_templates_tools_and_fallbacks(self) -> None:
         config = load_config(Path(__file__).parents[1] / "framework" / "config")
@@ -77,7 +72,7 @@ class BootstrapTests(unittest.TestCase):
                 model_factory=lambda name: StaticBackend("answer"),
                 rag_factory=lambda collection, path: InMemoryRAG(documents[collection]),
             )
-            found, _ = runtime.agents["coder"]._retrieve("evidence")
+            found, _ = runtime.agents["coder"]._retrieve_rag_documents("evidence")
 
         self.assertEqual(found, ["ExploitDB PoC evidence"])
         self.assertEqual(runtime.agents["coder"].rag.documents, documents["exploitdb"])
@@ -112,7 +107,7 @@ class BootstrapTests(unittest.TestCase):
                     '{"agent":"mock_reviewer","confidence":0.95}' if name == "router" else "mock response"
                 ),
             )
-            result = runtime.dispatch_auto("route to mock reviewer")
+            result = runtime.dispatch_routed_task("route to mock reviewer")
 
         self.assertEqual(result["routed_to"], "mock_reviewer")
         self.assertEqual(result["response"], "mock response")

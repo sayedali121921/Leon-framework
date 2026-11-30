@@ -2,7 +2,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from framework.orchestrator.memory import TaskStateStore
+from framework.orchestrator.task_state import TaskStateStore
 
 
 class FailureReportTests(unittest.TestCase):
@@ -22,8 +22,8 @@ class FailureReportTests(unittest.TestCase):
             store.log_event("task-b", "agent", "verification_result", "socket connected", {"passed": True})
             store.log_event("task-b", "agent", "command_result", '{"error":"parser crashed"}')
 
-            one_task = store.failure_report("task-a")
-            all_tasks = store.failure_report()
+            one_task = store.build_failure_report("task-a")
+            all_tasks = store.build_failure_report()
 
         self.assertEqual(one_task["total_failures"], 4)
         self.assertEqual(one_task["by_class"], {
@@ -45,7 +45,7 @@ class FailureReportTests(unittest.TestCase):
             passed = store.log_event("task", "agent", "verification_result", "pass", {"passed": True})
             failed = store.log_event("task", "agent", "verification_result", "failed", {"passed": False})
 
-            report = store.failure_report(since=failed["timestamp"])
+            report = store.build_failure_report(since=failed["timestamp"])
             all_events = store.get_task_state("task")
 
         self.assertEqual(report["total_failures"], 1)
@@ -57,7 +57,7 @@ class FailureReportTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             store = TaskStateStore(Path(directory) / "events.db")
             with self.assertRaises(ValueError):
-                store.failure_report(example_limit=0)
+                store.build_failure_report(example_limit=0)
 
 
 if __name__ == "__main__":

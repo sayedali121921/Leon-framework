@@ -13,7 +13,7 @@ from pathlib import Path
 from typing import Any, Iterable
 
 
-VALID_STATUSES = {"ok", "low_confidence", "fallback", "error", "sandbox_violation"}
+VALID_EVENT_STATUSES = {"ok", "low_confidence", "fallback", "error", "sandbox_violation"}
 
 
 @dataclass(frozen=True)
@@ -95,7 +95,7 @@ class EventLogger:
         latency_ms: int = 0,
         task_id: str | None = None,
     ) -> Event:
-        if status not in VALID_STATUSES:
+        if status not in VALID_EVENT_STATUSES:
             raise ValueError(f"unsupported event status: {status}")
         event = Event(
             timestamp=datetime.now(UTC).isoformat(),
@@ -120,7 +120,7 @@ class EventLogger:
             )
         return event
 
-    def recent(self, limit: int = 100, task_id: str | None = None) -> list[Event]:
+    def list_recent_events(self, limit: int = 100, task_id: str | None = None) -> list[Event]:
         if limit < 1 or limit > 10_000:
             raise ValueError("limit must be between 1 and 10000")
         sql = "SELECT timestamp, component, status, detail_json, latency_ms, task_id, previous_hash, event_hash FROM events"
@@ -137,10 +137,10 @@ class EventLogger:
             for row in rows
         ]
 
-    def export(self, limit: int = 100, task_id: str | None = None) -> list[dict[str, Any]]:
-        return [asdict(event) for event in self.recent(limit=limit, task_id=task_id)]
+    def export_events(self, limit: int = 100, task_id: str | None = None) -> list[dict[str, Any]]:
+        return [asdict(event) for event in self.list_recent_events(limit=limit, task_id=task_id)]
 
-    def verify_chain(self) -> bool:
+    def verify_event_hash_chain(self) -> bool:
         """Check every stored digest and link from the genesis hash onward."""
         previous_hash = "0" * 64
         with closing(self._connect()) as connection:

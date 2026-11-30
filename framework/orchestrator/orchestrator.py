@@ -9,10 +9,10 @@ import threading
 from time import perf_counter
 from typing import TYPE_CHECKING, Any
 
-from framework.agents.base_agent import Agent, wrap_tool_output
+from framework.agents.base_agent import RoleAgent, wrap_tool_output
 from framework.adapters.model_adapter import ModelBackend
 from framework.prompts import AGENT_SCHEMAS, render_prompt
-from .memory import TaskStateStore
+from .task_state import TaskStateStore
 
 if TYPE_CHECKING:
     from .event_log import EventLogger
@@ -39,7 +39,7 @@ def _render_state_events(events: list[dict[str, Any]]) -> str:
 
 
 class Orchestrator:
-    """Agent registry plus human-selected dispatch and sequential pipelines."""
+    """RoleAgent registry plus human-selected dispatch_task and sequential pipelines."""
 
     def __init__(
         self,
@@ -52,7 +52,7 @@ class Orchestrator:
         compaction_interval: int = 15,
         low_confidence_agent: str | None = None,
     ) -> None:
-        self.agents: dict[str, Agent] = {}
+        self.agents: dict[str, RoleAgent] = {}
         self.logger = logger
         self._router_model = router_model
         self.confidence_threshold = confidence_threshold
@@ -69,12 +69,12 @@ class Orchestrator:
         self._active_lock = threading.Lock()
         self._active_tasks: dict[str, dict[str, Any]] = {}
 
-    def register(self, agent: Agent) -> None:
+    def register_agent(self, agent: RoleAgent) -> None:
         if agent.name in self.agents:
             raise ValueError(f"agent already registered: {agent.name}")
         self.agents[agent.name] = agent
 
-    def dispatch(
+    def dispatch_task(
         self,
         task: str,
         agent_name: str,
@@ -133,7 +133,7 @@ class Orchestrator:
                         + task
                     )
                 if index:
-                    self.state.append(task_id, "fallback_selected", {"from": agent_name, "to": candidate, "attempt": index + 1})
+                    self.state.append_task_state_event(task_id, "fallback_selected", {"from": agent_name, "to": candidate, "attempt": index + 1})
             elif index:
                 current_task = f"An earlier configured agent failed. Provide an independent review.\n\nTask:\n{task}"
             self._set_active(tracking_id, task_id, candidate, step_number)
@@ -154,7 +154,7 @@ class Orchestrator:
                     {"status": result.get("status"), "error": result.get("error"),
                      "failure_class": result.get("failure_class")},
                 )
-                self.state.append(task_id, "agent_result", {
+                self.state.append_task_state_event(task_id, "agent_result", {
                     "agent": candidate,
                     "status": result.get("status"),
                     "response": result.get("response", ""),
@@ -180,7 +180,7 @@ class Orchestrator:
         self._log(result["status"], {"requested_agent": agent_name}, task_id, started)
         return result
 
-    def pipeline(
+    def run_pipeline(
         self, task: str, agent_sequence: Sequence[str], task_id: str | None = None,
         disable_tools: bool = False,
     ) -> list[dict[str, Any]]:
@@ -199,7 +199,7 @@ class Orchestrator:
             current_task = task
             if self.state is None and prior_outputs:
                 current_task = "\n\n".join(prior_outputs)
-            output = self.dispatch(current_task, name, task_id=task_id, disable_tools=disable_tools)
+            output = self.dispatch_task(current_task, name, task_id=task_id, disable_tools=disable_tools)
             results.append(output)
             if output["status"] != "ok":
                 break
@@ -212,7 +212,7 @@ class Orchestrator:
         )
         return results
 
-    def parallel(
+    def dispatch_parallel(
         self, task: str, agent_names: Sequence[str], task_id: str | None = None,
         disable_tools: bool = False,
     ) -> list[dict[str, Any]]:
@@ -227,7 +227,7 @@ class Orchestrator:
         if unknown:
             raise UnknownAgent(", ".join(sorted(unknown)))
         with ThreadPoolExecutor(max_workers=min(4, len(agent_names))) as executor:
-            futures = [executor.submit(self.dispatch, task, name, task_id, None, disable_tools) for name in agent_names]
+            futures = [executor.submit(self.dispatch_task, task, name, task_id, None, disable_tools) for name in agent_names]
             results = [future.result() for future in futures]
         self._log(
             "ok" if all(result.get("status") == "ok" for result in results) else "error",
@@ -236,7 +236,7 @@ class Orchestrator:
         )
         return results
 
-    def route(self, task: str, task_id: str | None = None) -> tuple[str, float, str]:
+    def route_task(self, task: str, task_id: str | None = None) -> tuple[str, float, str]:
         if self._router_model is None:
             raise RuntimeError("automatic routing requires a router model")
         from .router import Router
@@ -261,11 +261,11 @@ class Orchestrator:
             })
         return decision.agent_name, decision.confidence, decision.status
 
-    def loaded_models(self) -> list[dict[str, Any]]:
+    def get_loaded_models(self) -> list[dict[str, Any]]:
         """Expose router backend state without leaking the backend field."""
-        return self._router_model.loaded_models() if self._router_model else []
+        return self._router_model.get_loaded_models() if self._router_model else []
 
-    def prewarm_resident(self) -> None:
+    def prewarm_router_model(self) -> None:
         """Load and retain the resident router before the first submitted task."""
         if self._router_model is None:
             return
@@ -291,7 +291,7 @@ class Orchestrator:
                 round((perf_counter() - started) * 1000),
             )
 
-    def runtime_status(self) -> dict[str, Any]:
+    def get_runtime_status(self) -> dict[str, Any]:
         """Snapshot in-flight agent and step information for the local status API."""
         with self._active_lock:
             return {"active_tasks": [dict(value) for value in self._active_tasks.values()]}
@@ -304,10 +304,10 @@ class Orchestrator:
         with self._active_lock:
             self._active_tasks.pop(task_id, None)
 
-    def dispatch_auto(self, task: str, task_id: str | None = None, disable_tools: bool = False) -> dict[str, Any]:
-        agent_name, confidence, route_status = self.route(task, task_id)
+    def dispatch_routed_task(self, task: str, task_id: str | None = None, disable_tools: bool = False) -> dict[str, Any]:
+        agent_name, confidence, route_status = self.route_task(task, task_id)
         if task_id and self.state:
-            self.state.append(task_id, "route_decision", {
+            self.state.append_task_state_event(task_id, "route_decision", {
                 "agent": agent_name,
                 "confidence": confidence,
                 "status": route_status,
@@ -320,7 +320,7 @@ class Orchestrator:
             }
             result.update({"routed_to": None, "confidence": confidence, "route_status": route_status})
             return result
-        result = self.dispatch(task, agent_name, task_id, disable_tools=disable_tools)
+        result = self.dispatch_task(task, agent_name, task_id, disable_tools=disable_tools)
         result.update({"routed_to": agent_name, "confidence": confidence, "route_status": route_status})
         return result
 
@@ -333,7 +333,7 @@ class Orchestrator:
     def _make_compactor(model: ModelBackend):
         schema = AGENT_SCHEMAS["cleaner"]
 
-        def compact(events: list[dict[str, Any]]) -> dict[str, Any]:
+        def compact_task_state(events: list[dict[str, Any]]) -> dict[str, Any]:
             rendered = render_prompt("cleaner", task="Compact the supplied event history.", state=_render_state_events(events))
             response = model.generate_structured(
                 rendered.dynamic_tail,
@@ -349,4 +349,4 @@ class Orchestrator:
                 raise ValueError("compaction model returned a non-object response")
             return content
 
-        return compact
+        return compact_task_state

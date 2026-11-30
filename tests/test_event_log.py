@@ -12,7 +12,7 @@ class EventLoggerTests(unittest.TestCase):
             log.log("orchestrator", "ok", {"chosen": "recon"}, latency_ms=4, task_id="task-1")
             log.log("agent:recon", "error", {"reason": "offline"}, task_id="task-2")
 
-            events = log.recent(task_id="task-1")
+            events = log.list_recent_events(task_id="task-1")
             self.assertEqual(len(events), 1)
             self.assertEqual(events[0].detail["chosen"], "recon")
             self.assertEqual(events[0].status, "ok")

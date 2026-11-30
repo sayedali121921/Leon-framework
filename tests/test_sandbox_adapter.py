@@ -13,7 +13,7 @@ class PythonFallbackSandboxTests(unittest.TestCase):
             log = EventLogger(Path(directory) / "events.db")
             result = PythonFallbackSandbox(log).execute([sys.executable, "-c", "print('safe output')"])
             self.assertEqual(result.strip(), "safe output")
-            self.assertEqual(log.recent()[0].component, "sandbox")
+            self.assertEqual(log.list_recent_events()[0].component, "sandbox")
 
     def test_rejects_a_shell_string(self) -> None:
         with self.assertRaises(SandboxViolation):
@@ -23,7 +23,7 @@ class PythonFallbackSandboxTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             log = EventLogger(Path(directory) / "events.db")
             PythonFallbackSandbox(log).execute([sys.executable, "-c", "print('private-payload')"])
-            detail = log.recent()[0].detail
+            detail = log.list_recent_events()[0].detail
             self.assertNotIn("command", detail)
             self.assertNotIn("private-payload", str(detail))
 

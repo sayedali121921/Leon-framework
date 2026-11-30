@@ -16,7 +16,7 @@ class TaskStoreTests(unittest.TestCase):
             store = TaskStore(Path(directory) / "tasks.db")
             store.create("task-1")
             store.update("task-1", "completed", {"status": "ok"})
-            record = store.get("task-1")
+            record = store.get_task("task-1")
         self.assertEqual(record["status"], "completed")
         self.assertEqual(record["result"]["status"], "ok")
 
@@ -33,17 +33,17 @@ class TaskStoreTests(unittest.TestCase):
             request = {"task": "review logs", "agent": "log_analyst", "tools": []}
             store.create("task-1", request)
             store.update("task-1", "running")
-            recovered = TaskStore(Path(directory) / "tasks.db").recoverable()
+            recovered = TaskStore(Path(directory) / "tasks.db").list_recoverable_tasks()
         self.assertEqual(recovered, [{"task_id": "task-1", "status": "running", "request": request}])
 
     def test_task_state_is_append_only_persistent_and_summarized(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "events.db"
             store = TaskStateStore(path)
-            store.append("task-1", "tool_result", {"tool": "parse_log", "result": {"lines": 3}})
+            store.append_task_state_event("task-1", "tool_result", {"tool": "parse_log", "result": {"lines": 3}})
             reopened = TaskStateStore(path)
-            events = reopened.recent("task-1")
-            summary = reopened.summary("task-1")
+            events = reopened.list_recent_task_state_events("task-1")
+            summary = reopened.render_task_state_summary("task-1")
             self.assertEqual(events[0]["kind"], "tool_result")
             self.assertIn('\\"lines\\": 3', summary)
             with self.assertRaises(sqlite3.IntegrityError):
@@ -54,7 +54,7 @@ class TaskStoreTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "events.db"
             write_code = (
-                "from framework.orchestrator.memory import TaskStateStore; import os; "
+                "from framework.orchestrator.task_state import TaskStateStore; import os; "
                 f"s=TaskStateStore({str(path)!r}); "
                 "s.log_event('task-restart','planner','hypothesis','service may be exposed',{'port':443}); "
                 "s.log_event('task-restart','agent','command_result','connection refused'); "
@@ -64,7 +64,7 @@ class TaskStoreTests(unittest.TestCase):
             self.assertEqual(process.returncode, 23)
 
             read_code = (
-                "from framework.orchestrator.memory import TaskStateStore; import json; "
+                "from framework.orchestrator.task_state import TaskStateStore; import json; "
                 f"s=TaskStateStore({str(path)!r}); "
                 "print(json.dumps(s.get_task_state('task-restart')))"
             )
@@ -90,9 +90,9 @@ class TaskStoreTests(unittest.TestCase):
             logger = EventLogger(Path(directory) / "events.db")
             orchestrator = Orchestrator(logger=logger)
             agent = EchoAgent()
-            orchestrator.register(agent)
+            orchestrator.register_agent(agent)
             orchestrator.state.log_event("task-1", "operator", "hypothesis", "existing durable fact")
-            orchestrator.dispatch("review evidence", "echo", task_id="task-1")
+            orchestrator.dispatch_task("review evidence", "echo", task_id="task-1")
             self.assertIn("existing durable fact", agent.seen_task)
             history = orchestrator.state.get_task_state("task-1")
         self.assertEqual(history[-1]["event_type"], "agent_result")
@@ -141,12 +141,12 @@ class TaskStoreTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             store = TaskStateStore(Path(directory) / "events.db")
             for index in range(6):
-                store.append("task-compact", "agent_started", {"agent": f"agent-{index}"})
+                store.append_task_state_event("task-compact", "agent_started", {"agent": f"agent-{index}"})
             for index in range(6):
-                store.append("task-compact", "tool_result", {"verified": index})
-            events = store.recent("task-compact", limit=30)
+                store.append_task_state_event("task-compact", "tool_result", {"verified": index})
+            events = store.list_recent_task_state_events("task-compact", limit=30)
             compacted = next(event for event in events if event["kind"] == "compaction")
-            summary = store.summary("task-compact")
+            summary = store.render_task_state_summary("task-compact")
         self.assertEqual(len(compacted["detail"]["attempted"]), 6)
         self.assertEqual(len(compacted["detail"]["confirmed"]), 6)
         self.assertIn("compaction", summary)

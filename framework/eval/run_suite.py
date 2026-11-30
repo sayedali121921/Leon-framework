@@ -7,7 +7,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from framework.agents import Agent
+from framework.agents import RoleAgent
 from framework.orchestrator import EventLogger
 
 
@@ -32,7 +32,7 @@ def load_golden_sets(directory: str | Path) -> dict[str, list[dict[str, Any]]]:
     return sets
 
 
-def eval_agent(agent: Agent, test_cases: list[dict[str, Any]], logger: EventLogger | None = None) -> EvalScore:
+def eval_agent(agent: RoleAgent, test_cases: list[dict[str, Any]], logger: EventLogger | None = None) -> EvalScore:
     passed = 0
     for case in test_cases:
         result = agent.run(str(case["input"]))
@@ -53,7 +53,7 @@ def eval_agent(agent: Agent, test_cases: list[dict[str, Any]], logger: EventLogg
 
 
 def run_regression_suite(
-    agents: dict[str, Agent], test_cases: dict[str, list[dict[str, Any]]], logger: EventLogger | None = None,
+    agents: dict[str, RoleAgent], test_cases: dict[str, list[dict[str, Any]]], logger: EventLogger | None = None,
 ) -> dict[str, str]:
     results: dict[str, str] = {}
     for name, cases in test_cases.items():

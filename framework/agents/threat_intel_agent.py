@@ -1,6 +1,6 @@
-from .base_agent import Agent
+from .base_agent import RoleAgent
 
 
-class ThreatIntelAgent(Agent):
+class ThreatIntelAgent(RoleAgent):
     """Specialist marker for local-snapshot threat intelligence."""
 
