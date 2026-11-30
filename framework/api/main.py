@@ -12,10 +12,12 @@ import uuid
 from collections import deque
 from collections.abc import Callable, Mapping, Sequence
 from time import monotonic
-from typing import Any
+from typing import Any, Literal
 
 from framework.api.approval import ApprovalGate, ApprovalUnavailable, TaskRejected
 from framework.orchestrator import Orchestrator, TaskStore, UnknownAgent
+from framework.orchestrator.verifier import DeterministicVerifier
+from framework.tools.scope import TargetScope, TargetScopeError, load_target_scope
 
 
 class SlidingWindowRateLimiter:
@@ -102,11 +104,12 @@ def create_app(
     rate_limit: bool = False,
     pipelines: Mapping[str, Sequence[str]] | None = None,
     task_runner: Callable[[dict[str, Any], str, Callable[..., None]], dict[str, Any]] | None = None,
+    verification_scope: TargetScope | None = None,
 ):
     """Create the shared authenticated API; task_runner supports service adapters and test stubs."""
     try:
         from fastapi import Depends, FastAPI, Header, HTTPException, Request, WebSocket, WebSocketDisconnect
-        from pydantic import BaseModel, Field, field_validator
+        from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
         from starlette.responses import FileResponse, JSONResponse
     except ImportError as exc:
         raise RuntimeError("API support requires `pip install .`") from exc
@@ -114,6 +117,40 @@ def create_app(
     token = expected_token or os.environ.get("CYBER_AGENT_TOKEN")
     if not token:
         raise RuntimeError("CYBER_AGENT_TOKEN must be set; tokens are never stored in source or config")
+
+    class VerificationRequest(BaseModel):
+        model_config = ConfigDict(extra="forbid")
+        check: Literal["port_open", "file_exists", "http_status", "flag_format"]
+        parameters: dict[str, Any]
+
+        @model_validator(mode="after")
+        def validate_check_parameters(self):
+            required = {
+                "port_open": {"host", "port"},
+                "file_exists": {"path"},
+                "http_status": {"url", "expected_status"},
+                "flag_format": {"value", "pattern"},
+            }[self.check]
+            optional = {"port_open": {"timeout"}, "http_status": {"timeout"}}.get(self.check, set())
+            if not required <= self.parameters.keys() or self.parameters.keys() - required - optional:
+                raise ValueError(f"verification parameters do not match {self.check!r}")
+            for key in required & {"host", "path", "url", "value", "pattern"}:
+                value = self.parameters[key]
+                if not isinstance(value, str) or not value or len(value) > 4096:
+                    raise ValueError(f"verification parameter {key!r} must be non-empty text")
+            if self.check == "port_open":
+                port = self.parameters["port"]
+                if not isinstance(port, int) or isinstance(port, bool) or not 1 <= port <= 65535:
+                    raise ValueError("port verification requires a valid TCP port")
+            if self.check == "http_status":
+                status = self.parameters["expected_status"]
+                if not isinstance(status, int) or isinstance(status, bool) or not 100 <= status <= 599:
+                    raise ValueError("HTTP verification requires a valid response status")
+            if "timeout" in self.parameters:
+                timeout = self.parameters["timeout"]
+                if not isinstance(timeout, (int, float)) or isinstance(timeout, bool) or not 0.1 <= timeout <= 10:
+                    raise ValueError("verification timeout must be between 0.1 and 10 seconds")
+            return self
 
     class TaskRequest(BaseModel):
         task: str = Field(min_length=1, max_length=100_000)
@@ -124,6 +161,7 @@ def create_app(
         pipeline: str | None = None
         agents: list[str] | None = Field(default=None, min_length=1, max_length=24)
         tools: list[str] | None = Field(default=None, max_length=32)
+        verifications: list[VerificationRequest] = Field(default_factory=list, max_length=8)
 
         @field_validator("task")
         @classmethod
@@ -147,6 +185,9 @@ def create_app(
     app = FastAPI(title="Project Leon Framework API", version="0.2.0")
     app.state.recovery_tasks = []
     app.state.running_tasks = []
+    active_verification_scope = verification_scope or load_target_scope()
+    verifier = DeterministicVerifier(orchestrator.state, active_verification_scope)
+    app.state.deterministic_verifier = verifier
     limiter = SlidingWindowRateLimiter() if rate_limit else None
     configured_pipelines = {name: tuple(stages) for name, stages in (pipelines or {}).items()}
     fallback_events: deque[dict[str, Any]] = deque(maxlen=10_000)
@@ -200,6 +241,49 @@ def create_app(
         publish(task_id, "task_started", {"target": request.target}, "Task started.")
         try:
             result = runner(request.model_dump(), task_id, approval_gate.checkpoint)
+            verification_results = []
+            for check in request.verifications:
+                try:
+                    verified = verifier.verify_claim(
+                        check.check,
+                        task_id,
+                        str(result.get("agent") or "verifier"),
+                        str(result.get("response") or "")[:2048],
+                        **check.parameters,
+                    )
+                    verification_results.append(asdict(verified))
+                except TargetScopeError as exc:
+                    rejection = {
+                        "check": check.check,
+                        "passed": False,
+                        "expected": "target inside configured CIDR allowlist",
+                        "observed": "target rejected",
+                        "message": str(exc),
+                    }
+                    verification_results.append(rejection)
+                    if orchestrator.state:
+                        orchestrator.state.append_task_state_event(task_id, "verification_rejected", rejection)
+                except ValueError as exc:
+                    rejection = {
+                        "check": check.check,
+                        "passed": False,
+                        "expected": "valid verification parameters",
+                        "observed": "verification rejected",
+                        "message": str(exc),
+                    }
+                    verification_results.append(rejection)
+                    if orchestrator.state:
+                        orchestrator.state.append_task_state_event(task_id, "verification_rejected", rejection)
+            if request.verifications:
+                result["verification_results"] = verification_results
+                all_passed = all(item["passed"] for item in verification_results)
+                result["verification_status"] = "passed" if all_passed else "failed"
+                if not all_passed:
+                    result["status"] = "error"
+                    result["failure_class"] = "deterministic_verification_failed"
+                    result["review_required"] = True
+            else:
+                result["verification_status"] = "not_requested"
             failed = result.get("status") == "error"
             status = "error" if failed else "completed"
             task_store.update(task_id, status, result)

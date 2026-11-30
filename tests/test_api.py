@@ -2,6 +2,7 @@ import tempfile
 import threading
 import time
 import unittest
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from unittest.mock import patch
 
@@ -15,6 +16,16 @@ from framework.agents import create_role_agent
 from framework.interface.api_client import APIClient
 from framework.interface.cli import agentctl
 from framework.interface.connection import APIConnection
+from framework.tools.scope import TargetScope
+
+
+class _VerificationStatusHandler(BaseHTTPRequestHandler):
+    def do_GET(self):
+        self.send_response(202)
+        self.end_headers()
+
+    def log_message(self, format, *args):
+        pass
 
 
 class ApiRecoveryTests(unittest.TestCase):
@@ -45,12 +56,105 @@ class ApiRecoveryTests(unittest.TestCase):
 
 
 class ApiInterfaceTests(unittest.TestCase):
-    def make_stub_app(self, root: Path, runner):
+    def make_stub_app(self, root: Path, runner, verification_scope=None):
         logger = EventLogger(root / "events.db")
         store = TaskStore(root / "tasks.db")
         orchestrator = Orchestrator(logger=logger)
-        app = create_app(orchestrator, store, expected_token="test-token", task_runner=runner)
+        app = create_app(
+            orchestrator, store, expected_token="test-token", task_runner=runner,
+            verification_scope=verification_scope,
+        )
         return app, store
+
+    def test_deterministic_http_checks_gate_task_completion(self):
+        server = ThreadingHTTPServer(("127.0.0.1", 0), _VerificationStatusHandler)
+        worker = threading.Thread(target=server.serve_forever, daemon=True)
+        worker.start()
+        try:
+            with tempfile.TemporaryDirectory() as directory:
+                app, _store = self.make_stub_app(
+                    Path(directory),
+                    lambda *_: {"status": "ok", "agent": "recon", "response": "The check succeeded."},
+                    verification_scope=TargetScope(allowed_cidrs=["127.0.0.1/32"]),
+                )
+                with TestClient(app) as client:
+                    headers = {"X-Token": "test-token"}
+
+                    def submit(expected_status):
+                        created = client.post("/task", headers=headers, json={
+                            "task": "Check the local HTTP endpoint",
+                            "target": "127.0.0.1",
+                            "verifications": [{
+                                "check": "http_status",
+                                "parameters": {
+                                    "url": f"http://127.0.0.1:{server.server_port}/",
+                                    "expected_status": expected_status,
+                                },
+                            }],
+                        })
+                        self.assertEqual(created.status_code, 202)
+                        task_id = created.json()["task_id"]
+                        deadline = time.monotonic() + 3
+                        response = client.get(f"/task/{task_id}", headers=headers)
+                        while time.monotonic() < deadline and response.json()["status"] not in {"completed", "error"}:
+                            time.sleep(0.01)
+                            response = client.get(f"/task/{task_id}", headers=headers)
+                        return task_id, response.json()
+
+                    passed_id, passed = submit(202)
+                    failed_id, failed = submit(201)
+
+                self.assertEqual(passed["status"], "completed")
+                self.assertEqual(passed["result"]["verification_status"], "passed")
+                self.assertTrue(passed["result"]["verification_results"][0]["passed"])
+                self.assertEqual(failed["status"], "error")
+                self.assertEqual(failed["result"]["failure_class"], "deterministic_verification_failed")
+                self.assertEqual(failed["result"]["verification_status"], "failed")
+                state = app.state.deterministic_verifier.state_store
+                for task_id in (passed_id, failed_id):
+                    self.assertIn(
+                        "verification_result",
+                        [event["event_type"] for event in state.get_task_state(task_id)],
+                    )
+        finally:
+            server.shutdown()
+            worker.join(timeout=2)
+            server.server_close()
+
+    def test_verification_target_outside_configured_scope_is_rejected_before_network(self):
+        from unittest.mock import patch
+
+        with tempfile.TemporaryDirectory() as directory:
+            app, _store = self.make_stub_app(
+                Path(directory),
+                lambda *_: {"status": "ok", "response": "Port is open."},
+                verification_scope=TargetScope(allowed_cidrs=["127.0.0.1/32"]),
+            )
+            with TestClient(app) as client, patch(
+                "framework.orchestrator.verifier.socket.create_connection",
+                side_effect=AssertionError("out-of-scope socket must not be opened"),
+            ) as connect:
+                created = client.post("/task", headers={"X-Token": "test-token"}, json={
+                    "task": "Check a port",
+                    "target": "127.0.0.1",
+                    "verifications": [{
+                        "check": "port_open",
+                        "parameters": {"host": "192.0.2.7", "port": 80},
+                    }],
+                })
+                task_id = created.json()["task_id"]
+                deadline = time.monotonic() + 3
+                response = client.get(f"/task/{task_id}", headers={"X-Token": "test-token"})
+                while time.monotonic() < deadline and response.json()["status"] not in {"completed", "error"}:
+                    time.sleep(0.01)
+                    response = client.get(f"/task/{task_id}", headers={"X-Token": "test-token"})
+
+            self.assertEqual(created.status_code, 202)
+            self.assertEqual(response.json()["status"], "error")
+            check = response.json()["result"]["verification_results"][0]
+            self.assertFalse(check["passed"])
+            self.assertIn("outside the configured CIDR", check["message"])
+            connect.assert_not_called()
 
     def test_task_requires_description_and_rejects_unrestricted_scope(self):
         with tempfile.TemporaryDirectory() as directory:

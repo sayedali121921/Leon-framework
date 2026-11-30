@@ -3,13 +3,16 @@
 from __future__ import annotations
 
 from dataclasses import asdict, dataclass
+import ipaddress
 import re
 import socket
 from pathlib import Path
 from typing import Any
 from urllib.error import HTTPError, URLError
+from urllib.parse import urlsplit
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 
+from framework.tools.scope import TargetScope, load_target_scope
 from .task_state import TaskStateStore
 
 
@@ -30,8 +33,13 @@ class _NoRedirect(HTTPRedirectHandler):
 class DeterministicVerifier:
     """Perform one explicit check and persist its result when task state is supplied."""
 
-    def __init__(self, state_store: TaskStateStore | None = None) -> None:
+    def __init__(
+        self,
+        state_store: TaskStateStore | None = None,
+        target_scope: TargetScope | None = None,
+    ) -> None:
         self.state_store = state_store
+        self.target_scope = target_scope or load_target_scope()
 
     def verify_claim(
         self,
@@ -43,10 +51,23 @@ class DeterministicVerifier:
     ) -> VerificationResult:
         """Ignore the model's claim and return the result of the requested real check."""
         if check == "port_open":
+            try:
+                ipaddress.ip_address(parameters["host"])
+            except ValueError as exc:
+                raise ValueError("port-open verification requires an IP address") from exc
+            self.target_scope.validate_target(parameters["host"])
             result = self.verify_port_is_open(parameters["host"], parameters["port"], parameters.get("timeout", 2.0))
         elif check == "file_exists":
             result = self.verify_file_exists(parameters["path"])
         elif check == "http_status":
+            host = urlsplit(parameters["url"]).hostname
+            if host is None:
+                raise ValueError("HTTP verification URL must have an IP-literal host")
+            try:
+                ipaddress.ip_address(host)
+            except ValueError as exc:
+                raise ValueError("HTTP verification URL must have an IP-literal host") from exc
+            self.target_scope.validate_target(host)
             result = self.verify_http_status(parameters["url"], parameters["expected_status"], parameters.get("timeout", 4.0))
         elif check == "flag_format":
             result = self.verify_flag_format(parameters["value"], parameters["pattern"])
