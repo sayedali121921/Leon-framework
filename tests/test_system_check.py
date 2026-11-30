@@ -5,14 +5,23 @@ from subprocess import CompletedProcess
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from framework.system_check import SystemCheckResult, SystemReport, install_embedding_binding, run_system_check
+from framework.system_check import (
+    GPUDevice,
+    SystemCheckResult,
+    SystemReport,
+    detect_gpu_hardware,
+    install_embedding_binding,
+    run_system_check,
+    select_llama_server_variant,
+)
 
 
 class SystemCheckTests(unittest.TestCase):
     def test_reports_order_and_blocks_missing_hard_requirements(self):
         with tempfile.TemporaryDirectory() as directory:
             updates = []
-            with patch("framework.system_check.detect_gpu_and_vram", return_value=(None, None)), \
+            with patch("framework.system_check.detect_gpu_hardware", return_value=GPUDevice("none", None, None)), \
+                    patch("framework.system_check.is_vulkan_available", return_value=False), \
                     patch("framework.system_check.get_system_memory_gb", return_value=7.5), \
                     patch("framework.system_check.get_cpu_instruction_flags", return_value=set()), \
                     patch("framework.system_check._check_binary_version", return_value=(False, "binary missing")), \
@@ -20,14 +29,57 @@ class SystemCheckTests(unittest.TestCase):
                     patch("framework.config.load_config", return_value=SimpleNamespace(models={}, model_paths={}, model_hashes={})), \
                     patch("framework.system_check._get_free_disk_bytes", return_value=4_000_000_000):
                 report = run_system_check(directory, progress=updates.append)
-            self.assertEqual([item.key for item in report.checks], ["gpu", "ram", "cpu", "llama_server", "llama_swap", "embedding_binding", "models", "disk"])
-            self.assertEqual([item.status for item in updates[:8]], ["checking"] * 8)
-            self.assertEqual([item.key for item in updates[8:]], [item.key for item in report.checks])
-            self.assertEqual([item.status for item in updates[8:]], [item.status for item in report.checks])
+            self.assertEqual([item.key for item in report.checks], ["gpu", "llama_backend", "ram", "cpu", "llama_server", "llama_swap", "embedding_binding", "models", "disk"])
+            self.assertEqual([item.status for item in updates[:9]], ["checking"] * 9)
+            self.assertEqual([item.key for item in updates[9:]], [item.key for item in report.checks])
+            self.assertEqual([item.status for item in updates[9:]], [item.status for item in report.checks])
             self.assertEqual(report.checks[0].status, "warning")
             self.assertEqual(report.checks[1].status, "warning")
+            self.assertIn("slower", report.checks[1].message)
             self.assertFalse(report.continue_enabled)
             self.assertTrue((Path(directory) / "logs" / "setup.log").is_file())
+
+    def test_detects_nvidia_from_nvidia_smi_and_selects_cuda(self):
+        result = CompletedProcess(
+            ["nvidia-smi"], 0, "NVIDIA GeForce RTX 4060, 8192\n", "",
+        )
+        with patch("framework.system_check.shutil.which", return_value="nvidia-smi"), \
+                patch("framework.system_check.subprocess.run", return_value=result) as run:
+            gpu = detect_gpu_hardware()
+        self.assertEqual(gpu, GPUDevice("nvidia", "NVIDIA GeForce RTX 4060", 8.0))
+        self.assertEqual(select_llama_server_variant(gpu, vulkan_available=False), "cuda")
+        run.assert_called_once()
+
+    def test_detects_amd_from_video_controllers_and_selects_vulkan(self):
+        result = CompletedProcess(
+            ["powershell.exe"], 0,
+            '{"Name":"Radeon RX 580 Series","AdapterCompatibility":"Advanced Micro Devices, Inc."}',
+            "",
+        )
+        with patch("framework.system_check.shutil.which", return_value=None), \
+                patch("framework.system_check.subprocess.run", return_value=result):
+            gpu = detect_gpu_hardware()
+        self.assertEqual(gpu.vendor, "amd")
+        self.assertEqual(gpu.name, "Radeon RX 580 Series")
+        self.assertEqual(select_llama_server_variant(gpu, vulkan_available=True), "vulkan")
+        self.assertEqual(select_llama_server_variant(gpu, vulkan_available=False), "cpu")
+
+    def test_no_gpu_selects_cpu_even_when_vulkan_is_available(self):
+        result = CompletedProcess(["powershell.exe"], 0, "", "")
+        with patch("framework.system_check.shutil.which", return_value=None), \
+                patch("framework.system_check.subprocess.run", return_value=result):
+            gpu = detect_gpu_hardware()
+        self.assertEqual(gpu, GPUDevice("none", None, None))
+        self.assertEqual(select_llama_server_variant(gpu, vulkan_available=True), "cpu")
+
+    def test_ambiguous_detection_uses_vulkan_when_available(self):
+        result = CompletedProcess(["powershell.exe"], 1, "", "WMI unavailable")
+        with patch("framework.system_check.shutil.which", return_value=None), \
+                patch("framework.system_check.subprocess.run", return_value=result):
+            gpu = detect_gpu_hardware()
+        self.assertEqual(gpu.vendor, "unknown")
+        self.assertEqual(select_llama_server_variant(gpu, vulkan_available=True), "vulkan")
+        self.assertEqual(select_llama_server_variant(gpu, vulkan_available=False), "cpu")
 
     def test_illegal_instruction_in_fast_wheel_retries_generic_wheel(self):
         calls = []

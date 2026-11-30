@@ -6,6 +6,7 @@ from dataclasses import asdict, dataclass
 from datetime import UTC, datetime
 import json
 import hashlib
+import json
 import os
 from pathlib import Path
 import shutil
@@ -77,6 +78,101 @@ class SystemReport:
         return {**asdict(self), "checks": [asdict(item) for item in self.checks]}
 
 
+@dataclass(frozen=True)
+class GPUDevice:
+    vendor: str
+    name: str | None
+    vram_gb: float | None
+
+
+def _classify_gpu_vendor(name: str, compatibility: str = "") -> str:
+    value = f"{name} {compatibility}".casefold()
+    if "nvidia" in value or "geforce" in value or "quadro" in value or "tesla" in value:
+        return "nvidia"
+    if "amd" in value or "advanced micro devices" in value or "radeon" in value:
+        return "amd"
+    if "intel" in value or "arc(tm)" in value:
+        return "intel"
+    return "other"
+
+
+def detect_gpu_hardware() -> GPUDevice:
+    """Detect NVIDIA with nvidia-smi, then inspect Windows video controllers."""
+    nvidia_smi = shutil.which("nvidia-smi")
+    if nvidia_smi:
+        try:
+            result = subprocess.run(
+                [nvidia_smi, "--query-gpu=name,memory.total", "--format=csv,noheader,nounits"],
+                capture_output=True, text=True, timeout=5,
+            )
+            if result.returncode == 0:
+                rows = [line.strip().split(",", 1) for line in result.stdout.splitlines() if "," in line]
+                if rows:
+                    name, memory = rows[0]
+                    try:
+                        vram = float(memory.strip()) / 1024
+                    except ValueError:
+                        vram = None
+                    return GPUDevice("nvidia", name.strip(), vram)
+        except (OSError, subprocess.SubprocessError):
+            pass
+
+    command = (
+        "Get-CimInstance Win32_VideoController | "
+        "Select-Object Name,AdapterCompatibility | ConvertTo-Json -Compress"
+    )
+    try:
+        result = subprocess.run(
+            ["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", command],
+            capture_output=True, text=True, timeout=8,
+        )
+        if result.returncode != 0:
+            return GPUDevice("unknown", None, None)
+        raw = json.loads(result.stdout) if result.stdout.strip() else []
+        controllers = raw if isinstance(raw, list) else [raw]
+        controllers = [item for item in controllers if isinstance(item, dict) and item.get("Name")]
+        if not controllers:
+            return GPUDevice("none", None, None)
+        classified = [
+            (_classify_gpu_vendor(str(item["Name"]), str(item.get("AdapterCompatibility") or "")), str(item["Name"]))
+            for item in controllers
+        ]
+        # Prefer a discrete AMD adapter when Windows also reports an Intel iGPU.
+        vendor = next((kind for kind in ("amd", "intel", "other", "nvidia") if any(row[0] == kind for row in classified)), "unknown")
+        names = [name for kind, name in classified if kind == vendor]
+        return GPUDevice(vendor, "; ".join(names), None)
+    except (OSError, subprocess.SubprocessError, ValueError, TypeError):
+        return GPUDevice("unknown", None, None)
+
+
+def is_vulkan_available() -> bool:
+    """Check that a Vulkan loader and device are usable before selecting that build."""
+    vulkaninfo = shutil.which("vulkaninfo")
+    if vulkaninfo:
+        try:
+            result = subprocess.run([vulkaninfo, "--summary"], capture_output=True, text=True, timeout=15)
+            return result.returncode == 0 and "GPU" in result.stdout and "deviceName" in result.stdout
+        except (OSError, subprocess.SubprocessError):
+            return False
+    if os.name == "nt":
+        try:
+            import ctypes
+            ctypes.WinDLL("vulkan-1.dll")
+            return True
+        except (AttributeError, OSError):
+            return False
+    return False
+
+
+def select_llama_server_variant(gpu: GPUDevice, vulkan_available: bool) -> str:
+    """Choose CUDA for NVIDIA, Vulkan for other detected/ambiguous GPUs, else CPU."""
+    if gpu.vendor == "nvidia":
+        return "cuda"
+    if gpu.vendor == "none":
+        return "cpu"
+    return "vulkan" if vulkan_available else "cpu"
+
+
 def _log_setup_check(path: Path, key: str, status: str, message: str, fix: str | None = None) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     entry = {"timestamp": datetime.now(UTC).isoformat(), "check": key, "status": status, "message": message}
@@ -107,21 +203,8 @@ def get_system_memory_gb() -> float | None:
 
 
 def detect_gpu_and_vram() -> tuple[str | None, float | None]:
-    nvidia_smi = shutil.which("nvidia-smi")
-    if not nvidia_smi:
-        return None, None
-    try:
-        completed = subprocess.run(
-            [nvidia_smi, "--query-gpu=name,memory.total", "--format=csv,noheader,nounits"],
-            capture_output=True, text=True, timeout=5, check=True,
-        )
-        rows = [line.strip().split(",", 1) for line in completed.stdout.splitlines() if "," in line]
-        if not rows:
-            return None, None
-        name, memory = rows[0]
-        return name.strip(), float(memory.strip()) / 1024
-    except (OSError, ValueError, subprocess.SubprocessError):
-        return None, None
+    gpu = detect_gpu_hardware()
+    return gpu.name, gpu.vram_gb
 
 
 def _check_binary_version(binary: Path) -> tuple[bool, str]:
@@ -189,6 +272,7 @@ def run_system_check(
 
     check_plan = (
         ("gpu", "GPU and VRAM"),
+        ("llama_backend", "llama.cpp backend"),
         ("ram", "System memory"),
         ("cpu", "CPU instruction support"),
         ("llama_server", "llama-server"),
@@ -207,9 +291,24 @@ def run_system_check(
             _log_setup_check(log_path, key, status, message)
         update(item)
 
-    gpu_name, vram = detect_gpu_and_vram()
-    add("gpu", "GPU and VRAM", "pass" if gpu_name else "warning",
-        f"{gpu_name} with {vram:.1f} GB VRAM detected." if gpu_name else "No NVIDIA GPU was detected. The app can run CPU-only, but model responses will be slower.", True)
+    gpu = detect_gpu_hardware()
+    gpu_name, vram = gpu.name, gpu.vram_gb
+    vulkan_available = is_vulkan_available()
+    llama_variant = select_llama_server_variant(gpu, vulkan_available)
+    if gpu_name:
+        gpu_message = f"{gpu_name} ({gpu.vendor.upper()}) detected." + (f" {vram:.1f} GB VRAM." if vram is not None else "")
+        gpu_status = "pass"
+    elif gpu.vendor == "none":
+        gpu_message = "No video controller was detected. The CPU llama.cpp build will be used; inference will be slower."
+        gpu_status = "warning"
+    else:
+        gpu_message = "GPU detection was inconclusive. The setup will try Vulkan if its runtime is available."
+        gpu_status = "warning"
+    add("gpu", "GPU and VRAM", gpu_status, gpu_message, True)
+    backend_message = f"Selected the Windows {llama_variant.upper()} llama.cpp backend for {gpu.vendor} GPU detection."
+    if llama_variant == "cpu":
+        backend_message += " Model inference will be slower without GPU acceleration."
+    add("llama_backend", "llama.cpp backend", "warning" if llama_variant == "cpu" else "pass", backend_message, True)
 
     ram = get_system_memory_gb()
     add("ram", "System memory", "pass" if ram is not None and ram >= 8 else "warning",
@@ -304,7 +403,8 @@ def run_system_check(
     free = _get_free_disk_bytes(root_path)
     required_bytes = 0 if embedding_ok else EXPECTED_EMBEDDING_BYTES
     if not binary_ok:
-        required_bytes += (358_032_118 if gpu_name else 25_097_513) * 3
+        archive_estimate = {"cuda": 450_000_000, "vulkan": 200_000_000, "cpu": 25_097_513}[llama_variant]
+        required_bytes += archive_estimate * 3
     if not swap_ok:
         required_bytes += 24_174_334 * 3
     disk_ok = (required_bytes == 0 and free is None) or (free is not None and free >= required_bytes)
