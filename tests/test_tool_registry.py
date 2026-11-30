@@ -8,7 +8,7 @@ from framework.tools.registry import ToolRegistryError, load_tool_registry
 
 class ToolRegistryTests(unittest.TestCase):
     def test_loads_registered_tools_and_resolves_their_binaries(self):
-        tools = load_tool_registry(binary_resolver=lambda _name: sys.executable)
+        tools = load_tool_registry(platform="linux", binary_resolver=lambda _name: sys.executable)
 
         self.assertEqual(set(tools), {"nmap", "gobuster", "nikto", "hydra"})
         self.assertTrue(all(Path(tool.binary_path).is_file() for tool in tools.values()))
@@ -36,7 +36,7 @@ class ToolRegistryTests(unittest.TestCase):
             )
 
             with self.assertRaisesRegex(ToolRegistryError, "invalid tool registry"):
-                load_tool_registry(path, binary_resolver=lambda _name: sys.executable)
+                load_tool_registry(path, platform="linux", binary_resolver=lambda _name: sys.executable)
 
     def test_rejects_an_unknown_argument_template_placeholder(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -54,11 +54,25 @@ class ToolRegistryTests(unittest.TestCase):
             )
 
             with self.assertRaisesRegex(ToolRegistryError, "invalid tool registry"):
-                load_tool_registry(path, binary_resolver=lambda _name: sys.executable)
+                load_tool_registry(path, platform="linux", binary_resolver=lambda _name: sys.executable)
 
     def test_rejects_an_unavailable_binary_with_a_clear_error(self):
         with self.assertRaisesRegex(ToolRegistryError, "nmap.*not found"):
-            load_tool_registry(binary_resolver=lambda _name: None)
+            load_tool_registry(platform="linux", binary_resolver=lambda _name: None)
+
+    def test_selects_and_validates_windows_wsl_invocation(self):
+        tools = load_tool_registry(
+            platform="windows",
+            wsl_binary_resolver=lambda distro, path: path if distro == "kali-linux" else None,
+        )
+
+        self.assertEqual(tools["nmap"].binary_path, "/usr/bin/nmap")
+        self.assertEqual(tools["nmap"].execution_backend, "wsl")
+        self.assertEqual(tools["nmap"].execution_distro, "kali-linux")
+
+    def test_rejects_missing_windows_wsl_binary(self):
+        with self.assertRaisesRegex(ToolRegistryError, "WSL binary.*not found"):
+            load_tool_registry(platform="windows", wsl_binary_resolver=lambda _distro, _path: None)
 
 
 if __name__ == "__main__":

@@ -134,6 +134,7 @@ class RegisteredToolExecutor:
                     arguments=arguments,
                     timeout_seconds=tool.timeout_seconds,
                     allowed_cidrs=self.target_scope.allowed_cidrs,
+                    **({"binary_path": tool.binary_path} if tool.execution_backend == "wsl" else {}),
                 )
             else:
                 # An explicitly injected runner is retained for unit tests and

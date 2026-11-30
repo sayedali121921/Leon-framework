@@ -74,7 +74,10 @@ class WSLSandboxRunnerTests(unittest.TestCase):
                     arguments=["127.0.0.1"],
                     timeout_seconds=2,
                     allowed_cidrs=[],
+                    binary_path="/usr/bin/nmap",
                 )
+        payload = json.loads(runner.process_runner.call_args.kwargs["input"])
+        self.assertEqual(payload["binary_path"], "/usr/bin/nmap")
         self.assertEqual(caught.exception.output, "partial")
 
     def test_reports_missing_wsl_helper_failure(self):

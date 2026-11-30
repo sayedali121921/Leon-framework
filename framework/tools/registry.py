@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 from collections.abc import Callable
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 import shutil
+import subprocess
+import sys
 from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator, model_validator
@@ -14,6 +16,28 @@ from .parsers import parse_nmap_xml
 
 class ToolRegistryError(ValueError):
     """Raised when the configured tool registry cannot be used safely."""
+
+
+class PlatformInvocation(BaseModel):
+    """A platform-specific execution backend for a registered tool."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    backend: Literal["wsl"]
+    distro: str = Field(min_length=1, pattern=r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
+    binary_path: str = Field(min_length=1)
+
+    @field_validator("binary_path")
+    @classmethod
+    def binary_path_is_absolute_posix(cls, value: str) -> str:
+        path = PurePosixPath(value)
+        if (
+            not path.is_absolute()
+            or path.parts[:2] != ("/", "usr")
+            or any(char in value for char in "\x00\r\n")
+        ):
+            raise ValueError("WSL binary_path must be an absolute path below /usr")
+        return value
 
 
 class RegisteredTool(BaseModel):
@@ -29,6 +53,9 @@ class RegisteredTool(BaseModel):
     risk_level: Literal["recon", "exploitation", "post_exploitation"]
     requires_approval: bool
     output_parser: str | None = None
+    platform_invocations: dict[str, PlatformInvocation] = Field(default_factory=dict)
+    execution_backend: Literal["host", "wsl"] = "host"
+    execution_distro: str | None = None
 
     @field_validator("binary_path")
     @classmethod
@@ -57,6 +84,16 @@ class RegisteredTool(BaseModel):
             raise ValueError(f"{self.risk_level} tools must require human approval")
         return self
 
+    @model_validator(mode="before")
+    @classmethod
+    def runtime_resolution_fields_are_not_configurable(cls, value: Any) -> Any:
+        if isinstance(value, dict) and (
+            value.get("execution_backend", "host") != "host"
+            or value.get("execution_distro") is not None
+        ):
+            raise ValueError("execution backend and distro are selected from platform_invocations")
+        return value
+
 
 class ToolRegistryDocument(BaseModel):
     """Top-level registry document with unique tool names."""
@@ -83,6 +120,8 @@ def load_tool_registry(
     path: str | Path = DEFAULT_TOOL_REGISTRY_PATH,
     *,
     binary_resolver: Callable[[str], str | None] | None = None,
+    platform: str | None = None,
+    wsl_binary_resolver: Callable[[str, str], str | None] | None = None,
 ) -> dict[str, RegisteredTool]:
     """Load, validate, and resolve every registered binary before the runner starts."""
     registry_path = Path(path)
@@ -103,12 +142,30 @@ def load_tool_registry(
         raise ToolRegistryError(f"invalid tool registry {registry_path}: {exc}") from exc
 
     resolver = binary_resolver or shutil.which
+    selected_platform = platform or _current_platform_name()
     resolved_tools: dict[str, RegisteredTool] = {}
     for tool in document.tools:
         if tool.output_parser is not None and tool.output_parser not in OUTPUT_PARSERS:
             raise ToolRegistryError(
                 f"tool {tool.name!r} references unknown output parser {tool.output_parser!r}"
             )
+        invocation = tool.platform_invocations.get(selected_platform)
+        if invocation is not None:
+            remote_resolver = wsl_binary_resolver or _resolve_wsl_binary
+            resolved = remote_resolver(invocation.distro, invocation.binary_path)
+            if resolved is None:
+                raise ToolRegistryError(
+                    f"tool {tool.name!r} requires WSL binary {invocation.binary_path!r} "
+                    f"in distro {invocation.distro!r}, but it was not found or executable"
+                )
+            if resolved != invocation.binary_path:
+                raise ToolRegistryError("WSL binary resolver returned a path different from the configured path")
+            resolved_tools[tool.name] = tool.model_copy(update={
+                "binary_path": resolved,
+                "execution_backend": "wsl",
+                "execution_distro": invocation.distro,
+            })
+            continue
         configured_path = Path(tool.binary_path).expanduser()
         if configured_path.is_absolute() or len(configured_path.parts) > 1:
             resolved = str(configured_path.resolve()) if configured_path.is_file() else None
@@ -120,3 +177,31 @@ def load_tool_registry(
             )
         resolved_tools[tool.name] = tool.model_copy(update={"binary_path": str(Path(resolved).resolve())})
     return resolved_tools
+
+
+def _current_platform_name() -> str:
+    if sys.platform == "win32":
+        return "windows"
+    if sys.platform.startswith("linux"):
+        return "linux"
+    if sys.platform == "darwin":
+        return "macos"
+    return sys.platform
+
+
+def _resolve_wsl_binary(distro: str, binary_path: str) -> str | None:
+    executable = shutil.which("wsl.exe")
+    if executable is None:
+        return None
+    try:
+        result = subprocess.run(
+            [executable, "-d", distro, "--", "test", "-x", binary_path],
+            capture_output=True,
+            text=True,
+            timeout=10,
+            check=False,
+            shell=False,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return None
+    return binary_path if result.returncode == 0 else None

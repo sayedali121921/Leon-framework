@@ -52,6 +52,7 @@ class WSLSandboxRunner:
         arguments: Sequence[str],
         timeout_seconds: int,
         allowed_cidrs: Sequence[str],
+        binary_path: str | None = None,
     ) -> subprocess.CompletedProcess[str]:
         """Run a tool in WSL and return its captured process result."""
         payload: dict[str, Any] = {
@@ -61,6 +62,8 @@ class WSLSandboxRunner:
             "timeout_seconds": timeout_seconds,
             "allowed_cidrs": list(allowed_cidrs),
         }
+        if binary_path is not None:
+            payload["binary_path"] = binary_path
         return self._invoke(payload, timeout_seconds, [tool_name, *arguments])
 
     def run_generated_code(

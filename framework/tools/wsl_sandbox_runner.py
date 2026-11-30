@@ -160,17 +160,29 @@ def bwrap_command(
     task_dir: Path,
     tool: str,
     arguments: list[str],
+    binary_path: str | None = None,
 ) -> list[str]:
     if not TOOL_NAME_PATTERN.fullmatch(tool):
         raise SandboxSetupError("tool name contains unsupported characters")
-    binary = shutil.which(tool, path="/usr/bin:/bin")
-    if binary is None:
-        raise SandboxSetupError(f"tool {tool!r} is not installed in Kali WSL")
-    binary_path = Path(binary).resolve()
+    if binary_path is None:
+        binary = shutil.which(tool, path="/usr/bin:/bin")
+        if binary is None:
+            raise SandboxSetupError(f"tool {tool!r} is not installed in Kali WSL")
+        selected_binary = Path(binary).resolve()
+    else:
+        configured_binary = Path(binary_path)
+        if not configured_binary.is_absolute():
+            raise SandboxSetupError("configured platform binary must be an absolute path")
+        try:
+            selected_binary = configured_binary.resolve(strict=True)
+        except OSError as exc:
+            raise SandboxSetupError(f"configured platform binary is unavailable: {binary_path}") from exc
     try:
-        binary_path.relative_to(Path("/usr"))
+        selected_binary.relative_to(Path("/usr"))
     except ValueError as exc:
         raise SandboxSetupError("registered tool binary must resolve inside /usr") from exc
+    if not selected_binary.is_file() or not os.access(selected_binary, os.X_OK):
+        raise SandboxSetupError("registered tool binary must be an executable file")
     if any(not isinstance(arg, str) or "\x00" in arg for arg in arguments):
         raise SandboxSetupError("tool arguments must be strings without NUL bytes")
 
@@ -200,7 +212,7 @@ def bwrap_command(
     if Path("/etc/ssl/certs").is_dir():
         command.extend(["--dir", "/etc", "--dir", "/etc/ssl"])
         command.extend(["--ro-bind", "/etc/ssl/certs", "/etc/ssl/certs"])
-    command.extend(["--", str(binary_path), *arguments])
+    command.extend(["--", str(selected_binary), *arguments])
     return [
         "/usr/sbin/runuser",
         "--user", account.pw_name,
@@ -260,10 +272,13 @@ def execute_request(payload: object) -> dict[str, object]:
     arguments = payload.get("arguments")
     timeout = payload.get("timeout_seconds")
     generated = payload.get("generated_code")
+    binary_path = payload.get("binary_path")
     if not isinstance(task_id, str) or not isinstance(tool, str):
         raise SandboxSetupError("sandbox request is missing task_id or tool")
     if not isinstance(arguments, list):
         raise SandboxSetupError("sandbox request arguments must be a list")
+    if binary_path is not None and (not isinstance(binary_path, str) or "\x00" in binary_path):
+        raise SandboxSetupError("configured platform binary path must be text without NUL bytes")
     if not isinstance(timeout, int) or not 1 <= timeout <= MAX_TIMEOUT_SECONDS:
         raise SandboxSetupError("sandbox timeout is outside the configured range")
 
@@ -281,7 +296,7 @@ def execute_request(payload: object) -> dict[str, object]:
         if generated is not None:
             script_name = write_generated_script(task_dir, account, generated)
             arguments = [f"/workspace/{script_name}", *arguments]
-        command = bwrap_command(account, task_dir, tool, arguments)
+        command = bwrap_command(account, task_dir, tool, arguments, binary_path)
         environment = {"PATH": "/usr/sbin:/usr/bin:/sbin:/bin", "LANG": "C.UTF-8"}
         process = subprocess.Popen(
             command,

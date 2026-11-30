@@ -1,6 +1,11 @@
 tools:
   - name: nmap
     binary_path: nmap
+    platform_invocations:
+      windows:
+        backend: wsl
+        distro: kali-linux
+        binary_path: /usr/bin/nmap
     argument_template: ["-oX", "-", "{target}"]
     timeout_seconds: 300
     idempotent: true
@@ -9,6 +14,11 @@ tools:
     output_parser: parse_nmap_xml
   - name: gobuster
     binary_path: gobuster
+    platform_invocations:
+      windows:
+        backend: wsl
+        distro: kali-linux
+        binary_path: /usr/bin/gobuster
     argument_template: ["dir", "-u", "{url}", "-w", "{wordlist}"]
     timeout_seconds: 300
     idempotent: true
@@ -17,6 +27,11 @@ tools:
     output_parser: null
   - name: nikto
     binary_path: nikto
+    platform_invocations:
+      windows:
+        backend: wsl
+        distro: kali-linux
+        binary_path: /usr/bin/nikto
     argument_template: ["-host", "{target}"]
     timeout_seconds: 600
     idempotent: true
@@ -25,6 +40,11 @@ tools:
     output_parser: null
   - name: hydra
     binary_path: hydra
+    platform_invocations:
+      windows:
+        backend: wsl
+        distro: kali-linux
+        binary_path: /usr/bin/hydra
     argument_template: ["-L", "{userlist}", "-P", "{passlist}", "{target}", "{service}"]
     timeout_seconds: 300
     idempotent: false

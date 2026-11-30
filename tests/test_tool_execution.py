@@ -97,7 +97,7 @@ class RegisteredToolExecutorTests(unittest.TestCase):
             idempotent=True,
             risk_level="recon",
             requires_approval=False,
-        )
+        ).model_copy(update={"execution_backend": "wsl"})
         scope = TargetScope(allowed_cidrs=["192.168.56.0/24"])
         executor = RegisteredToolExecutor(
             {"nmap": nmap}, self.state, execution_enabled=True,
@@ -113,6 +113,7 @@ class RegisteredToolExecutorTests(unittest.TestCase):
             arguments=["-oX", "-", "192.168.56.10"],
             timeout_seconds=17,
             allowed_cidrs=["192.168.56.0/24"],
+            binary_path="ignored-host-binary",
         )
 
     def test_unregistered_tool_is_rejected_and_logged_before_execution(self):
