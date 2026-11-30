@@ -353,7 +353,9 @@ class RoleAgent:
                     state_store, task_id, self.name, tool_name, payload,
                 )
                 try:
-                    result = self.tool_dispatcher.invoke(tool_name, payload, capabilities)
+                    result = self.tool_dispatcher.invoke(
+                        tool_name, payload, capabilities, task_id=task_id,
+                    )
                 except ToolAccessDenied:
                     if state_store:
                         state_store.log_event(task_id, self.name, "command_rejected", "Command was denied by the allowlist", {

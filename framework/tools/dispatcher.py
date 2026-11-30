@@ -73,6 +73,8 @@ class ToolDispatcher:
         allowed_tools: Iterable[str],
         timeout: int | None = None,
         max_mem_mb: int = 256,
+        *,
+        task_id: str | None = None,
     ) -> dict[str, Any]:
         if tool_name not in self.KNOWN_TOOLS:
             raise ToolAccessDenied(f"unknown tool: {tool_name}")
