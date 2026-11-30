@@ -1,7 +1,7 @@
 import tempfile
 import unittest
 from unittest.mock import patch
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 
 from framework.config import AppConfig, ConfigError, load_config
 from framework.config.loader import AgentConfig, RAGConfig
@@ -22,8 +22,32 @@ class ConfigTests(unittest.TestCase):
             )
             (config_dir / "local.yaml").write_text("bind_host: 127.0.0.1\n", encoding="utf-8")
             config = load_config(config_dir)
-        self.assertEqual(config.data_dir, project / "data")
-        self.assertEqual(config.rag_sources["mitre"].path, project / "data" / "rag")
+            self.assertEqual(config.data_dir.resolve(), (project / "data").resolve())
+            self.assertEqual(config.rag_sources["mitre"].path.resolve(), (project / "data" / "rag").resolve())
+
+    def test_preserves_windows_absolute_model_paths_when_loaded_on_any_host(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            config_dir = Path(directory) / "framework" / "config"
+            config_dir.mkdir(parents=True)
+            (config_dir / "base.yaml").write_text(
+                "models:\n"
+                "  orchestrator:\n"
+                "    id: router\n"
+                "    path: C:/model-store/router.gguf\n"
+                f"    sha256: '{'0' * 64}'\n"
+                "  general:\n"
+                "    id: general\n"
+                "    path: C:/model-store/general.gguf\n"
+                f"    sha256: '{'1' * 64}'\n"
+                "agents: {}\n",
+                encoding="utf-8",
+            )
+            (config_dir / "local.yaml").write_text("{}\n", encoding="utf-8")
+            config = load_config(config_dir)
+        self.assertEqual(
+            PureWindowsPath(str(config.model_paths["orchestrator"])).as_posix(),
+            "C:/model-store/router.gguf",
+        )
 
     def test_rejects_public_api_bind_addresses(self) -> None:
         with tempfile.TemporaryDirectory() as directory:

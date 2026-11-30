@@ -6,7 +6,7 @@ from dataclasses import dataclass, field
 import ipaddress
 import hashlib
 import os
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 from typing import Any
 from urllib.parse import urlsplit
 
@@ -324,8 +324,10 @@ def load_config(config_dir: str | Path, profile: str = "local") -> AppConfig:
         if isinstance(value, dict):
             model_ids[str(alias)] = str(value.get("id", alias))
             if value.get("path"):
-                candidate = Path(str(value["path"]))
-                model_paths[str(alias)] = candidate if candidate.is_absolute() else project_root / candidate
+                model_path = str(value["path"])
+                candidate = Path(model_path)
+                is_absolute = candidate.is_absolute() or PureWindowsPath(model_path).is_absolute()
+                model_paths[str(alias)] = candidate if is_absolute else project_root / candidate
             if value.get("sha256"):
                 model_hashes[str(alias)] = str(value["sha256"])
         else:

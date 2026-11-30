@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 from typing import Any
 
 from framework.config import AppConfig
@@ -18,6 +18,14 @@ LLAMA_CPP_ARCHIVE_SHA256 = {
 }
 
 
+def _path_for_llama_swap(value: str | Path) -> str:
+    """Serialize native paths and Windows absolute paths independently of host OS."""
+    text = str(value)
+    windows_path = PureWindowsPath(text)
+    normalized = windows_path.as_posix() if windows_path.is_absolute() else Path(text).as_posix()
+    return normalized.replace('"', '\\"')
+
+
 def render_swap_config(config: AppConfig, llama_server: str | Path) -> dict[str, Any]:
     """Build model commands and groups from the hash-pinned local model config."""
     if set(config.model_paths) != set(config.models) or set(config.model_hashes) != set(config.models):
@@ -30,8 +38,8 @@ def render_swap_config(config: AppConfig, llama_server: str | Path) -> dict[str,
         context = config.model_contexts.get(alias, 8192)
         ngl = config.model_ngl.get(alias, 99)
         path = config.model_paths[alias]
-        path_text = str(path).replace("\\", "/").replace('"', '\\"')
-        binary_text = str(llama_server).replace("\\", "/").replace('"', '\\"')
+        path_text = _path_for_llama_swap(path)
+        binary_text = _path_for_llama_swap(llama_server)
         command = f'"{binary_text}" --model "{path_text}" --host 127.0.0.1 --port ${{PORT}} --jinja -c {context} -ngl {ngl}'
         current = {"cmd": command, "ttl": 0 if alias in core_aliases else 600}
         if model_id in unique and unique[model_id]["cmd"] != command:
