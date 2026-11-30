@@ -1,11 +1,14 @@
 import subprocess
 import sys
+import threading
 import tempfile
+import time
 import unittest
 from pathlib import Path
 from unittest.mock import Mock
 
-from framework.orchestrator.task_state import TaskStateStore
+from framework.api.approval import ApprovalGate, TaskRejected
+from framework.orchestrator.task_state import TaskStateStore, TaskStore
 from framework.tools.execution import RegisteredToolExecutor, ToolExecutionError
 from framework.tools.registry import RegisteredTool
 from framework.tools.scope import TargetScope
@@ -214,6 +217,136 @@ class RegisteredToolExecutorTests(unittest.TestCase):
             executor.execute("task-6", "nmap", ["-oN", "-", "127.0.0.1"])
 
         runner.assert_not_called()
+
+    def test_exploitation_execution_waits_for_manual_approval(self):
+        runner = Mock(return_value=subprocess.CompletedProcess([], 0, "done", ""))
+        task_id = "task-approval"
+        task_store = TaskStore(Path(self.tempdir.name) / "tasks.sqlite3")
+        task_store.create(task_id, {"task": "lab credential check"})
+        gate = ApprovalGate(task_store, lambda *_args: None, timeout_seconds=3)
+        hydra = RegisteredTool(
+            name="hydra",
+            binary_path=sys.executable,
+            argument_template=["-L", "{userlist}", "-P", "{passlist}", "{target}", "{service}"],
+            timeout_seconds=3,
+            idempotent=False,
+            risk_level="exploitation",
+            requires_approval=True,
+        )
+        executor = RegisteredToolExecutor(
+            {"hydra": hydra}, self.state, execution_enabled=True, runner=runner,
+            target_scope=TargetScope(allowed_cidrs=["192.168.56.0/24"]),
+            approval_gate=gate,
+        )
+        result = []
+        errors = []
+
+        def execute():
+            try:
+                result.append(executor.execute(
+                    task_id, "hydra",
+                    ["-L", "users.txt", "-P", "passwords.txt", "192.168.56.12", "ssh"],
+                ))
+            except Exception as exc:
+                errors.append(exc)
+
+        worker = threading.Thread(target=execute)
+        worker.start()
+        deadline = time.monotonic() + 2
+        while time.monotonic() < deadline and not gate.list_pending_approvals():
+            time.sleep(0.01)
+
+        self.assertIn(task_id, gate.list_pending_approvals())
+        runner.assert_not_called()
+        self.assertEqual(task_store.get_task(task_id)["status"], "pending_approval")
+        with self.assertRaises(PermissionError):
+            gate.resolve(task_id, "approve", auto_safe=True)
+
+        gate.resolve(task_id, "approve")
+        worker.join(timeout=2)
+
+        self.assertFalse(worker.is_alive())
+        self.assertEqual(errors, [])
+        self.assertEqual(result[0]["returncode"], 0)
+        runner.assert_called_once()
+        event_kinds = [event["kind"] for event in self.state.list_recent_task_state_events(task_id)]
+        self.assertIn("tool_approval_requested", event_kinds)
+        self.assertIn("tool_approval_granted", event_kinds)
+
+    def test_rejected_exploitation_approval_never_reaches_runner(self):
+        runner = Mock()
+        task_id = "task-rejected"
+        task_store = TaskStore(Path(self.tempdir.name) / "rejected-tasks.sqlite3")
+        task_store.create(task_id, {"task": "lab credential check"})
+        gate = ApprovalGate(task_store, lambda *_args: None, timeout_seconds=3)
+        hydra = RegisteredTool(
+            name="hydra",
+            binary_path=sys.executable,
+            argument_template=["-L", "{userlist}", "-P", "{passlist}", "{target}", "{service}"],
+            timeout_seconds=3,
+            idempotent=False,
+            risk_level="exploitation",
+            requires_approval=True,
+        )
+        executor = RegisteredToolExecutor(
+            {"hydra": hydra}, self.state, execution_enabled=True, runner=runner,
+            target_scope=TargetScope(allowed_cidrs=["192.168.56.0/24"]),
+            approval_gate=gate,
+        )
+        errors = []
+
+        def execute():
+            try:
+                executor.execute(
+                    task_id, "hydra",
+                    ["-L", "users.txt", "-P", "passwords.txt", "192.168.56.12", "ssh"],
+                )
+            except Exception as exc:
+                errors.append(exc)
+
+        worker = threading.Thread(target=execute)
+        worker.start()
+        deadline = time.monotonic() + 2
+        while time.monotonic() < deadline and not gate.list_pending_approvals():
+            time.sleep(0.01)
+
+        self.assertIn(task_id, gate.list_pending_approvals())
+        gate.resolve(task_id, "reject")
+        worker.join(timeout=2)
+
+        self.assertFalse(worker.is_alive())
+        self.assertEqual(len(errors), 1)
+        self.assertIsInstance(errors[0], TaskRejected)
+        runner.assert_not_called()
+        event_kinds = [event["kind"] for event in self.state.list_recent_task_state_events(task_id)]
+        self.assertIn("tool_approval_rejected", event_kinds)
+        self.assertNotIn("tool_execution", event_kinds)
+
+    def test_approval_required_tool_is_blocked_when_gate_is_missing(self):
+        runner = Mock()
+        hydra = RegisteredTool(
+            name="hydra",
+            binary_path=sys.executable,
+            argument_template=["-L", "{userlist}", "-P", "{passlist}", "{target}", "{service}"],
+            timeout_seconds=3,
+            idempotent=False,
+            risk_level="exploitation",
+            requires_approval=True,
+        )
+        executor = RegisteredToolExecutor(
+            {"hydra": hydra}, self.state, execution_enabled=True, runner=runner,
+            target_scope=TargetScope(allowed_cidrs=["192.168.56.0/24"]),
+        )
+
+        with self.assertRaisesRegex(ToolExecutionError, "no ApprovalGate"):
+            executor.execute(
+                "task-no-gate", "hydra",
+                ["-L", "users.txt", "-P", "passwords.txt", "192.168.56.12", "ssh"],
+            )
+
+        runner.assert_not_called()
+        event = self.state.list_recent_task_state_events("task-no-gate")[0]
+        self.assertEqual(event["detail"]["reason"], "approval_gate_unavailable")
 
 
 if __name__ == "__main__":

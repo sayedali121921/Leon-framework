@@ -51,6 +51,12 @@ class RegisteredTool(BaseModel):
             raise ValueError(f"unsupported argument_template placeholder or brace syntax: {item!r}")
         return value
 
+    @model_validator(mode="after")
+    def risky_tools_require_approval(self) -> "RegisteredTool":
+        if self.risk_level in {"exploitation", "post_exploitation"} and not self.requires_approval:
+            raise ValueError(f"{self.risk_level} tools must require human approval")
+        return self
+
 
 class ToolRegistryDocument(BaseModel):
     """Top-level registry document with unique tool names."""

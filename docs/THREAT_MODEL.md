@@ -21,7 +21,7 @@ Project Leon is built for authorized CTF competitions, isolated security labs, a
 - Log and PCAP paths are confined to `data/inputs/`; parser inputs and execution times are bounded.
 - Tool output and retrieved text are treated as untrusted data. Prompt wording is a supporting control, not a security boundary.
 - The watchdog limits steps and repeated calls. Code-level verification checks structured parser results; it does not establish that a remote target behaved in a particular way.
-- Approval checkpoints are available to workflows, but registered-tool execution does not yet invoke them. The executor's opt-in flag is not a substitute for the approval gate.
+- Tools marked `requires_approval` block in the existing `ApprovalGate`; a missing gate causes rejection. The executor must be given the same gate instance used by the API for GUI/TUI/CLI decisions. The executor is not yet wired into the service task pipeline, and its opt-in flag is not a substitute for the approval gate.
 - The child worker shares the service user's permissions and is not a full OS sandbox. On Windows the Python fallback has no kernel-enforced memory or CPU limits.
 
 ## Known limits

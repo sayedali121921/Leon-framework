@@ -1,7 +1,8 @@
 """Temporary subprocess path for registered tools.
 
-This runner is not sandboxed and does not enforce the live-tool allowlist,
-target scope, or approval gate. Keep it disabled until those controls are wired.
+The runner enforces registry arguments and configured target scope. Approval is
+required for marked tools when an API ApprovalGate is supplied. This path is
+not sandboxed or integrated into the API's task pipeline yet.
 """
 
 from __future__ import annotations
@@ -16,6 +17,7 @@ from typing import TYPE_CHECKING, Any
 from urllib.parse import urlsplit
 
 if TYPE_CHECKING:
+    from framework.api.approval import ApprovalGate
     from framework.orchestrator.task_state import TaskStateStore
 
 from .registry import RegisteredTool
@@ -44,12 +46,14 @@ class RegisteredToolExecutor:
         execution_enabled: bool = False,
         runner: Callable[..., subprocess.CompletedProcess[str]] = subprocess.run,
         target_scope: TargetScope | None = None,
+        approval_gate: ApprovalGate | None = None,
     ) -> None:
         self.registry = dict(registry)
         self.state_store = state_store
         self.execution_enabled = execution_enabled
         self.runner = runner
         self.target_scope = target_scope or load_target_scope()
+        self.approval_gate = approval_gate
 
     def execute(
         self,
@@ -85,6 +89,35 @@ class RegisteredToolExecutor:
         except TargetScopeError as exc:
             self._reject(task_id, tool_name, "target_out_of_scope")
             raise ToolExecutionError(f"target scope rejected tool {tool_name!r}: {exc}") from exc
+
+        if tool.requires_approval:
+            if self.approval_gate is None:
+                self._reject(task_id, tool_name, "approval_gate_unavailable")
+                raise ToolExecutionError(
+                    f"tool {tool_name!r} requires human approval, but no ApprovalGate is configured"
+                )
+            target = _approval_target(tool, arguments)
+            risk = "medium" if tool.risk_level == "recon" else "high"
+            description = f"Execute {tool.name} against {target}; risk: {tool.risk_level}."
+            self.state_store.append_task_state_event(task_id, "tool_approval_requested", {
+                "tool": tool_name,
+                "target": target,
+                "risk_level": tool.risk_level,
+                "idempotent": tool.idempotent,
+            })
+            try:
+                self.approval_gate.checkpoint(task_id, description, risk, tool.idempotent)
+            except Exception as exc:
+                kind = "tool_approval_rejected" if type(exc).__name__ == "TaskRejected" else "tool_approval_failed"
+                self.state_store.append_task_state_event(task_id, kind, {
+                    "tool": tool_name,
+                    "reason": type(exc).__name__,
+                })
+                raise
+            self.state_store.append_task_state_event(task_id, "tool_approval_granted", {
+                "tool": tool_name,
+                "target": target,
+            })
 
         argv = [tool.binary_path, *arguments]
         started = time.monotonic()
@@ -207,6 +240,15 @@ def _is_ip_or_hostname(value: str) -> bool:
                 and re.fullmatch(r"[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?", label)
                 for label in labels
             )
+
+
+def _approval_target(tool: RegisteredTool, arguments: list[str]) -> str:
+    for template, value in zip(tool.argument_template, arguments, strict=True):
+        if template == "{target}":
+            return value
+        if template == "{url}":
+            return urlsplit(value).hostname or "configured URL host"
+    return "configured target"
 
 
 def _as_text(value: str | bytes | None) -> str:
