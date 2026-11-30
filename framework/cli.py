@@ -14,7 +14,7 @@ from framework.eval import load_golden_sets, run_regression_suite
 from framework.orchestrator import EventLogger, TaskStore
 
 
-def _runtime(profile: str):
+def _build_runtime(profile: str):
     config_dir = Path(os.environ.get("CYBER_AGENT_CONFIG_DIR", Path(__file__).parent / "config"))
     config = load_config(config_dir, profile)
     logger = EventLogger(config.data_dir / "eval_logs.db")
@@ -38,9 +38,9 @@ def main() -> None:
     arguments = parser.parse_args()
 
     if arguments.check_system:
-        from framework.system_check import main_check_report
+        from framework.system_check import print_system_check_report
 
-        raise SystemExit(main_check_report())
+        raise SystemExit(print_system_check_report())
     if arguments.command is None:
         parser.error("a command is required unless --check-system is used")
 
@@ -56,7 +56,7 @@ def main() -> None:
         print(json.dumps(manifest, sort_keys=True))
         return
 
-    config, logger, orchestrator = _runtime(arguments.profile)
+    config, logger, orchestrator = _build_runtime(arguments.profile)
     if arguments.command == "eval":
         scores = run_regression_suite(orchestrator.agents, load_golden_sets(Path(__file__).parent / "eval" / "golden_sets"), logger)
         for name, score in scores.items():

@@ -10,9 +10,6 @@ import os
 from pathlib import Path
 import shutil
 import subprocess
-import sys
-import tempfile
-from typing import Any
 
 
 @dataclass(frozen=True)
@@ -32,45 +29,7 @@ class ResourceUsage:
     gpu_name: str | None = None
 
 
-MODEL_PRESETS: dict[int, dict[str, Any]] = {
-    6: {
-        "models": {
-            "orchestrator": "qwen3:1.7b",
-            "fast": "qwen3:4b-instruct",
-            "reasoner": "qwen3:4b-thinking",
-            "coder": "qwen2.5-coder:3b",
-            "general": "qwen3:4b-instruct",
-        },
-        "contexts": {"orchestrator": 4096, "fast": 4096, "reasoner": 8192, "coder": 8192, "general": 4096},
-    },
-    8: {
-        "models": {
-            "orchestrator": "qwen3:1.7b",
-            "fast": "qwen3:4b-instruct",
-            "reasoner": "qwen3:8b",
-            "coder": "qwen2.5-coder:7b",
-            "general": "qwen3:4b-instruct",
-        },
-        "contexts": {"orchestrator": 4096, "fast": 4096, "reasoner": 8192, "coder": 8192, "general": 4096},
-    },
-    16: {
-        "models": {
-            "orchestrator": "qwen3:4b-instruct",
-            "fast": "qwen3:8b",
-            "reasoner": "qwen3:14b",
-            "coder": "qwen2.5-coder:14b",
-            "general": "qwen3:8b",
-        },
-        "contexts": {"orchestrator": 4096, "fast": 8192, "reasoner": 16384, "coder": 8192, "general": 8192},
-    },
-}
-
-
-class SetupError(RuntimeError):
-    """A setup failure with a user-readable message."""
-
-
-def _ram_gb() -> float:
+def get_system_memory_gb() -> float:
     if os.name == "nt":
         class MemoryStatus(ctypes.Structure):
             _fields_ = [
@@ -92,7 +51,7 @@ def _ram_gb() -> float:
     return 0.0
 
 
-def _gpu_info() -> tuple[float, str | None, str]:
+def detect_gpu_and_vram() -> tuple[float, str | None, str]:
     nvidia_smi = shutil.which("nvidia-smi")
     if nvidia_smi:
         try:
@@ -164,8 +123,8 @@ $items | ConvertTo-Json -Compress
 
 
 def detect_hardware() -> HardwareInfo:
-    vram_gb, gpu_name, source = _gpu_info()
-    return HardwareInfo(ram_gb=round(_ram_gb(), 1), vram_gb=round(vram_gb, 1), gpu_name=gpu_name, detection_source=source)
+    vram_gb, gpu_name, source = detect_gpu_and_vram()
+    return HardwareInfo(ram_gb=round(get_system_memory_gb(), 1), vram_gb=round(vram_gb, 1), gpu_name=gpu_name, detection_source=source)
 
 
 def read_resource_usage() -> ResourceUsage:
@@ -220,97 +179,15 @@ def read_resource_usage() -> ResourceUsage:
     )
 
 
-def choose_tier(vram_gb: float) -> int:
-    """Select the closest supported tier; sub-6GB systems use the smallest preset."""
-    if vram_gb >= 16:
-        return 16
-    if vram_gb >= 8:
-        return 8
-    return 6
-
-
-def render_profile(tier: int) -> str:
-    if tier not in MODEL_PRESETS:
-        raise ValueError("hardware tier must be 6, 8, or 16 GB")
-    preset = MODEL_PRESETS[tier]
-    lines = [f"# Automatically generated for the {tier} GB VRAM tier.", "models:"]
-    lines.extend(f"  {alias}: {model}" for alias, model in preset["models"].items())
-    lines.append("model_contexts:")
-    lines.extend(f"  {alias}: {context}" for alias, context in preset["contexts"].items())
-    lines.append("")
-    return "\n".join(lines)
-
-
-def write_profile(config_dir: str | Path, tier: int) -> Path:
-    path = Path(config_dir) / "local.yaml"
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(render_profile(tier), encoding="utf-8")
-    return path
-
-
-def pull_models(tier: int, ollama_exe: str = "ollama") -> None:
-    if tier not in MODEL_PRESETS:
-        raise ValueError("hardware tier must be 6, 8, or 16 GB")
-    models = list(dict.fromkeys(MODEL_PRESETS[tier]["models"].values()))
-    for model in models:
-        print(f"Downloading {model}. Ollama will show download progress.", flush=True)
-        try:
-            subprocess.run([ollama_exe, "pull", model], check=True)
-        except FileNotFoundError as exc:
-            raise SetupError("Ollama is not installed or its executable path was not found.") from exc
-        except subprocess.CalledProcessError as exc:
-            raise SetupError(f"Download failed for {model}; check the connection and run setup again to retry.") from exc
-
-
-def run_sample_task(config_dir: str | Path) -> str:
-    from framework.bootstrap import build_orchestrator
-    from framework.config import load_config
-    from framework.orchestrator import EventLogger
-
-    with tempfile.TemporaryDirectory(prefix="cyber-agent-onboarding-") as temporary:
-        root = Path(temporary)
-        config = load_config(config_dir, "local")
-        logger = EventLogger(root / "events.db")
-        orchestrator = build_orchestrator(config, logger)
-        orchestrator.prewarm_resident()
-        result = orchestrator.dispatch_auto("Reply with one short sentence confirming that local model setup is ready.")
-        if result.get("status") != "ok" or not result.get("response"):
-            raise SetupError("The sample task did not complete. Check the selected models and available memory.")
-        return str(result["response"])
-
-
 def main() -> int:
-    parser = argparse.ArgumentParser(description="Detect hardware and prepare local model settings.")
-    parser.add_argument("--config-dir", required=True, help="user configuration directory")
-    parser.add_argument("--ollama-exe", default="ollama", help="Ollama executable path")
-    parser.add_argument("--tier", type=int, choices=(6, 8, 16), help="override automatic VRAM tier")
-    parser.add_argument("--skip-pull", action="store_true", help="write settings without downloading models")
-    parser.add_argument("--skip-sample", action="store_true", help="write settings without running the sample task")
+    parser = argparse.ArgumentParser(description="Print local system setup diagnostics.")
+    parser.add_argument("--config-dir", help="configuration directory (defaults to the bundled config)")
     args = parser.parse_args()
-    try:
-        hardware = detect_hardware()
-        tier = args.tier or choose_tier(hardware.vram_gb)
-        print(f"Detected {hardware.ram_gb:.1f} GB RAM; {hardware.vram_gb:.1f} GB VRAM ({hardware.gpu_name or hardware.detection_source}).")
-        if hardware.vram_gb < 6:
-            if hardware.gpu_name:
-                print("This GPU is below 6 GB; using the smallest model preset. CPU fallback may reduce speed.")
-            else:
-                print("No compatible GPU memory was detected; using the smallest model preset. Inference may run on the CPU and take longer.")
-        write_profile(args.config_dir, tier)
-        if not args.skip_pull:
-            pull_models(tier, args.ollama_exe)
-        if not args.skip_sample:
-            sample = run_sample_task(args.config_dir)
-            print(f"Sample task: {sample}")
-        print(f"Setup complete. Hardware tier: {tier} GB. Configuration: {Path(args.config_dir) / 'local.yaml'}")
-        return 0
-    except SetupError as exc:
-        print(f"Setup could not finish: {exc}", file=sys.stderr)
-        return 1
-    except Exception as exc:
-        # Keep the first-run flow approachable while preserving the raw reason for support.
-        print(f"Setup could not finish: {exc}. Check Ollama and the selected models, then rerun setup.", file=sys.stderr)
-        return 1
+    if args.config_dir:
+        os.environ["CYBER_AGENT_CONFIG_DIR"] = str(Path(args.config_dir).resolve())
+    from framework.system_check import print_system_check_report
+
+    return print_system_check_report()
 
 
 if __name__ == "__main__":

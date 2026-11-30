@@ -5,7 +5,7 @@ from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
 from framework.interface.connection import APIConnection
-from framework.system_check import CheckItem
+from framework.system_check import SystemCheckResult
 from ui.launcher import SetupBridge, main
 
 
@@ -42,7 +42,7 @@ class UILauncherTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             bridge = SetupBridge(APIConnection("http://127.0.0.1:8000", "token"), True, Path(directory))
             bridge.attach_window(window)
-            bridge._check_progress(CheckItem("cpu", "CPU instruction support", "checking", "Checking…"))
+            bridge._check_progress(SystemCheckResult("cpu", "CPU instruction support", "checking", "Checking…"))
         script = window.evaluate_js.call_args.args[0]
         self.assertIn("window.setupCheckUpdate", script)
         self.assertIn('"key": "cpu"', script)

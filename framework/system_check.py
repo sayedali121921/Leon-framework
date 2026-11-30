@@ -5,6 +5,7 @@ from __future__ import annotations
 from dataclasses import asdict, dataclass
 from datetime import UTC, datetime
 import json
+import hashlib
 import os
 from pathlib import Path
 import shutil
@@ -14,7 +15,7 @@ import urllib.request
 from typing import Callable, Iterable
 
 
-APP_NAME = "CyberAgentFramework"
+APPLICATION_DISPLAY_NAME = "CyberAgentFramework"
 EMBEDDING_MODEL = "nomic-embed-text-v1.5.Q4_K_M.gguf"
 EMBEDDING_MODEL_URL = (
     "https://huggingface.co/nomic-ai/nomic-embed-text-v1.5-GGUF/resolve/main/"
@@ -22,7 +23,13 @@ EMBEDDING_MODEL_URL = (
 )
 MIN_EMBEDDING_BYTES = 75_000_000
 EXPECTED_EMBEDDING_BYTES = 84_106_624
-WINDOWS_RELEASE_API = "https://api.github.com/repos/ggml-org/llama.cpp/releases/latest"
+WINDOWS_LLAMA_CPP_BASE = "https://github.com/ggml-org/llama.cpp/releases/download/b12644/"
+WINDOWS_LLAMA_SWAP_URL = "https://github.com/mostlygeek/llama-swap/releases/download/v272/llama-swap_272_windows_amd64.zip"
+WINDOWS_LLAMA_SWAP_SHA256 = "a1784767d662503bdc85649f939747109229306bd818e77a417c52da28c0084c"
+WINDOWS_LLAMA_SERVER_ASSETS = {
+    "cpu": ("llama-b12644-bin-win-cpu-x64.zip", "245c62729788171ee29259cc7c6a69ed2af79701dc537983d677c841d9076029"),
+    "cuda": ("llama-b12644-bin-win-cuda-12.4-x64.zip", "b72264d4a3222828ce9c6a818e38766797948f8503742b217937bfc823929a5d"),
+}
 GENERIC_WHEEL_INDEX = "https://abetlen.github.io/llama-cpp-python/whl/cpu"
 WHEEL_VARIANTS = {
     # The upstream CPU index is the conservative baseline. An AVX2 wheel must be
@@ -35,14 +42,14 @@ WHEEL_VARIANTS = {
 def app_data_dir() -> Path:
     root = os.environ.get("LOCALAPPDATA")
     if root:
-        return Path(root) / APP_NAME
+        return Path(root) / APPLICATION_DISPLAY_NAME
     if os.name == "nt":
-        return Path.home() / "AppData" / "Local" / APP_NAME
-    return Path.home() / ".local" / "share" / APP_NAME
+        return Path.home() / "AppData" / "Local" / APPLICATION_DISPLAY_NAME
+    return Path.home() / ".local" / "share" / APPLICATION_DISPLAY_NAME
 
 
 @dataclass(frozen=True)
-class CheckItem:
+class SystemCheckResult:
     key: str
     label: str
     status: str
@@ -53,7 +60,7 @@ class CheckItem:
 
 @dataclass(frozen=True)
 class SystemReport:
-    checks: tuple[CheckItem, ...]
+    checks: tuple[SystemCheckResult, ...]
     cpu_tier: str
     avx2: bool
     avx512: bool
@@ -70,7 +77,7 @@ class SystemReport:
         return {**asdict(self), "checks": [asdict(item) for item in self.checks]}
 
 
-def _log(path: Path, key: str, status: str, message: str, fix: str | None = None) -> None:
+def _log_setup_check(path: Path, key: str, status: str, message: str, fix: str | None = None) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     entry = {"timestamp": datetime.now(UTC).isoformat(), "check": key, "status": status, "message": message}
     if fix:
@@ -79,7 +86,7 @@ def _log(path: Path, key: str, status: str, message: str, fix: str | None = None
         stream.write(json.dumps(entry, ensure_ascii=False) + "\n")
 
 
-def _cpu_flags() -> set[str]:
+def get_cpu_instruction_flags() -> set[str]:
     try:
         import cpuinfo
 
@@ -90,7 +97,7 @@ def _cpu_flags() -> set[str]:
         return set()
 
 
-def _ram_gb() -> float | None:
+def get_system_memory_gb() -> float | None:
     try:
         import psutil
 
@@ -99,7 +106,7 @@ def _ram_gb() -> float | None:
         return None
 
 
-def _gpu() -> tuple[str | None, float | None]:
+def detect_gpu_and_vram() -> tuple[str | None, float | None]:
     nvidia_smi = shutil.which("nvidia-smi")
     if not nvidia_smi:
         return None, None
@@ -117,7 +124,7 @@ def _gpu() -> tuple[str | None, float | None]:
         return None, None
 
 
-def _binary_check(binary: Path) -> tuple[bool, str]:
+def _check_binary_version(binary: Path) -> tuple[bool, str]:
     if not binary.is_file():
         return False, f"llama-server is missing from {binary}. The model server is required."
     try:
@@ -130,7 +137,7 @@ def _binary_check(binary: Path) -> tuple[bool, str]:
     return True, version[0] if version else "llama-server starts successfully."
 
 
-def _binding_probe(python_executable: str = sys.executable) -> tuple[bool, str, int | None]:
+def _probe_embedding_binding(python_executable: str = sys.executable) -> tuple[bool, str, int | None]:
     code = (
         "from llama_cpp import llama_cpp; "
         "llama_cpp.llama_backend_init(); llama_cpp.llama_backend_free(); print('native runtime ready')"
@@ -150,7 +157,7 @@ def _binding_probe(python_executable: str = sys.executable) -> tuple[bool, str, 
     return False, f"The llama-cpp-python native check failed (exit {result.returncode}): {output[-800:]}", result.returncode
 
 
-def _disk_free(path: Path) -> int | None:
+def _get_free_disk_bytes(path: Path) -> int | None:
     try:
         path.mkdir(parents=True, exist_ok=True)
         return shutil.disk_usage(path).free
@@ -161,16 +168,18 @@ def _disk_free(path: Path) -> int | None:
 def run_system_check(
     root: str | Path | None = None,
     log: bool = True,
-    progress: Callable[[CheckItem], None] | None = None,
+    progress: Callable[[SystemCheckResult], None] | None = None,
 ) -> SystemReport:
     """Run the checks in onboarding order without changing the machine."""
     root_path = Path(root) if root else app_data_dir()
     model_dir = root_path / "models"
     binary = root_path / "bin" / "llama-server.exe"
+    swap_binary = root_path / "bin" / "llama-swap.exe"
+    swap_config = root_path / "config" / "llama-swap.yaml"
     log_path = root_path / "logs" / "setup.log"
-    checks: list[CheckItem] = []
+    checks: list[SystemCheckResult] = []
 
-    def update(item: CheckItem) -> None:
+    def update(item: SystemCheckResult) -> None:
         if progress is not None:
             try:
                 progress(item)
@@ -183,55 +192,121 @@ def run_system_check(
         ("ram", "System memory"),
         ("cpu", "CPU instruction support"),
         ("llama_server", "llama-server"),
+        ("llama_swap", "llama-swap model manager"),
         ("embedding_binding", "Nomic embedding runtime"),
         ("models", "Required model files"),
         ("disk", "Download disk space"),
     )
     for key, label in check_plan:
-        update(CheckItem(key, label, "checking", "Checking…"))
+        update(SystemCheckResult(key, label, "checking", "Checking…"))
 
     def add(key: str, label: str, status: str, message: str, optional: bool = False, fix: bool = False) -> None:
-        item = CheckItem(key, label, status, message, optional, fix)
+        item = SystemCheckResult(key, label, status, message, optional, fix)
         checks.append(item)
         if log:
-            _log(log_path, key, status, message)
+            _log_setup_check(log_path, key, status, message)
         update(item)
 
-    gpu_name, vram = _gpu()
+    gpu_name, vram = detect_gpu_and_vram()
     add("gpu", "GPU and VRAM", "pass" if gpu_name else "warning",
         f"{gpu_name} with {vram:.1f} GB VRAM detected." if gpu_name else "No NVIDIA GPU was detected. The app can run CPU-only, but model responses will be slower.", True)
 
-    ram = _ram_gb()
+    ram = get_system_memory_gb()
     add("ram", "System memory", "pass" if ram is not None and ram >= 8 else "warning",
         f"{ram:.1f} GB system RAM detected." if ram is not None else "System RAM could not be detected. Check that Windows memory reporting is available.", True)
 
-    flags = _cpu_flags()
+    flags = get_cpu_instruction_flags()
     avx2 = "avx2" in flags
     avx512 = any(flag.startswith("avx512") for flag in flags)
     tier = "avx512" if avx512 else "avx2" if avx2 else "generic"
     add("cpu", "CPU instruction support", "pass",
         f"Detected {tier.upper()} support. The generic wheel is safe for this system; faster variants will only be used when verified for these CPU features.")
 
-    binary_ok, binary_message = _binary_check(binary)
+    binary_ok, binary_message = _check_binary_version(binary)
     add("llama_server", "llama-server", "pass" if binary_ok else "fail", binary_message, False, not binary_ok)
 
-    binding_ok, binding_message, _ = _binding_probe()
+    config_dir = Path(os.environ.get("CYBER_AGENT_CONFIG_DIR", Path(__file__).parent / "config"))
+    app_config = None
+    config_error = None
+    try:
+        from framework.config import load_config
+        app_config = load_config(config_dir, "local")
+    except Exception as exc:
+        config_error = str(exc)
+    swap_ok = swap_binary.is_file() and swap_config.is_file() and app_config is not None
+    if swap_ok:
+        try:
+            import yaml
+            from framework.llama_swap import render_swap_config
+            configured = yaml.safe_load(swap_config.read_text(encoding="utf-8"))
+            expected = render_swap_config(app_config, binary)
+            swap_ok = configured == expected
+        except Exception as exc:
+            swap_ok = False
+            config_error = str(exc)
+    if swap_ok:
+        swap_message = f"llama-swap is installed and its generated config matches the pinned model roster ({swap_config})."
+    else:
+        swap_message = "llama-swap or its generated model config is missing or out of date. " + (config_error or "Install the pinned model manager and regenerate the local config.")
+    add("llama_swap", "llama-swap model manager", "pass" if swap_ok else "fail", swap_message, False, not swap_ok)
+
+    binding_ok, binding_message, _ = _probe_embedding_binding()
     add("embedding_binding", "Nomic embedding runtime", "pass" if binding_ok else "warning", binding_message, True, not binding_ok)
 
     model_path = model_dir / EMBEDDING_MODEL
     model_size = model_path.stat().st_size if model_path.is_file() else 0
-    model_ok = model_size >= MIN_EMBEDDING_BYTES
-    if model_ok:
-        model_message = f"{EMBEDDING_MODEL} is present ({model_size / 1_000_000:.1f} MB)."
-    elif model_size:
-        model_message = f"{EMBEDDING_MODEL} is incomplete ({model_size / 1_000_000:.1f} MB); at least {MIN_EMBEDDING_BYTES / 1_000_000:.0f} MB is required."
+    model_problems: list[str] = []
+    try:
+        config = app_config
+        if config is None:
+            raise RuntimeError(config_error or "configuration was unavailable")
+        if set(config.model_paths) != set(config.models) or set(config.model_hashes) != set(config.models):
+            model_problems.append("local.yaml must pin a path and SHA256 for every model alias")
+        verified: dict[Path, str] = {}
+        for alias, path in config.model_paths.items():
+            if not path.is_file():
+                model_problems.append(f"{alias}: missing {path}")
+                continue
+            if path not in verified:
+                digest = hashlib.sha256()
+                with path.open("rb") as model_file:
+                    for block in iter(lambda: model_file.read(1024 * 1024), b""):
+                        digest.update(block)
+                verified[path] = digest.hexdigest()
+            if verified[path].casefold() != config.model_hashes.get(alias, "").casefold():
+                model_problems.append(f"{alias}: SHA256 mismatch for {path}")
+        for name, pin in config.auxiliary_models.items():
+            path = pin["path"]
+            if not path.is_file():
+                model_problems.append(f"{name}: missing {path}")
+                continue
+            if path not in verified:
+                verified[path] = _calculate_sha256(path)
+            if verified[path].casefold() != pin["sha256"].casefold():
+                model_problems.append(f"{name}: SHA256 mismatch for {path}")
+        if not config.model_paths:
+            model_problems.append("no GGUF paths are configured")
+    except Exception as exc:
+        model_problems.append(f"could not read model pins: {exc}")
+    embedding_ok = model_size >= MIN_EMBEDDING_BYTES
+    if embedding_ok and _calculate_sha256(model_path).casefold() != "d4e388894e09cf3816e8b0896d81d265b55e7a9fff9ab03fe8bf4ef5e11295ac":
+        embedding_ok = False
+        model_problems.append(f"{EMBEDDING_MODEL}: SHA256 mismatch in {model_path}")
+    model_ok = not model_problems and embedding_ok
+    if model_problems:
+        model_message = "Pinned GGUF model check failed: " + "; ".join(model_problems)
+    elif not embedding_ok:
+        model_message = f"Pinned GGUF files are verified, but {EMBEDDING_MODEL} is missing or incomplete in {model_dir}."
     else:
-        model_message = f"{EMBEDDING_MODEL} is missing from {model_dir}."
-    add("models", "Required model files", "pass" if model_ok else "fail", model_message, False, not model_ok)
+        model_message = f"All configured GGUF SHA256 pins and {EMBEDDING_MODEL} passed integrity checks."
+    add("models", "Required model files", "pass" if model_ok else "fail", model_message, False, not model_problems and not embedding_ok)
 
-    free = _disk_free(root_path)
-    required_bytes = 0 if model_ok else EXPECTED_EMBEDDING_BYTES
-    required_bytes += 100_000_000 if not binary_ok else 0
+    free = _get_free_disk_bytes(root_path)
+    required_bytes = 0 if embedding_ok else EXPECTED_EMBEDDING_BYTES
+    if not binary_ok:
+        required_bytes += (358_032_118 if gpu_name else 25_097_513) * 3
+    if not swap_ok:
+        required_bytes += 24_174_334 * 3
     disk_ok = (required_bytes == 0 and free is None) or (free is not None and free >= required_bytes)
     if free is None:
         disk_message = "Free disk space could not be read. Check disk space before downloading required files."
@@ -241,14 +316,14 @@ def run_system_check(
         disk_message = f"Not enough free disk space: {required_bytes / 1_000_000_000:.2f} GB is needed, {free / 1_000_000_000:.2f} GB is available. No download can start yet."
     add("disk", "Download disk space", "pass" if disk_ok else "fail", disk_message)
 
-    hard_ok = binary_ok and model_ok and disk_ok
+    hard_ok = binary_ok and swap_ok and model_ok and disk_ok
     return SystemReport(
         tuple(checks), tier, avx2, avx512, ram, gpu_name, vram,
         free / (1024**3) if free is not None else None, required_bytes, hard_ok, False, False,
     )
 
 
-def _download(url: str, destination: Path, progress: Callable[[int, int | None], None] | None = None) -> None:
+def _download_file(url: str, destination: Path, progress: Callable[[int, int | None], None] | None = None) -> None:
     """Resume an interrupted HTTP download using a .part file and Range."""
     destination.parent.mkdir(parents=True, exist_ok=True)
     part = destination.with_suffix(destination.suffix + ".part")
@@ -272,16 +347,20 @@ def _download(url: str, destination: Path, progress: Callable[[int, int | None],
 
 def download_embedding_model(root: str | Path | None = None, progress: Callable[[int, int | None], None] | None = None) -> Path:
     root_path = Path(root) if root else app_data_dir()
-    report = run_system_check(root_path, log=False)
-    disk = _disk_free(root_path)
+    disk = _get_free_disk_bytes(root_path)
     if disk is not None and disk < EXPECTED_EMBEDDING_BYTES:
         raise RuntimeError(f"Need {EXPECTED_EMBEDDING_BYTES / 1_000_000_000:.2f} GB free, but only {disk / 1_000_000_000:.2f} GB is available.")
     destination = root_path / "models" / EMBEDDING_MODEL
-    _download(EMBEDDING_MODEL_URL, destination, progress)
+    _download_file(EMBEDDING_MODEL_URL, destination, progress)
     if destination.stat().st_size < MIN_EMBEDDING_BYTES:
         destination.unlink(missing_ok=True)
         raise RuntimeError("The downloaded model is smaller than expected and was removed. Retry when the connection is stable.")
-    _log(root_path / "logs" / "setup.log", "models", "pass", f"Downloaded {destination.stat().st_size} bytes.", "resumable Hugging Face download")
+    actual_hash = _calculate_sha256(destination)
+    expected_hash = "D4E388894E09CF3816E8B0896D81D265B55E7A9FFF9AB03FE8BF4EF5E11295AC"
+    if actual_hash.casefold() != expected_hash.casefold():
+        destination.unlink(missing_ok=True)
+        raise RuntimeError(f"The downloaded Nomic model failed SHA256 verification (expected {expected_hash}, got {actual_hash}); it was removed.")
+    _log_setup_check(root_path / "logs" / "setup.log", "models", "pass", f"Downloaded {destination.stat().st_size} bytes.", "resumable Hugging Face download")
     return destination
 
 
@@ -299,8 +378,8 @@ def install_embedding_binding(
     AVX2 tier. This avoids treating an unverified wheel as safe by default.
     """
     root_path = Path(root) if root else app_data_dir()
-    selected_probe = probe or _binding_probe
-    flags = _cpu_flags()
+    selected_probe = probe or _probe_embedding_binding
+    flags = get_cpu_instruction_flags()
     avx2_url = os.environ.get(WHEEL_VARIANTS["avx2"]["url_env"] or "")
     candidates: list[tuple[str, str]] = []
     if force_avx2 or ("avx2" in flags and avx2_url):
@@ -320,7 +399,7 @@ def install_embedding_binding(
         dependency_error = (dependencies.stdout or "") + (dependencies.stderr or "")
     if dependencies is None or dependencies.returncode != 0:
         message = f"Could not install the prebuilt Python dependencies for Nomic embeddings: {dependency_error[-500:]}"
-        _log(root_path / "logs" / "setup.log", "embedding_binding", "fail", message, "prebuilt dependencies unavailable")
+        _log_setup_check(root_path / "logs" / "setup.log", "embedding_binding", "fail", message, "prebuilt dependencies unavailable")
         warning = "This system's CPU isn't compatible with the AI retrieval component in the way we expected - the app will still work, but search/retrieval quality will be reduced."
         return False, warning, True
     for variant, index in candidates:
@@ -340,11 +419,11 @@ def install_embedding_binding(
             output = (installed.stdout or "") + (installed.stderr or "")
         ok, message, code = selected_probe() if installed is not None and installed.returncode == 0 else (False, output[-500:], getattr(installed, "returncode", None))
         if ok:
-            _log(root_path / "logs" / "setup.log", "embedding_binding", "pass", message, f"installed {variant} prebuilt wheel")
+            _log_setup_check(root_path / "logs" / "setup.log", "embedding_binding", "pass", message, f"installed {variant} prebuilt wheel")
             return True, message, False
         unsigned = code & 0xFFFFFFFF if isinstance(code, int) else 0
         illegal = unsigned == 0xC000001D or "illegal instruction" in message.casefold() or "illegal instruction" in output.casefold()
-        _log(root_path / "logs" / "setup.log", "embedding_binding", "fail", message, f"{variant} wheel failed")
+        _log_setup_check(root_path / "logs" / "setup.log", "embedding_binding", "fail", message, f"{variant} wheel failed")
         if variant == "avx2" and illegal:
             continue
         if variant == "generic":
@@ -354,50 +433,41 @@ def install_embedding_binding(
             continue
         break
     warning = "This system's CPU isn't compatible with the AI retrieval component in the way we expected — the app will still work, but search/retrieval quality will be reduced."
-    _log(root_path / "logs" / "setup.log", "embedding_binding", "warning", warning, "explicit hash embedding fallback")
+    _log_setup_check(root_path / "logs" / "setup.log", "embedding_binding", "warning", warning, "explicit hash embedding fallback")
     return False, warning, True
 
 
 def install_llama_server(root: str | Path | None = None, progress: Callable[[str], None] | None = None) -> Path:
-    """Download the official llama.cpp Windows CPU/CUDA release and validate it."""
+    """Install the exact, checksum-pinned llama.cpp Windows build."""
     if os.name != "nt":
         raise RuntimeError("Automatic llama-server download currently supports Windows only. Use the manual llama.cpp instructions for this operating system.")
     root_path = Path(root) if root else app_data_dir()
-    free = _disk_free(root_path)
-    if free is not None and free < 100_000_000:
-        raise RuntimeError(f"At least 0.10 GB is needed for llama-server; {free / 1_000_000_000:.2f} GB is available.")
-    try:
-        request = urllib.request.Request(WINDOWS_RELEASE_API, headers={"Accept": "application/vnd.github+json", "User-Agent": "CyberAgentFramework"})
-        with urllib.request.urlopen(request, timeout=20) as response:
-            release = json.loads(response.read().decode("utf-8"))
-    except Exception as exc:
-        raise RuntimeError(f"Could not check the official llama.cpp releases: {exc}") from exc
-    gpu_name, _ = _gpu()
+    gpu_name, _ = detect_gpu_and_vram()
     suffix = "cuda" if gpu_name else "cpu"
-    if "avx2" not in _cpu_flags():
-        raise RuntimeError("The official Windows llama.cpp packages are not verified for this CPU's instruction set. For a safe setup, use a llama.cpp binary built without AVX2 and place llama-server.exe and its DLLs in the app's LocalAppData\\CyberAgentFramework\\bin folder.")
-    assets = release.get("assets", [])
-    if suffix == "cuda":
-        asset = next((item for item in assets if "bin-win-cuda-" in item.get("name", "").casefold() and item.get("name", "").casefold().endswith("-x64.zip")), None)
-    else:
-        asset = next((item for item in assets if item.get("name", "").casefold().endswith("bin-win-cpu-x64.zip")), None)
-    if not asset:
-        raise RuntimeError(f"The latest official llama.cpp release has no Windows {suffix.upper()} x64 package. Try again later or use the manual install guide.")
-    free = _disk_free(root_path)
+    if "avx2" not in get_cpu_instruction_flags():
+        raise RuntimeError("The pinned llama.cpp Windows build requires AVX2, which this CPU does not report. Install a generic CPU build manually or use an AVX2-capable system.")
+    asset_name, expected_hash = WINDOWS_LLAMA_SERVER_ASSETS[suffix]
+    asset_url = WINDOWS_LLAMA_CPP_BASE + asset_name
+    archive_bytes = 358_032_118 if suffix == "cuda" else 25_097_513
     model_path = root_path / "models" / EMBEDDING_MODEL
     model_bytes = 0 if model_path.is_file() and model_path.stat().st_size >= MIN_EMBEDDING_BYTES else EXPECTED_EMBEDDING_BYTES
-    required = int(asset.get("size", 0)) * 3 + model_bytes
+    required = archive_bytes * 3 + model_bytes
+    free = _get_free_disk_bytes(root_path)
     if free is not None and free < required:
         raise RuntimeError(f"Not enough free disk space for the binary archive, extracted files, and model: about {required / 1_000_000_000:.2f} GB is needed, {free / 1_000_000_000:.2f} GB is available.")
-    archive = root_path / "downloads" / asset["name"]
+    archive = root_path / "downloads" / asset_name
     if progress:
-        progress(f"Downloading official llama.cpp {suffix.upper()} package...")
+        progress(f"Downloading pinned llama.cpp b12644 {suffix.upper()} package...")
     def transfer(downloaded: int, total: int | None) -> None:
         if progress:
             percentage = f"{downloaded / total * 100:.0f}%" if total else f"{downloaded / 1_000_000:.0f} MB"
-            progress(f"Downloading official llama.cpp {suffix.upper()} package: {percentage}")
+            progress(f"Downloading pinned llama.cpp b12644 {suffix.upper()} package: {percentage}")
 
-    _download(asset["browser_download_url"], archive, transfer)
+    _download_file(asset_url, archive, transfer)
+    actual_hash = _calculate_sha256(archive)
+    if actual_hash.casefold() != expected_hash:
+        archive.unlink(missing_ok=True)
+        raise RuntimeError(f"The downloaded llama.cpp archive failed SHA256 verification (expected {expected_hash}, got {actual_hash}); it was removed.")
     import zipfile
     destination = root_path / "bin"
     destination.mkdir(parents=True, exist_ok=True)
@@ -409,14 +479,61 @@ def install_llama_server(root: str | Path | None = None, progress: Callable[[str
         bundle.extractall(destination)
     archive.unlink(missing_ok=True)
     binary = destination / "llama-server.exe"
-    valid, message = _binary_check(binary)
+    valid, message = _check_binary_version(binary)
     if not valid:
         raise RuntimeError(message)
-    _log(root_path / "logs" / "setup.log", "llama_server", "pass", message, f"downloaded official {suffix} release")
+    _log_setup_check(root_path / "logs" / "setup.log", "llama_server", "pass", message, "installed pinned llama.cpp b12644 " + suffix)
     return binary
 
 
-def main_check_report() -> int:
+def _calculate_sha256(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as stream:
+        for block in iter(lambda: stream.read(1024 * 1024), b""):
+            digest.update(block)
+    return digest.hexdigest()
+
+
+def install_llama_swap(root: str | Path | None = None, progress: Callable[[str], None] | None = None) -> Path:
+    """Install pinned llama-swap v272 and generate its model/group config."""
+    if os.name != "nt":
+        raise RuntimeError("Automatic llama-swap setup currently supports Windows only.")
+    root_path = Path(root) if root else app_data_dir()
+    archive = root_path / "downloads" / "llama-swap_272_windows_amd64.zip"
+    required = 24_174_334 * 3
+    free = _get_free_disk_bytes(root_path)
+    if free is not None and free < required:
+        raise RuntimeError(f"Not enough free disk space for llama-swap: {required / 1_000_000_000:.2f} GB is needed, {free / 1_000_000_000:.2f} GB is available.")
+    if progress:
+        progress("Downloading pinned llama-swap v272...")
+    _download_file(WINDOWS_LLAMA_SWAP_URL, archive, lambda got, total: progress(f"Downloading llama-swap: {got / total * 100:.0f}%") if progress and total else None)
+    actual_hash = _calculate_sha256(archive)
+    if actual_hash.casefold() != WINDOWS_LLAMA_SWAP_SHA256:
+        archive.unlink(missing_ok=True)
+        raise RuntimeError(f"The llama-swap archive failed SHA256 verification (expected {WINDOWS_LLAMA_SWAP_SHA256}, got {actual_hash}); it was removed.")
+    import zipfile
+    destination = root_path / "bin"
+    destination.mkdir(parents=True, exist_ok=True)
+    with zipfile.ZipFile(archive) as bundle:
+        for member in bundle.infolist():
+            candidate = (destination / member.filename).resolve()
+            if destination.resolve() not in candidate.parents and candidate != destination.resolve():
+                raise RuntimeError("The llama-swap archive contains an unsafe path and was not extracted.")
+        bundle.extractall(destination)
+    archive.unlink(missing_ok=True)
+    executable = destination / "llama-swap.exe"
+    if not executable.is_file():
+        raise RuntimeError("Pinned llama-swap archive did not contain llama-swap.exe.")
+    from framework.config import load_config
+    from framework.llama_swap import write_swap_config
+    config_dir = Path(os.environ.get("CYBER_AGENT_CONFIG_DIR", Path(__file__).parent / "config"))
+    app_config = load_config(config_dir, "local")
+    config_path = write_swap_config(app_config, destination / "llama-server.exe", root_path / "config" / "llama-swap.yaml")
+    _log_setup_check(root_path / "logs" / "setup.log", "llama_swap", "pass", f"Generated {config_path} from pinned local model paths.", "installed pinned llama-swap v272")
+    return executable
+
+
+def print_system_check_report() -> int:
     report = run_system_check()
     print(json.dumps(report.as_dict(), indent=2))
     return 0 if report.continue_enabled else 1

@@ -8,19 +8,22 @@ from pathlib import Path
 import secrets
 import socket
 import sys
+import subprocess
 import threading
 import time
 from dataclasses import replace
 from typing import Any
 from urllib.parse import urlparse
+from urllib.request import urlopen, Request
 
 from framework.interface.connection import APIConnection, load_connection
 from framework.system_check import (
-    CheckItem,
+    SystemCheckResult,
     app_data_dir,
     download_embedding_model,
     install_embedding_binding,
     install_llama_server,
+    install_llama_swap,
     run_system_check,
 )
 
@@ -35,6 +38,9 @@ class SetupBridge:
         self.state_path = self.root / "config" / "setup-state.json"
         self.log_path = self.root / "logs" / "setup.log"
         self.window: Any = None
+        self.swap_process: subprocess.Popen[Any] | None = None
+        self.swap_api_url: str | None = None
+        self.runtime_error: str | None = None
 
     def attach_window(self, window: Any) -> None:
         self.window = window
@@ -47,7 +53,7 @@ class SetupBridge:
         except Exception:
             pass
 
-    def _check_progress(self, check: CheckItem) -> None:
+    def _check_progress(self, check: SystemCheckResult) -> None:
         if self.window is None:
             return
         try:
@@ -74,13 +80,21 @@ class SetupBridge:
         report = run_system_check(self.root, progress=self._check_progress)
         state = self._state()
         checks = {check.key: check for check in report.checks}
+        report_data = report.as_dict()
+        if self.runtime_error:
+            report_data["continue_enabled"] = False
+            report_data["checks"] = [
+                {**item, "status": "fail", "message": self.runtime_error} if item["key"] == "llama_swap" else item
+                for item in report_data["checks"]
+            ]
         return {
-            "report": report.as_dict(),
+            "report": report_data,
             "embedding_skipped": bool(state.get("embedding_skipped")),
             "degraded_embeddings": bool(state.get("degraded_embeddings")),
             "show_setup": self.packaged and (
                 not state.get("completed")
                 or not report.continue_enabled
+                or bool(self.runtime_error)
                 or (checks.get("embedding_binding") and checks["embedding_binding"].status != "pass" and not state.get("embedding_skipped"))
             ),
         }
@@ -96,12 +110,15 @@ class SetupBridge:
         try:
             report = run_system_check(self.root)
             disk = next(check for check in report.checks if check.key == "disk")
-            if key in {"llama_server", "models"} and disk.status != "pass":
+            if key in {"llama_server", "llama_swap", "models"} and disk.status != "pass":
                 raise RuntimeError(disk.message)
             if key == "llama_server":
                 install_llama_server(self.root, self._progress)
                 binary_dir = str(self.root / "bin")
                 os.environ["PATH"] = binary_dir + os.pathsep + os.environ.get("PATH", "")
+            elif key == "llama_swap":
+                install_llama_swap(self.root, self._progress)
+                self.start_runtime()
             elif key == "models":
                 download_embedding_model(self.root, self._download_progress)
                 os.environ["CYBER_AGENT_EMBEDDING_MODEL"] = str(self.root / "models" / "nomic-embed-text-v1.5.Q4_K_M.gguf")
@@ -118,6 +135,7 @@ class SetupBridge:
             self._log(key, "pass", "Automatic setup action completed.")
             return self._report()
         except Exception as exc:
+            self.runtime_error = str(exc) if key == "llama_swap" else None
             self._log(key, "fail", str(exc))
             raise RuntimeError(str(exc)) from exc
 
@@ -138,7 +156,7 @@ class SetupBridge:
             return {"degraded_embeddings": os.environ.get("CYBER_AGENT_EMBEDDING_MODE") == "hash"}
         report = run_system_check(self.root)
         if not report.continue_enabled:
-            raise RuntimeError("llama-server, the required model, and enough download disk space must be ready before continuing.")
+            raise RuntimeError("Pinned GGUF files, llama-server, llama-swap, and enough disk space must be ready before continuing.")
         binding = next(check for check in report.checks if check.key == "embedding_binding")
         if binding.status != "pass" and not reduced:
             raise RuntimeError("Nomic embeddings are unavailable. Choose the explicit reduced-functionality option to continue.")
@@ -162,13 +180,69 @@ class SetupBridge:
             os.environ["CYBER_AGENT_EMBEDDING_MODE"] = "hash"
         state.update({"completed": True, "completed_at": time.strftime("%Y-%m-%dT%H:%M:%S%z")})
         self._write_state(state)
+        self.start_runtime()
         self._log("setup", "pass", "First-run checks completed." if not degraded else "First-run checks completed with explicitly enabled hash embedding fallback.")
         return {"degraded_embeddings": degraded}
 
-    def _log(self, key: str, status: str, message: str) -> None:
-        from framework.system_check import _log
+    def start_runtime(self) -> None:
+        """Start the pinned local llama-swap proxy after setup has passed."""
+        if self.swap_process is not None and self.swap_process.poll() is None:
+            return
+        executable = self.root / "bin" / "llama-swap.exe"
+        server_binary = self.root / "bin" / "llama-server.exe"
+        config = self.root / "config" / "llama-swap.yaml"
+        if not executable.is_file() or not server_binary.is_file() or not config.is_file():
+            raise RuntimeError("The pinned llama-server and llama-swap runtime are not installed. Fix both system checks, then continue.")
+        config_dir = Path(os.environ.get("CYBER_AGENT_CONFIG_DIR", Path(__file__).parents[1] / "framework" / "config"))
+        from framework.config import load_config
+        app_config = load_config(config_dir, "local")
+        parsed = urlparse(app_config.llama_server_url)
+        listen = f"{parsed.hostname or '127.0.0.1'}:{parsed.port or 8080}"
+        self.swap_api_url = f"http://{listen}"
+        log_path = self.root / "logs" / "llama-swap.log"
+        log_path.parent.mkdir(parents=True, exist_ok=True)
+        with log_path.open("ab") as output:
+            self.swap_process = subprocess.Popen(
+                [str(executable), "--config", str(config), "--listen", listen],
+                cwd=str(self.root), stdout=output, stderr=subprocess.STDOUT,
+                creationflags=getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0),
+            )
+        deadline = time.monotonic() + 20
+        while time.monotonic() < deadline:
+            if self.swap_process.poll() is not None:
+                self.runtime_error = f"llama-swap exited during startup (code {self.swap_process.returncode}). Check {log_path}."
+                raise RuntimeError(self.runtime_error)
+            try:
+                with urlopen(Request(f"http://{listen}/health"), timeout=1) as response:
+                    if response.status == 200:
+                        self.runtime_error = None
+                        return
+            except OSError:
+                time.sleep(0.2)
+        self.runtime_error = f"llama-swap did not become ready. Check {log_path}."
+        raise RuntimeError(self.runtime_error)
 
-        _log(self.log_path, key, status, message)
+    def stop_runtime(self) -> None:
+        process = self.swap_process
+        if process is None or process.poll() is not None:
+            return
+        try:
+            request = Request((self.swap_api_url or "http://127.0.0.1:8080") + "/api/models/unload", data=b"{}", headers={"Content-Type": "application/json"}, method="POST")
+            with urlopen(request, timeout=2):
+                pass
+        except OSError:
+            pass
+        process.terminate()
+        try:
+            process.wait(timeout=10)
+        except subprocess.TimeoutExpired:
+            process.kill()
+            process.wait(timeout=5)
+
+    def _log(self, key: str, status: str, message: str) -> None:
+        from framework.system_check import _log_setup_check
+
+        _log_setup_check(self.log_path, key, status, message)
 
 
 def _is_loopback(host: str) -> bool:
@@ -260,14 +334,21 @@ def main() -> Any:
         server = thread = None
 
     bridge = SetupBridge(APIConnection(connection.base_url, token, connection.timeout_seconds), packaged)
+    if packaged and bridge._state().get("completed"):
+        try:
+            bridge.start_runtime()
+        except (OSError, RuntimeError):
+            # The setup screen receives the plain-language runtime error and can retry.
+            pass
     window = webview.create_window("Project Leon Framework", connection.base_url + "/", width=1100, height=750, min_size=(760, 520), js_api=bridge)
     bridge.attach_window(window)
     if server is not None:
-        window.events.closed += lambda: setattr(server, "should_exit", True)
+        window.events.closed += lambda: (setattr(server, "should_exit", True), bridge.stop_runtime())
     result = webview.start()
     if server is not None:
         server.should_exit = True
         thread.join(timeout=5)
+    bridge.stop_runtime()
     return result
 
 

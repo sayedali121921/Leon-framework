@@ -2,26 +2,28 @@ import tempfile
 import unittest
 from pathlib import Path
 from subprocess import CompletedProcess
+from types import SimpleNamespace
 from unittest.mock import patch
 
-from framework.system_check import CheckItem, SystemReport, install_embedding_binding, run_system_check
+from framework.system_check import SystemCheckResult, SystemReport, install_embedding_binding, run_system_check
 
 
 class SystemCheckTests(unittest.TestCase):
     def test_reports_order_and_blocks_missing_hard_requirements(self):
         with tempfile.TemporaryDirectory() as directory:
             updates = []
-            with patch("framework.system_check._gpu", return_value=(None, None)), \
-                    patch("framework.system_check._ram_gb", return_value=7.5), \
-                    patch("framework.system_check._cpu_flags", return_value=set()), \
-                    patch("framework.system_check._binary_check", return_value=(False, "binary missing")), \
-                    patch("framework.system_check._binding_probe", return_value=(False, "binding missing", 1)), \
-                    patch("framework.system_check._disk_free", return_value=4_000_000_000):
+            with patch("framework.system_check.detect_gpu_and_vram", return_value=(None, None)), \
+                    patch("framework.system_check.get_system_memory_gb", return_value=7.5), \
+                    patch("framework.system_check.get_cpu_instruction_flags", return_value=set()), \
+                    patch("framework.system_check._check_binary_version", return_value=(False, "binary missing")), \
+                    patch("framework.system_check._probe_embedding_binding", return_value=(False, "binding missing", 1)), \
+                    patch("framework.config.load_config", return_value=SimpleNamespace(models={}, model_paths={}, model_hashes={})), \
+                    patch("framework.system_check._get_free_disk_bytes", return_value=4_000_000_000):
                 report = run_system_check(directory, progress=updates.append)
-            self.assertEqual([item.key for item in report.checks], ["gpu", "ram", "cpu", "llama_server", "embedding_binding", "models", "disk"])
-            self.assertEqual([item.status for item in updates[:7]], ["checking"] * 7)
-            self.assertEqual([item.key for item in updates[7:]], [item.key for item in report.checks])
-            self.assertEqual([item.status for item in updates[7:]], [item.status for item in report.checks])
+            self.assertEqual([item.key for item in report.checks], ["gpu", "ram", "cpu", "llama_server", "llama_swap", "embedding_binding", "models", "disk"])
+            self.assertEqual([item.status for item in updates[:8]], ["checking"] * 8)
+            self.assertEqual([item.key for item in updates[8:]], [item.key for item in report.checks])
+            self.assertEqual([item.status for item in updates[8:]], [item.status for item in report.checks])
             self.assertEqual(report.checks[0].status, "warning")
             self.assertEqual(report.checks[1].status, "warning")
             self.assertFalse(report.continue_enabled)
@@ -39,8 +41,8 @@ class SystemCheckTests(unittest.TestCase):
             return CompletedProcess(command, 0, "installed", "")
 
         with tempfile.TemporaryDirectory() as directory, patch.dict("os.environ", {}, clear=False):
-            with patch("framework.system_check._cpu_flags", return_value={"avx2"}), \
-                    patch("framework.system_check._binding_probe", side_effect=lambda: next(probes)), \
+            with patch("framework.system_check.get_cpu_instruction_flags", return_value={"avx2"}), \
+                    patch("framework.system_check._probe_embedding_binding", side_effect=lambda: next(probes)), \
                     patch("framework.system_check.os.environ", {"CYBER_AGENT_LLAMA_AVX2_WHEEL": "https://example.invalid/avx2"}):
                 ok, message, degraded = install_embedding_binding(directory, runner=runner, force_avx2=True)
             log_contents = Path(directory, "logs", "setup.log").read_text(encoding="utf-8")
@@ -61,7 +63,7 @@ class SystemCheckTests(unittest.TestCase):
                 return CompletedProcess(command, 0, "dependencies installed", "")
             return CompletedProcess(command, 1, "", "no compatible wheel")
 
-        with tempfile.TemporaryDirectory() as directory, patch("framework.system_check._cpu_flags", return_value=set()):
+        with tempfile.TemporaryDirectory() as directory, patch("framework.system_check.get_cpu_instruction_flags", return_value=set()):
             ok, message, degraded = install_embedding_binding(directory, runner=runner)
         self.assertFalse(ok)
         self.assertTrue(degraded)
@@ -80,8 +82,8 @@ class SystemCheckTests(unittest.TestCase):
             return CompletedProcess(command, 0, "installed", "")
 
         with tempfile.TemporaryDirectory() as directory, \
-                patch("framework.system_check._cpu_flags", return_value={"avx2"}), \
-                patch("framework.system_check._binding_probe", side_effect=lambda: next(probes)), \
+                patch("framework.system_check.get_cpu_instruction_flags", return_value={"avx2"}), \
+                patch("framework.system_check._probe_embedding_binding", side_effect=lambda: next(probes)), \
                 patch("framework.system_check.os.environ", {"CYBER_AGENT_LLAMA_AVX2_WHEEL": "https://example.invalid/avx2"}):
             ok, message, degraded = install_embedding_binding(directory, runner=runner, force_avx2=True)
         self.assertFalse(ok)

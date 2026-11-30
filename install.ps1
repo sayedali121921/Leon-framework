@@ -1,15 +1,13 @@
 #!/usr/bin/env powershell
 [CmdletBinding()]
-param(
-    [ValidateSet(0, 6, 8, 16)]
-    [int]$Tier = 0
-)
+param()
 
 $ErrorActionPreference = 'Stop'
 $PSNativeCommandUseErrorActionPreference = $false
 $ProjectRoot = Split-Path -Parent $MyInvocation.MyCommand.Path
 $VenvPython = Join-Path $ProjectRoot '.venv\Scripts\python.exe'
-$ConfigDir = Join-Path $env:APPDATA 'CyberAgentFramework\config'
+$AppRoot = Join-Path $env:LOCALAPPDATA 'CyberAgentFramework'
+$ConfigDir = Join-Path $AppRoot 'config'
 
 function Refresh-ProcessPath {
     $userPath = [Environment]::GetEnvironmentVariable('Path', 'User')
@@ -26,7 +24,7 @@ function Install-WingetPackage([string]$PackageId) {
     Refresh-ProcessPath
 }
 
-Write-Host 'Checking Python and Ollama...' -ForegroundColor Cyan
+Write-Host 'Checking Python...' -ForegroundColor Cyan
 $python = Get-Command python -ErrorAction SilentlyContinue
 $pythonReady = $false
 if ($python) {
@@ -43,58 +41,37 @@ if (-not $pythonReady) {
     if ($LASTEXITCODE -ne 0) { throw 'Python 3.11 or newer is required.' }
 }
 
-$ollama = Get-Command ollama -ErrorAction SilentlyContinue
-if (-not $ollama) {
-    Install-WingetPackage 'Ollama.Ollama'
-    $ollama = Get-Command ollama -ErrorAction SilentlyContinue
-}
-if (-not $ollama) {
-    $candidate = Join-Path $env:LOCALAPPDATA 'Programs\Ollama\ollama.exe'
-    if (Test-Path -LiteralPath $candidate) { $ollama = Get-Item -LiteralPath $candidate }
-}
-if (-not $ollama) { throw 'Ollama installation was not found. Install Ollama for Windows, then rerun setup.' }
-if ($ollama -is [System.IO.FileInfo]) { $OllamaExe = $ollama.FullName } else { $OllamaExe = $ollama.Source }
-
 if (-not (Test-Path -LiteralPath $VenvPython)) {
     Write-Host 'Creating the private Python environment...' -ForegroundColor Cyan
     & $python.Source -m venv (Join-Path $ProjectRoot '.venv')
     if ($LASTEXITCODE -ne 0) { throw 'Could not create the Python environment.' }
 }
+
 Push-Location $ProjectRoot
 try {
-    Write-Host 'Installing framework and UI dependencies...' -ForegroundColor Cyan
-    & $VenvPython -m pip install --upgrade pip
-    if ($LASTEXITCODE -ne 0) { throw 'Python package setup failed while updating pip.' }
-    & $VenvPython -m pip install '.[ui,ollama]'
+    Write-Host 'Installing pinned framework and interface dependencies...' -ForegroundColor Cyan
+    & $VenvPython -m pip install '.[ui,rag]'
     if ($LASTEXITCODE -ne 0) { throw 'Python package setup failed. Check the network and rerun install.ps1.' }
 
-    $apiReady = $false
-    try { Invoke-RestMethod -Uri 'http://127.0.0.1:11434/api/tags' -TimeoutSec 2 | Out-Null; $apiReady = $true } catch { }
-    if (-not $apiReady) {
-        Start-Process -FilePath $OllamaExe -ArgumentList 'serve' -WindowStyle Hidden
-        for ($attempt = 0; $attempt -lt 60; $attempt++) {
-            Start-Sleep -Seconds 1
-            try { Invoke-RestMethod -Uri 'http://127.0.0.1:11434/api/tags' -TimeoutSec 2 | Out-Null; $apiReady = $true; break } catch { }
+    New-Item -ItemType Directory -Force -Path $ConfigDir | Out-Null
+    foreach ($name in @('base.yaml', 'local.yaml', 'agents.yaml')) {
+        $target = Join-Path $ConfigDir $name
+        if (-not (Test-Path -LiteralPath $target)) {
+            Copy-Item -LiteralPath (Join-Path $ProjectRoot "framework\config\$name") -Destination $target
         }
     }
-    if (-not $apiReady) { throw 'Ollama did not start. Restart Windows, confirm Ollama is installed, and rerun setup.' }
-
-    Write-Host 'Detecting hardware, selecting models, and downloading the recommended set...' -ForegroundColor Cyan
-    $setupArgs = @('-m', 'framework.onboarding', '--config-dir', $ConfigDir, '--ollama-exe', $OllamaExe)
-    if ($Tier -gt 0) { $setupArgs += @('--tier', [string]$Tier) }
-    & $VenvPython @setupArgs
-    if ($LASTEXITCODE -ne 0) { throw 'Model setup or the built-in sample task failed. Rerun install.ps1 to retry.' }
+    $env:CYBER_AGENT_CONFIG_DIR = $ConfigDir
 
     $launcher = @'
 $ErrorActionPreference = 'Stop'
-$env:CYBER_AGENT_CONFIG_DIR = Join-Path $env:APPDATA 'CyberAgentFramework\config'
+$env:CYBER_AGENT_CONFIG_DIR = Join-Path $env:LOCALAPPDATA 'CyberAgentFramework\config'
 $python = Join-Path $PSScriptRoot '.venv\Scripts\python.exe'
 if (-not (Test-Path -LiteralPath $python)) { throw 'The private Python environment is missing. Run install.ps1 again.' }
 Push-Location $PSScriptRoot
 try { & $python -m ui.launcher } finally { Pop-Location }
 '@
     Set-Content -LiteralPath (Join-Path $ProjectRoot 'run-ui.ps1') -Value $launcher -Encoding utf8
-    Write-Host 'Setup complete. Start the app with .\run-ui.ps1' -ForegroundColor Green
+    Write-Host 'Python setup is complete. Start the app with .\run-ui.ps1. The first-run screen will check and install the pinned local inference tools.' -ForegroundColor Green
 } finally {
     Pop-Location
 }
