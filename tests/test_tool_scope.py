@@ -1,6 +1,7 @@
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 from framework.tools.scope import TargetScopeError, load_target_scope
 
@@ -30,6 +31,17 @@ class TargetScopeConfigTests(unittest.TestCase):
 
         with self.assertRaisesRegex(TargetScopeError, "no target CIDRs"):
             scope.validate_target("127.0.0.1")
+
+    def test_environment_path_loads_machine_specific_scope(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "scope.yaml"
+            path.write_text("allowed_cidrs:\n  - 192.0.2.10/32\n", encoding="utf-8")
+            with patch.dict("os.environ", {"CYBER_AGENT_TARGET_SCOPE_FILE": str(path)}):
+                scope = load_target_scope()
+
+        scope.validate_target("192.0.2.10")
+        with self.assertRaisesRegex(TargetScopeError, "outside"):
+            scope.validate_target("192.168.56.105")
 
 
 if __name__ == "__main__":

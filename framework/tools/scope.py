@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import ipaddress
+import os
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
@@ -67,20 +68,21 @@ class TargetScope(BaseModel):
 DEFAULT_TARGET_SCOPE_PATH = Path(__file__).with_name("target_scope.yaml")
 
 
-def load_target_scope(path: str | Path = DEFAULT_TARGET_SCOPE_PATH) -> TargetScope:
+def load_target_scope(path: str | Path | None = None) -> TargetScope:
     """Load the configured CIDR allowlist; an empty list deliberately fails closed."""
+    selected_path = Path(path or os.environ.get("CYBER_AGENT_TARGET_SCOPE_FILE", DEFAULT_TARGET_SCOPE_PATH))
     try:
         import yaml
     except ImportError as exc:
         raise TargetScopeError("PyYAML is required to load target scope") from exc
 
     try:
-        with Path(path).open("r", encoding="utf-8") as handle:
+        with selected_path.open("r", encoding="utf-8") as handle:
             raw = yaml.safe_load(handle)
         return TargetScope.model_validate(raw)
     except OSError as exc:
-        raise TargetScopeError(f"cannot read target-scope config {path}: {exc}") from exc
+        raise TargetScopeError(f"cannot read target-scope config {selected_path}: {exc}") from exc
     except yaml.YAMLError as exc:
-        raise TargetScopeError(f"invalid YAML in target-scope config {path}: {exc}") from exc
+        raise TargetScopeError(f"invalid YAML in target-scope config {selected_path}: {exc}") from exc
     except ValidationError as exc:
-        raise TargetScopeError(f"invalid target-scope config {path}: {exc}") from exc
+        raise TargetScopeError(f"invalid target-scope config {selected_path}: {exc}") from exc
