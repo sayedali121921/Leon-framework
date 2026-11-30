@@ -4,7 +4,7 @@ services:
     environment:
       CYBER_AGENT_TOKEN: ${CYBER_AGENT_TOKEN:?Set a private API token in your environment}
       CYBER_AGENT_BIND_HOST: 172.30.251.2
-      CYBER_AGENT_OLLAMA_URL: http://host.docker.internal:11434
+      CYBER_AGENT_LLAMA_SERVER_URL: http://host.docker.internal:8080
     volumes:
       - ./data:/app/data
     ports:

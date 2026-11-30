@@ -1,12 +1,13 @@
 import io
 import json
+import hashlib
 import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import patch
 
 from framework.adapters import LlamaServerBackend
-from framework.agents import make_role_agent
+from framework.agents import create_role_agent
 from framework.orchestrator.grammar import schema_to_gbnf
 
 
@@ -39,7 +40,10 @@ class LlamaGrammarTests(unittest.TestCase):
             "required": ["response"], "additionalProperties": False,
         }
         with tempfile.TemporaryDirectory() as directory:
-            backend = LlamaServerBackend("http://127.0.0.1:8080", "small-local", directory)
+            model = Path(directory) / "model.gguf"
+            model.write_bytes(b"fixture")
+            backend = LlamaServerBackend("http://127.0.0.1:8080", "small-local", directory,
+                                          model_path=model, model_sha256=hashlib.sha256(b"fixture").hexdigest())
             returned = json.dumps({"choices": [{"message": {"content": json.dumps({"response": "checked"})}}]}).encode()
             with patch("framework.adapters.model_adapter.urlopen", return_value=io.BytesIO(returned)) as open_url:
                 result = backend.generate_structured("review input", "role", schema)
@@ -73,7 +77,7 @@ class LlamaGrammarTests(unittest.TestCase):
                 raise AssertionError("grammar-supported agent must request structured output")
 
         backend = GrammarBackend()
-        agent = make_role_agent("log_analyst", backend, allowed_tools=("parse_log",))
+        agent = create_role_agent("log_analyst", backend, allowed_tools=("parse_log",))
         parsed = agent._generate_constrained("inspect", "system", ("parse_log",))
         self.assertEqual(parsed["tool_calls"][0]["function"]["arguments"], {"path": "events.log"})
         self.assertIn("tool_calls", backend.schema["properties"])

@@ -79,6 +79,7 @@ class AppConfig:
     model_paths: dict[str, Path] = field(default_factory=dict)
     model_hashes: dict[str, str] = field(default_factory=dict)
     model_ngl: dict[str, int] = field(default_factory=dict)
+    auxiliary_models: dict[str, dict[str, Any]] = field(default_factory=dict)
     llama_server_url: str = "http://127.0.0.1:8080"
     low_confidence_agent: str | None = None
     command_allowlist: dict[str, dict[str, Any]] = field(default_factory=lambda: dict(DEFAULT_COMMAND_ALLOWLIST))
@@ -109,7 +110,7 @@ class AppConfig:
         if not 3 <= self.repetition_window <= 10:
             raise ConfigError("repetition_window must be between 3 and 10")
         parsed_server = urlsplit(self.llama_server_url)
-        if parsed_server.scheme != "http" or parsed_server.hostname not in {"127.0.0.1", "localhost", "::1"} or parsed_server.username:
+        if parsed_server.scheme != "http" or parsed_server.hostname not in {"127.0.0.1", "localhost", "::1", "host.docker.internal"} or parsed_server.username:
             raise ConfigError("llama_server_url must use the local loopback interface")
         if set(self.model_paths) - set(self.models) or set(self.model_hashes) - set(self.models):
             raise ConfigError("model_paths and model_hashes must use configured model aliases")
@@ -117,8 +118,18 @@ class AppConfig:
             raise ConfigError("every configured model path must have a pinned SHA256")
         if any(len(value) != 64 or any(char not in "0123456789abcdefABCDEF" for char in value) for value in self.model_hashes.values()):
             raise ConfigError("model_hashes entries must be SHA256 hex digests")
+        if any(
+            not isinstance(entry.get("path"), Path)
+            or not isinstance(entry.get("sha256"), str)
+            or len(entry["sha256"]) != 64
+            or any(char not in "0123456789abcdefABCDEF" for char in entry["sha256"])
+            for entry in self.auxiliary_models.values()
+        ):
+            raise ConfigError("every auxiliary model needs a local path and SHA256")
         if any(not 0 <= layers <= 999 for layers in self.model_ngl.values()):
             raise ConfigError("model_ngl entries must be between 0 and 999")
+        if set(self.model_ngl) - set(self.models):
+            raise ConfigError("model_ngl entries must use configured model aliases")
         if set(self.tool_timeouts) - SUPPORTED_TOOLS:
             raise ConfigError(f"tool_timeouts contains unsupported tools: {sorted(set(self.tool_timeouts) - SUPPORTED_TOOLS)}")
         if set(self.command_allowlist) - SUPPORTED_TOOLS:
@@ -203,7 +214,7 @@ class AppConfig:
                 raise ConfigError(f"fallback chain for {name} references unknown agents: {sorted(unknown)}")
 
 
-def _read_yaml(path: Path) -> dict[str, Any]:
+def _read_yaml_config(path: Path) -> dict[str, Any]:
     try:
         import yaml
     except ImportError as exc:
@@ -217,11 +228,11 @@ def _read_yaml(path: Path) -> dict[str, Any]:
     return parsed
 
 
-def _merge(base: dict[str, Any], override: dict[str, Any]) -> dict[str, Any]:
+def _deep_merge_config(base: dict[str, Any], override: dict[str, Any]) -> dict[str, Any]:
     merged = dict(base)
     for key, value in override.items():
         if isinstance(value, dict) and isinstance(merged.get(key), dict):
-            merged[key] = _merge(merged[key], value)
+            merged[key] = _deep_merge_config(merged[key], value)
         else:
             merged[key] = value
     return merged
@@ -238,14 +249,14 @@ def load_config(config_dir: str | Path, profile: str = "local") -> AppConfig:
         if base_root.name == "config" and base_root.parent.name == "framework"
         else base_root.parent
     )
-    raw = _merge(_read_yaml(base_root / "base.yaml"), _read_yaml(profile_root / f"{profile}.yaml"))
+    raw = _deep_merge_config(_read_yaml_config(base_root / "base.yaml"), _read_yaml_config(profile_root / f"{profile}.yaml"))
     tool_definitions: dict[str, dict[str, Any]] = {}
     registry_name = raw.get("agent_registry")
     if registry_name:
         registry_path = Path(registry_name)
         if not registry_path.is_absolute():
             registry_path = base_root / registry_path
-        registry = _read_yaml(registry_path)
+        registry = _read_yaml_config(registry_path)
         raw["agents"] = registry.get("agents", {})
         raw["fallback_chains"] = {
             name: entry.get("fallback_chain", []) for name, entry in raw["agents"].items()
@@ -254,7 +265,7 @@ def load_config(config_dir: str | Path, profile: str = "local") -> AppConfig:
         raw["command_allowlist"] = {
             name: {
                 "binary": definition.get("binary", "python"),
-                "argv_template": definition.get("argv_template", DEFAULT_WORKER_ARGV),
+                "argv_template": definition.get("argv_template", DEFAULT_PARSER_WORKER_ARGUMENT_TEMPLATE),
                 "payload_fields": definition.get("payload_fields", []),
             }
             for name, definition in tool_definitions.items()
@@ -349,7 +360,14 @@ def load_config(config_dir: str | Path, profile: str = "local") -> AppConfig:
         model_paths=model_paths,
         model_hashes=model_hashes,
         model_ngl={str(k): int(v) for k, v in raw.get("model_ngl", {}).items()},
-        llama_server_url=str(raw.get("llama_server_url", "http://127.0.0.1:8080")),
+        auxiliary_models={
+            str(name): {
+                "path": (Path(str(entry["path"])) if Path(str(entry["path"])).is_absolute() else project_root / str(entry["path"])),
+                "sha256": str(entry["sha256"]),
+            }
+            for name, entry in raw.get("auxiliary_models", {}).items()
+        },
+        llama_server_url=os.environ.get("CYBER_AGENT_LLAMA_SERVER_URL", str(raw.get("llama_server_url", "http://127.0.0.1:8080"))),
         low_confidence_agent=str(raw["low_confidence_agent"]) if raw.get("low_confidence_agent") else None,
         command_allowlist={name: dict(policy) for name, policy in raw.get("command_allowlist", DEFAULT_COMMAND_ALLOWLIST).items()},
         tool_definitions=tool_definitions,

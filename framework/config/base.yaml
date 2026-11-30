@@ -1,10 +1,10 @@
 models:
-  orchestrator: phi-4-mini-instruct-q4_k_m
-  fast: phi-4-mini-instruct-q4_k_m
-  reasoner: deepseek-r1:7b
-  coder: qwen2.5-coder:7b
-  general: mistral-7b-instruct-v0.3-q4_k_m
-  cleaner: qwen3:1.7b
+  orchestrator: leon-qwen3-4b-instruct
+  fast: leon-qwen3-4b-instruct
+  reasoner: leon-qwen3-4b-thinking
+  coder: leon-whiterabbitneo-7b
+  general: leon-qwen3-4b-instruct
+  cleaner: leon-qwen3-1.7b
 
 # Context budgets follow the configured role aliases; tune against available RAM/VRAM.
 model_contexts:
@@ -48,3 +48,4 @@ tool_timeouts:
   parse_log: 20
   parse_pcap: 30
 data_dir: data
+llama_server_url: http://127.0.0.1:8080

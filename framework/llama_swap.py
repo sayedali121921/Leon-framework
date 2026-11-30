@@ -30,8 +30,6 @@ def render_swap_config(config: AppConfig, llama_server: str | Path) -> dict[str,
         context = config.model_contexts.get(alias, 8192)
         ngl = config.model_ngl.get(alias, 99)
         path = config.model_paths[alias]
-        if not path.is_file():
-            raise ValueError(f"model file for {alias} does not exist: {path}")
         path_text = str(path).replace("\\", "/").replace('"', '\\"')
         binary_text = str(llama_server).replace("\\", "/").replace('"', '\\"')
         command = f'"{binary_text}" --model "{path_text}" --host 127.0.0.1 --port ${{PORT}} --jinja -c {context} -ngl {ngl}'

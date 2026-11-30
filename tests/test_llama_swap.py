@@ -16,19 +16,23 @@ class LlamaSwapConfigTests(unittest.TestCase):
         self.assertIn("--model \"C:/Users/user/models/Qwen3-1.7B-Q4_K_M.gguf\"", models["leon-qwen3-1.7b"]["cmd"])
         self.assertIn("-c 8192 -ngl 99", models["leon-whiterabbitneo-7b"]["cmd"])
         self.assertEqual(models["leon-qwen3-1.7b"]["ttl"], 0)
-        self.assertEqual(groups["core"]["members"], ["leon-qwen3-1.7b"])
+        self.assertEqual(
+            groups["core"]["members"],
+            ["leon-qwen3-1.7b", "leon-qwen3-4b-instruct"],
+        )
         self.assertFalse(groups["core"]["swap"])
         self.assertTrue(groups["core"]["persistent"])
         self.assertTrue(groups["heavy"]["swap"])
         self.assertFalse(groups["heavy"]["exclusive"])
         self.assertIn("leon-qwen3-4b-thinking", groups["heavy"]["members"])
 
-    def test_config_refuses_missing_local_model_file(self):
+    def test_config_can_be_generated_before_models_are_downloaded(self):
         config = load_config(Path(__file__).parents[1] / "framework" / "config")
         with tempfile.TemporaryDirectory() as directory:
-            config.model_paths["orchestrator"] = Path(directory) / "missing.gguf"
-            with self.assertRaisesRegex(ValueError, "does not exist"):
-                render_swap_config(config, "llama-server")
+            config.model_paths["cleaner"] = Path(directory) / "missing.gguf"
+            rendered = render_swap_config(config, "llama-server")
+        cleaner_model = config.models["cleaner"]
+        self.assertIn("missing.gguf", rendered["models"][cleaner_model]["cmd"])
 
 
 if __name__ == "__main__":

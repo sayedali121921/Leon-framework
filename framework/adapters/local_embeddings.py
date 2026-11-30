@@ -14,7 +14,7 @@ from typing import Any
 
 MODEL_FILENAME = "nomic-embed-text-v1.5.Q4_K_M.gguf"
 EMBEDDING_NAME = "nomic-embed-text-v1.5-gguf"
-DEFAULT_CONTEXT = 2048
+DEFAULT_EMBEDDING_CONTEXT_LENGTH = 2048
 
 
 class EmbeddingError(RuntimeError):
@@ -40,7 +40,7 @@ def resolve_model_path(model_path: str | Path | None = None) -> Path:
 
 
 @lru_cache(maxsize=2)
-def _load_model(model_path: str, n_ctx: int) -> Any:
+def _load_embedding_model(model_path: str, n_ctx: int) -> Any:
     try:
         from llama_cpp import Llama
     except (ImportError, OSError) as exc:
@@ -61,7 +61,7 @@ class NomicGGUFEmbedding:
 
     dimension = 768
 
-    def __init__(self, model_path: str | Path | None = None, n_ctx: int = DEFAULT_CONTEXT) -> None:
+    def __init__(self, model_path: str | Path | None = None, n_ctx: int = DEFAULT_EMBEDDING_CONTEXT_LENGTH) -> None:
         if n_ctx < 512:
             raise ValueError("Nomic embedding context must be at least 512 tokens")
         self.model_path = resolve_model_path(model_path)
@@ -80,7 +80,7 @@ class NomicGGUFEmbedding:
     def _embed(self, texts: list[str], prefix: str) -> list[list[float]]:
         if not texts:
             return []
-        model = _load_model(str(self.model_path), self.n_ctx)
+        model = _load_embedding_model(str(self.model_path), self.n_ctx)
         try:
             with _EMBEDDING_CALL_LOCK:
                 response = model.create_embedding([prefix + text for text in texts])
@@ -109,7 +109,7 @@ class NomicGGUFEmbedding:
 
     @staticmethod
     def build_from_config(config: dict[str, object]) -> "NomicGGUFEmbedding":
-        return NomicGGUFEmbedding(str(config["model_path"]), int(config.get("n_ctx", DEFAULT_CONTEXT)))
+        return NomicGGUFEmbedding(str(config["model_path"]), int(config.get("n_ctx", DEFAULT_EMBEDDING_CONTEXT_LENGTH)))
 
 
 class ExplicitHashEmbedding:

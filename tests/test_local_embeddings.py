@@ -26,7 +26,7 @@ class LocalEmbeddingTests(unittest.TestCase):
     def test_documents_and_queries_use_nomic_task_prefixes_and_normalize(self):
         model = FakeModel()
         with patch("framework.adapters.local_embeddings.resolve_model_path", return_value="fixture.gguf"), \
-                patch("framework.adapters.local_embeddings._load_model", return_value=model):
+                patch("framework.adapters.local_embeddings._load_embedding_model", return_value=model):
             embedding = NomicGGUFEmbedding(model_path="fixture.gguf")
             documents = embedding.embed_documents(["document"])
             queries = embedding.embed_queries(["query"])
@@ -40,7 +40,7 @@ class LocalEmbeddingTests(unittest.TestCase):
         model = FakeModel()
         model.create_embedding = lambda inputs: {"data": [{"embedding": [1.0]}]}
         with patch("framework.adapters.local_embeddings.resolve_model_path", return_value="fixture.gguf"), \
-                patch("framework.adapters.local_embeddings._load_model", return_value=model):
+                patch("framework.adapters.local_embeddings._load_embedding_model", return_value=model):
             with self.assertRaisesRegex(RuntimeError, "invalid embedding data"):
                 NomicGGUFEmbedding(model_path="fixture.gguf").embed_queries(["query"])
 

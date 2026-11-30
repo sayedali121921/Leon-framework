@@ -5,6 +5,8 @@ from __future__ import annotations
 from abc import ABC, abstractmethod
 from collections.abc import Mapping
 import json
+import hashlib
+from pathlib import Path
 from typing import Any
 from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
@@ -22,7 +24,7 @@ class ModelBackend(ABC):
                  keep_alive: str | int = "5m") -> dict[str, Any]:
         """Return a normalized assistant message."""
 
-    def loaded_models(self) -> list[dict[str, Any]]:
+    def get_loaded_models(self) -> list[dict[str, Any]]:
         return []
 
     def generate_structured(self, prompt: str, system: str, schema: dict[str, Any],
@@ -36,7 +38,8 @@ class LlamaServerBackend(ModelBackend):
     supports_grammar = True
 
     def __init__(self, base_url: str, model_name: str, grammar_dir: str = "data/grammars",
-                 timeout: float = 120.0, num_ctx: int = 8192) -> None:
+                 timeout: float = 120.0, num_ctx: int = 8192,
+                 model_path: str | Path | None = None, model_sha256: str | None = None) -> None:
         if num_ctx < 2048:
             raise ValueError("num_ctx must be at least 2048")
         self.base_url = base_url.rstrip("/")
@@ -44,6 +47,9 @@ class LlamaServerBackend(ModelBackend):
         self.grammar_dir = grammar_dir
         self.timeout = timeout
         self.num_ctx = num_ctx
+        self.model_path = Path(model_path) if model_path is not None else None
+        self.model_sha256 = model_sha256.casefold() if model_sha256 else None
+        self._pin_checked = False
 
     @staticmethod
     def server_args(executable: str, model_path: str, grammar_file: str | None = None,
@@ -57,6 +63,21 @@ class LlamaServerBackend(ModelBackend):
                  keep_alive: str | int = "5m") -> dict[str, Any]:
         return self._request(prompt, system, tools=tools)
 
+    def get_loaded_models(self) -> list[dict[str, Any]]:
+        request = Request(self.base_url + "/running", headers={"Accept": "application/json"}, method="GET")
+        try:
+            with urlopen(request, timeout=min(self.timeout, 10)) as response:
+                result = json.loads(response.read().decode("utf-8"))
+        except (OSError, URLError, HTTPError, ValueError) as exc:
+            raise ModelBackendError(f"unable to query llama-swap model state: {exc}") from exc
+        if isinstance(result, list):
+            return [dict(item) if isinstance(item, Mapping) else {"name": str(item)} for item in result]
+        if isinstance(result, dict):
+            models = result.get("models", result.get("running", []))
+            if isinstance(models, list):
+                return [dict(item) if isinstance(item, Mapping) else {"name": str(item)} for item in models]
+        raise ModelBackendError("llama-swap returned an unexpected running-model response")
+
     def generate_structured(self, prompt: str, system: str, schema: dict[str, Any],
                             keep_alive: str | int = "5m", options: dict[str, Any] | None = None,
                             grammar_name: str | None = None, grammar_file: str | None = None) -> dict[str, Any]:
@@ -69,6 +90,7 @@ class LlamaServerBackend(ModelBackend):
 
     def _request(self, prompt: str, system: str, tools: list[dict[str, Any]] | None = None,
                  schema: dict[str, Any] | None = None, options: dict[str, Any] | None = None) -> dict[str, Any]:
+        self._verify_model_pin()
         generation = options or {}
         payload: dict[str, Any] = {
             "model": self.model_name,
@@ -95,6 +117,22 @@ class LlamaServerBackend(ModelBackend):
         if not isinstance(message, Mapping) or not isinstance(message.get("content"), str):
             raise ModelBackendError("llama-server returned no chat message content")
         return dict(message)
+
+    def _verify_model_pin(self) -> None:
+        if self._pin_checked:
+            return
+        if self.model_path is None or self.model_sha256 is None:
+            raise ModelBackendError(f"Model {self.model_name} has no pinned GGUF path and SHA256 in local.yaml.")
+        if not self.model_path.is_file():
+            raise ModelBackendError(f"Model file for {self.model_name} is missing: {self.model_path}")
+        digest = hashlib.sha256()
+        with self.model_path.open("rb") as model_file:
+            for block in iter(lambda: model_file.read(1024 * 1024), b""):
+                digest.update(block)
+        actual = digest.hexdigest()
+        if actual.casefold() != self.model_sha256:
+            raise ModelBackendError(f"Model integrity check failed for {self.model_name}: expected SHA256 {self.model_sha256}, got {actual}.")
+        self._pin_checked = True
 
 
 class StaticBackend(ModelBackend):
