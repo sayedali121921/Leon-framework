@@ -1,7 +1,9 @@
+import subprocess
 import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import Mock
 
 from framework.orchestrator.task_state import TaskStateStore
 from framework.tools.execution import RegisteredToolExecutor, ToolExecutionError
@@ -17,7 +19,7 @@ class RegisteredToolExecutorTests(unittest.TestCase):
         self.tool = RegisteredTool(
             name="safe_test",
             binary_path=sys.executable,
-            argument_template=["{test_args}"],
+            argument_template=["-c", "print('local-safe-output')"],
             timeout_seconds=3,
             idempotent=True,
             risk_level="recon",
@@ -37,7 +39,7 @@ class RegisteredToolExecutorTests(unittest.TestCase):
     def test_captures_real_local_process_output_and_logs_execution(self):
         executor = RegisteredToolExecutor({"safe_test": self.tool}, self.state, execution_enabled=True)
 
-        result = executor.execute("task-2", "safe_test", ["-c", "print('local-safe-output')"])
+        result = executor.execute("task-2", "safe_test", self.tool.argument_template)
 
         self.assertEqual(result["returncode"], 0)
         self.assertEqual(result["stdout"].strip(), "local-safe-output")
@@ -48,18 +50,100 @@ class RegisteredToolExecutorTests(unittest.TestCase):
         self.assertEqual(event["detail"]["stdout"].strip(), "local-safe-output")
 
     def test_enforces_registry_timeout_and_records_timeout(self):
-        short_timeout_tool = self.tool.model_copy(update={"timeout_seconds": 1})
+        short_timeout_tool = self.tool.model_copy(update={
+            "timeout_seconds": 1,
+            "argument_template": ["-c", "import time; time.sleep(5)"],
+        })
         executor = RegisteredToolExecutor(
             {"safe_test": short_timeout_tool}, self.state, execution_enabled=True,
         )
 
-        result = executor.execute("task-3", "safe_test", ["-c", "import time; time.sleep(5)"])
+        result = executor.execute("task-3", "safe_test", short_timeout_tool.argument_template)
 
         self.assertTrue(result["timed_out"])
         self.assertIsNone(result["returncode"])
         self.assertGreaterEqual(result["elapsed_seconds"], 1)
         event = self.state.list_recent_task_state_events("task-3")[0]
         self.assertTrue(event["detail"]["timed_out"])
+
+    def test_unregistered_tool_is_rejected_and_logged_before_execution(self):
+        runner = Mock()
+        executor = RegisteredToolExecutor(
+            {"safe_test": self.tool}, self.state, execution_enabled=True, runner=runner,
+        )
+
+        with self.assertRaisesRegex(ToolExecutionError, "not registered"):
+            executor.execute("task-4", "nc", ["-c", "command"])
+
+        runner.assert_not_called()
+        event = self.state.list_recent_task_state_events("task-4")[0]
+        self.assertEqual(event["kind"], "tool_execution_rejected")
+        self.assertEqual(event["detail"]["reason"], "tool_not_registered")
+
+    def test_injection_style_target_is_rejected_by_argument_validation(self):
+        runner = Mock()
+        nmap = RegisteredTool(
+            name="nmap",
+            binary_path=sys.executable,
+            argument_template=["-oX", "-", "{target}"],
+            timeout_seconds=3,
+            idempotent=True,
+            risk_level="recon",
+            requires_approval=False,
+        )
+        executor = RegisteredToolExecutor(
+            {"nmap": nmap}, self.state, execution_enabled=True, runner=runner,
+        )
+
+        with self.assertRaisesRegex(ToolExecutionError, "were rejected"):
+            executor.execute("task-5", "nmap", ["-oX", "-", "127.0.0.1; rm -rf /"])
+
+        runner.assert_not_called()
+        event = self.state.list_recent_task_state_events("task-5")[0]
+        self.assertEqual(event["kind"], "tool_execution_rejected")
+        self.assertEqual(event["detail"]["reason"], "argument_validation_failed")
+
+    def test_valid_argument_vector_matches_the_registered_template(self):
+        runner = Mock(return_value=subprocess.CompletedProcess([], 0, "<nmaprun/>", ""))
+        nmap = RegisteredTool(
+            name="nmap",
+            binary_path=sys.executable,
+            argument_template=["-oX", "-", "{target}"],
+            timeout_seconds=3,
+            idempotent=True,
+            risk_level="recon",
+            requires_approval=False,
+        )
+        executor = RegisteredToolExecutor(
+            {"nmap": nmap}, self.state, execution_enabled=True, runner=runner,
+        )
+
+        result = executor.execute("task-7", "nmap", ["-oX", "-", "127.0.0.1"])
+
+        self.assertEqual(result["returncode"], 0)
+        runner.assert_called_once()
+        self.assertEqual(runner.call_args.args[0], [sys.executable, "-oX", "-", "127.0.0.1"])
+        self.assertFalse(runner.call_args.kwargs["shell"])
+
+    def test_registered_literal_flags_cannot_be_changed_or_extended(self):
+        runner = Mock()
+        nmap = RegisteredTool(
+            name="nmap",
+            binary_path=sys.executable,
+            argument_template=["-oX", "-", "{target}"],
+            timeout_seconds=3,
+            idempotent=True,
+            risk_level="recon",
+            requires_approval=False,
+        )
+        executor = RegisteredToolExecutor(
+            {"nmap": nmap}, self.state, execution_enabled=True, runner=runner,
+        )
+
+        with self.assertRaisesRegex(ToolExecutionError, "were rejected"):
+            executor.execute("task-6", "nmap", ["-oN", "-", "127.0.0.1"])
+
+        runner.assert_not_called()
 
 
 if __name__ == "__main__":

@@ -10,7 +10,10 @@ import subprocess
 import time
 from collections.abc import Callable, Mapping
 from pathlib import Path
+import ipaddress
+import re
 from typing import TYPE_CHECKING, Any
+from urllib.parse import urlsplit
 
 if TYPE_CHECKING:
     from framework.orchestrator.task_state import TaskStateStore
@@ -25,6 +28,8 @@ class ToolExecutionError(RuntimeError):
 class RegisteredToolExecutor:
     """Execute a registered binary directly and record its result in task state.
 
+    Registry membership is the tool-name allowlist, and each argument vector must
+    match its registered template exactly, with validation for placeholder values.
     ``execution_enabled`` defaults to false as a safety latch. Enabling it is
     temporary: callers must use only loopback/test commands until the allowlist,
     scope, approval, and sandbox phases are complete.
@@ -65,10 +70,13 @@ class RegisteredToolExecutor:
                 "registered tool execution is disabled until live-tool safety controls are wired"
             )
         if not isinstance(arguments, list) or any(not isinstance(arg, str) or "\x00" in arg for arg in arguments):
-            self.state_store.append_task_state_event(task_id, "tool_execution_rejected", {
-                "tool": tool_name, "reason": "invalid_argument_vector",
-            })
+            self._reject(task_id, tool_name, "invalid_argument_vector")
             raise ToolExecutionError("tool arguments must be a list of strings without NUL bytes")
+        try:
+            self._validate_arguments(tool, arguments)
+        except ValueError as exc:
+            self._reject(task_id, tool_name, "argument_validation_failed")
+            raise ToolExecutionError(f"arguments for registered tool {tool_name!r} were rejected: {exc}") from exc
 
         argv = [tool.binary_path, *arguments]
         started = time.monotonic()
@@ -115,6 +123,82 @@ class RegisteredToolExecutor:
         }
         self.state_store.append_task_state_event(task_id, "tool_execution", result)
         return result
+
+    def _reject(self, task_id: str, tool_name: str, reason: str) -> None:
+        self.state_store.append_task_state_event(task_id, "tool_execution_rejected", {
+            "tool": tool_name,
+            "reason": reason,
+        })
+
+    @classmethod
+    def _validate_arguments(cls, tool: RegisteredTool, arguments: list[str]) -> None:
+        template = tool.argument_template
+        if len(arguments) != len(template):
+            raise ValueError("argument count does not match the registered template")
+        for expected, actual in zip(template, arguments, strict=True):
+            if expected.startswith("{") and expected.endswith("}"):
+                cls._validate_template_value(expected[1:-1], actual)
+            elif actual != expected:
+                raise ValueError("literal flags and values must exactly match the registered template")
+
+    @staticmethod
+    def _validate_template_value(placeholder: str, value: str) -> None:
+        if not value or value.startswith("-") or any(
+            char in value for char in ";&|`$><\"'\r\n\t\x00"
+        ):
+            raise ValueError(f"{placeholder} contains an empty, option-like, or command-injection value")
+        if placeholder in {"target", "url", "service"} and any(char.isspace() for char in value):
+            raise ValueError(f"{placeholder} must be a single argument without whitespace")
+        if placeholder == "target":
+            if not _is_ip_or_hostname(value):
+                raise ValueError("target must be an IP address, CIDR, or hostname")
+        elif placeholder == "url":
+            parsed = urlsplit(value)
+            try:
+                valid_port = parsed.port is None or 1 <= parsed.port <= 65535
+            except ValueError:
+                valid_port = False
+            if (
+                parsed.scheme not in {"http", "https"}
+                or not parsed.hostname
+                or not valid_port
+                or parsed.username is not None
+                or parsed.password is not None
+            ):
+                raise ValueError("url must be an HTTP(S) URL with a valid host and port")
+            if not _is_ip_or_hostname(parsed.hostname):
+                raise ValueError("url host must be an IP address or hostname")
+        elif placeholder in {"wordlist", "userlist", "passlist"}:
+            if any(ord(char) < 32 for char in value):
+                raise ValueError(f"{placeholder} must be a path without control characters")
+        elif placeholder == "service":
+            if not re.fullmatch(r"[A-Za-z][A-Za-z0-9_-]{0,31}", value):
+                raise ValueError("service must be a simple protocol/service name")
+
+
+def _is_ip_or_hostname(value: str) -> bool:
+    try:
+        ipaddress.ip_address(value)
+        return True
+    except ValueError:
+        try:
+            ipaddress.ip_network(value, strict=False)
+            return "/" in value
+        except ValueError:
+            if value.casefold() == "localhost":
+                return True
+            if len(value) > 254:
+                return False
+            if value.endswith("."):
+                value = value[:-1]
+            if len(value) > 253:
+                return False
+            labels = value.split(".")
+            return bool(labels) and all(
+                1 <= len(label) <= 63
+                and re.fullmatch(r"[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?", label)
+                for label in labels
+            )
 
 
 def _as_text(value: str | bytes | None) -> str:

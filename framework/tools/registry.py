@@ -42,6 +42,13 @@ class RegisteredTool(BaseModel):
     def argument_template_has_no_blank_items(cls, value: list[str]) -> list[str]:
         if any(not item.strip() for item in value):
             raise ValueError("argument_template items must not be blank")
+        allowed_placeholders = {"target", "url", "wordlist", "userlist", "passlist", "service"}
+        for item in value:
+            if "{" not in item and "}" not in item:
+                continue
+            if item.startswith("{") and item.endswith("}") and item[1:-1] in allowed_placeholders:
+                continue
+            raise ValueError(f"unsupported argument_template placeholder or brace syntax: {item!r}")
         return value
 
 

@@ -38,6 +38,24 @@ class ToolRegistryTests(unittest.TestCase):
             with self.assertRaisesRegex(ToolRegistryError, "invalid tool registry"):
                 load_tool_registry(path, binary_resolver=lambda _name: sys.executable)
 
+    def test_rejects_an_unknown_argument_template_placeholder(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "registry.yaml"
+            path.write_text(
+                "tools:\n"
+                "  - name: nmap\n"
+                "    binary_path: nmap\n"
+                "    argument_template: ['{shell}']\n"
+                "    timeout_seconds: 30\n"
+                "    idempotent: true\n"
+                "    risk_level: recon\n"
+                "    requires_approval: false\n",
+                encoding="utf-8",
+            )
+
+            with self.assertRaisesRegex(ToolRegistryError, "invalid tool registry"):
+                load_tool_registry(path, binary_resolver=lambda _name: sys.executable)
+
     def test_rejects_an_unavailable_binary_with_a_clear_error(self):
         with self.assertRaisesRegex(ToolRegistryError, "nmap.*not found"):
             load_tool_registry(binary_resolver=lambda _name: None)
