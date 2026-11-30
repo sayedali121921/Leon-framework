@@ -3,14 +3,17 @@
 ## Before starting the service
 
 1. Set `CYBER_AGENT_TOKEN` to a long random value in the service environment.
-2. Confirm each model alias in `framework/config/local.yaml` exists in the local
-   Ollama installation. The runtime rejects non-local model endpoints.
-3. Confirm required local RAG snapshot directories exist, or accept that the
+2. Confirm each GGUF path and SHA256 in `framework/config/local.yaml` matches
+   the local model file. Model hashes are checked before first inference.
+3. Confirm the pinned llama.cpp `b12644` binary and llama-swap `v272` config
+   are installed. The GUI setup flow can install them and verify the generated
+   group config.
+4. Confirm required local RAG snapshot directories exist, or accept that the
    corresponding agent will return an explicit unavailable-RAG error.
-4. Select `local` for development or `hardened` for a loopback/private SSH deployment.
+5. Select `local` for development or `hardened` for a loopback/private SSH deployment.
    The hardened profile uses `native_rlimit`, so install the native extension on
    a supported POSIX host first.
-5. Put only approved log and PCAP files under `data/inputs/`. Parser tool paths
+6. Put only approved log and PCAP files under `data/inputs/`. Parser tool paths
    are relative to that directory and files larger than 128 MiB are rejected.
 
 To build the optional native extension, install the `native` extra and set both
@@ -20,9 +23,9 @@ or compiler errors fail the build instead of silently selecting the fallback.
 
 For Docker Compose, the API binds to the configured container address and is
 published only on host loopback. Inference uses the explicit
-`host.docker.internal:11434` host-gateway mapping to the Ollama service running
-on the same machine; do not replace it with a remote model endpoint. Adjust the
-container subnet and bind address together if the subnet conflicts locally.
+`host.docker.internal:8080` mapping to llama-swap on the same machine. The
+container must also be configured with model paths it can verify; the checked-in
+Windows `local.yaml` paths are not valid inside a Linux container.
 
 ## Routine maintenance
 

@@ -2,16 +2,16 @@
 
 Status reviewed against the authorized CTF/lab and local multi-agent goal. **Present** means code exists; **partial** means a related control exists but the checklist behavior is not complete; **operational** means it requires deployment measurements; **missing** means the project vision still needs implementation.
 
-The current onboarding tiers use a 1.7B router and Qwen Coder models; they do not match the target Qwen3-4B orchestrator and WhiteRabbitNeo specialist stack. Ollama manages residency today, and no llama-swap backend is configured.
+The local profile pins the existing Qwen3 and WhiteRabbitNeo GGUF files by absolute path and SHA256. Runtime calls now use llama-server through llama-swap. The packaged binaries and model-group behavior still require an end-to-end test on a supported NVIDIA GPU host.
 
 ## Model and inference
 
 | Item | Status | Evidence / remaining work |
 |---|---|---|
 | Router answers within 2–3 seconds | Operational | Router latency is recorded in `data/eval_logs.db`; no hardware-specific SLO is asserted or benchmarked. |
-| Full GPU offload, no CPU fallback | Operational | Runtime uses Ollama; this repository does not own GPU placement or llama.cpp logs. Verify in the model server for each model. |
+| Full GPU offload, no CPU fallback | Partially working | Generated llama-server commands request `-ngl 99`; actual VRAM placement is not verified in this environment. |
 | Per-model context matched to role | Present, operationally unmeasured | Per-alias `model_contexts` sets router/fast to 4k, reasoner to 16k, and coder/general to 8k. Tune against available memory. |
-| llama-swap exclusive groups evict under load | Missing / operational | No llama-swap integration exists; Ollama owns model residency. |
+| llama-swap core/heavy groups evict under load | Implemented, unverified | Config generation and pinned binary setup exist; runtime eviction still needs a hardware test. |
 | Cold-swap time per heavy model | Operational | Needs target-host measurements; no resident model management or latency benchmark exists here. |
 
 ## State and memory
@@ -21,7 +21,7 @@ The current onboarding tiers use a 1.7B router and Qwen Coder models; they do no
 | Shared append-only state every agent reads | Present | `TaskStateStore` is append-only in SQLite; each task dispatch reads its bounded summary first. |
 | Tried commands, raw results, hypotheses, ruled-out paths | Partial | Parser tool calls/results and model results are stored. The framework has no structured hypothesis/ruled-out output contract yet. |
 | Summarize state instead of forwarding raw history | Present | Agents receive compact summaries; compaction runs at the configured interval (15 events by default) while raw history remains. |
-| State survives model swaps/restarts | Present for API tasks | SQLite state persists; unfinished API requests are re-queued at startup. Model swaps are owned by Ollama. |
+| State survives model swaps/restarts | Present for API tasks | SQLite state persists; unfinished API requests are re-queued at startup. llama-swap owns model residency. |
 
 ## Tool execution and verification
 
@@ -73,15 +73,15 @@ The current onboarding tiers use a 1.7B router and Qwen Coder models; they do no
 | Item | Status | Evidence / remaining work |
 |---|---|---|
 | Timestamped decision/tool/model trace | Present | Hash-chained events contain route decisions, raw model replies, tool inputs/results, and latency; task state also stores tool/model results. |
-| Dashboard, active agent, VRAM, step count | Partial | Authenticated `/status` exposes active agents/steps and raw Ollama loaded-model data (including VRAM fields when supplied); no visual dashboard. |
+| Dashboard, active agent, VRAM, step count | Partial | Authenticated `/status` exposes active agents/steps and llama-swap running-model data; no visual dashboard. |
 | Failure classification | Partial | Stable classes cover model errors, invalid results, repeated calls, and exhausted fallback chains; routing latency and GPU failures remain operational signals. |
-| Constrained generation schema/grammar | Present for Ollama router | Router sends a JSON schema using Ollama `format`; parser checks remain in code. No GBNF file interface is needed by this backend. |
+| Constrained generation schema/grammar | Implemented, runtime unverified | Router sends a JSON Schema through llama-server chat completions and saves generated GBNF artifacts; actual constrained decoding needs a live model test. |
 | Explicit per-agent fallback chains | Present | YAML lists ordered fallback agents; exhaustion marks the result for human review. |
 | Periodic state compaction | Present | Compaction runs every 15 events by default and leaves the append-only source history intact. |
-| Keep planner reasoning out of execution context | Present | Planner module is a deterministic plan validator; its returned plan is distinct from model hidden reasoning. Agent output strips `<think>` blocks. |
+| Keep planner reasoning out of execution context | Present | Orchestrator module is a deterministic plan validator; its returned plan is distinct from model hidden reasoning. Agent output strips `<think>` blocks. |
 | Idempotency-aware retries | Present for current tools | Parser tools are read-only and are never automatically retried. Any future state-changing tool requires a separate approval/retry policy. |
 | Resume work after restart | Present for API tasks | Saved queued/running requests are re-enqueued on FastAPI startup. CLI process recovery is not implemented. |
-| YAML agent registry | Partial | YAML selects model, role, RAG, tools, pipelines, contexts, and fallbacks. Ollama has no llama-swap groups; router schema is code-defined rather than a grammar file. |
+| YAML agent registry | Partial | YAML selects model, role, RAG, tools, pipelines, contexts, fallbacks, and generated llama-swap model groups. Router schema remains code-defined. |
 
 ## Work added in this change set
 

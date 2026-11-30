@@ -1,6 +1,6 @@
 ﻿# Architecture
 
-Project Leon runs the interface, task orchestration, model calls, retrieval, and task state on one host. The GUI, TUI, and CLI share one local REST/WebSocket API. A TUI client may connect to that host over SSH or a private interface; model inference remains on the host through a validated local Ollama endpoint or a loopback llama.cpp server.
+Project Leon runs the interface, task orchestration, model calls, retrieval, and task state on one host. The GUI, TUI, and CLI share one local REST/WebSocket API. A TUI client may connect to that host over SSH or a private interface; inference stays local through llama-swap and llama-server.
 
 ```text
 GUI (pywebview) / TUI / CLI
@@ -23,7 +23,7 @@ GUI (pywebview) / TUI / CLI
 
 ## Agents and model residency
 
-`framework/config/agents.yaml` is the source of agent roles, models, templates, fallback chains, RAG scope, and tool grants. The packaged model preset maps the orchestrator, planner/reasoner, coder, and general roles to local Qwen family models. Ollama controls model loading/residency; `swap_group` is metadata only and there is no llama-swap controller in this repository.
+`framework/config/agents.yaml` is the source of agent roles, model aliases, templates, fallback chains, RAG scope, and tool grants. `framework/config/local.yaml` pins each GGUF path and SHA256. The packaged runtime generates a llama-swap config with a persistent, non-swapping core group and a mutually swapping heavy group. The llama-server command sets the configured context and `-ngl 99`; actual offload still depends on a compatible GPU build and available VRAM.
 
 The `ctf_analyst` specializes in reasoning over supplied challenge material. It does not receive executable tools. Active lab execution requires additional fixed-purpose adapters and project work; the current system must not report that an action occurred unless its output is actually present and verified.
 

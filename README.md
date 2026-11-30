@@ -1,103 +1,293 @@
-﻿# Project Leon Framework
+# Project Leon Framework
 
-Project Leon is a local-first, multi-agent cybersecurity framework for authorized CTF challenges, isolated labs, and security analysis. A small orchestrator routes work to specialist local language models, while SQLite state, scoped tools, local retrieval, watchdogs, verification, and human approval make each run inspectable.
+Project Leon is a local, multi-agent cybersecurity analysis framework for authorized lab and CTF research; after setup, model inference and task data stay on the local machine and can run offline on consumer hardware.
 
-The runtime is configured for local Ollama or a loopback llama.cpp server. Ollama inference is pinned to a local endpoint; remote model endpoints are rejected. API clients may connect over loopback or a private/SSH path to the same host, but model prompts are still processed on that host.
+> **Authorized use only.** Use this project only for testing, research, and learning where you have permission: your own labs, CTF platforms, VulnHub/HTB-style environments, or other explicitly authorized material. The tools currently shipped analyze supplied files (Nmap XML, logs, and PCAPs); they do **not** scan or exploit live targets. The threat-model documents describe active pentest workflows as not yet implemented and a capability gap; they do not declare active-target tooling permanently out of scope. Abliterated/uncensored models appear in the local model inventory for offensive-security research. Do not use them against systems without authorization. This is a statement of project intent, not legal advice.
 
-## Current capability boundary
+## Table of contents
 
-The project includes routing, specialist agents, pipelines, task recovery, compaction, audit logging, approval checkpoints, local RAG, and a pywebview GUI with TUI and CLI clients. The shipped CTF analyst can reason over challenge descriptions, source code, local files, and supplied tool output.
+- [What it does](#what-it-does)
+- [Architecture](#architecture)
+- [Model stack](#model-stack)
+- [Hardware](#hardware)
+- [Installation](#installation)
+- [Usage](#usage)
+- [Safety features](#safety-features)
+- [Configuration and local data](#configuration-and-local-data)
+- [Known limitations and verification status](#known-limitations-and-verification-status)
+- [Troubleshooting](#troubleshooting)
+- [Contributing and development](#contributing-and-development)
+- [License](#license)
+- [Credits](#credits)
 
-The current runnable tool registry contains only offline parsers: Nmap XML, logs, and PCAP. It does not yet launch network scans, exploit code, or arbitrary shell commands. Treat CTF/lab support today as analysis and planning over supplied evidence; do not infer that an active test was run from a model response. Active lab tools remain a project capability gap and require a fixed-purpose adapter, scoped target policy, deterministic verification, watchdog limits, audit events, and an approval path before they are added.
+## What it does
+
+- Routes analysis tasks to configured local specialist agents and pipelines.
+- Keeps shared task state and append-only event records in SQLite.
+- Checks structured tool results in code instead of accepting model claims as proof.
+- Retrieves from configured local Chroma collections when those stores are available.
+- Provides GUI, terminal UI, and CLI clients backed by one authenticated local API.
+
+The current tools analyze supplied evidence; they do not interact with live targets. The local models are small and can make mistakes. They are useful for execution-heavy, pattern-based analysis, but are not a substitute for human expertise on novel problems. This repository has no benchmark evidence that it is faster or better than skilled human CTF teams.
 
 ## Architecture
 
 ```text
-GUI (pywebview) / TUI (SSH) / CLI
-                  │
-          Local REST + WebSocket API
-                  │
-       Router → specialist registry
-          ├── local Ollama / llama.cpp
-          ├── local RAG snapshots
-          ├── SQLite task and event state
-          └── allowlisted parser workers
+GUI (pywebview) ─┐
+TUI (Textual) ───┼──> Authenticated REST + WebSocket API
+CLI (agentctl) ──┘                 │
+                                   v
+                         Orchestrator / router
+                                   │
+                 YAML agent registry and local models
+                    ├── llama-swap proxy
+                    │      └── llama.cpp llama-server → pinned GGUFs
+                    ├── shared SQLite task state and audit events
+                    ├── scoped local RAG collections (Chroma)
+                    └── fixed parser tools → child parser worker
 ```
 
-Agent definitions, model aliases, templates, fallback chains, retrieval scope, tool grants, and pipelines are configured under `framework/config/`. The repo entry point is for advanced users and does not run the packaged first-run wizard. The packaged desktop setup screen checks hardware and required local runtime/model files before opening the task UI.
+The design compensates for small-model limits with explicit task state, bounded routing, watchdogs, output schemas, and deterministic checks. Models help propose and summarize analysis; code enforces tool boundaries and validates supported parser results.
 
-## Local development
+**llama-swap status:** the project contains code to generate a llama-swap config and packaged setup code to install the pinned proxy and start it. The generated config defines a persistent core group and a swappable heavy group. Runtime group eviction has **not** been verified on real hardware, so the configuration is present but operational eviction is unconfirmed.
 
-Requirements: Python 3.11+, a local Ollama service with the configured models, and optional Chroma/llama-cpp dependencies for local RAG.
+The parser worker is a child process running with the service user's permissions. It is not a VM, container, or full OS sandbox. See [the threat model](docs/THREAT_MODEL.md).
+
+## Model stack
+
+These rows reflect the aliases in `framework/config/local.yaml` after aligning the orchestrator to the project's chosen Qwen3-4B-Instruct-2507 model. Approximate parameter counts are model sizes, not disk or RAM requirements. The listed GGUF repos are upstream download locations; local files are checked against hashes configured in the YAML. HF `main` branches are mutable unless you separately pin a repository revision.
+
+| Role / alias | Model and upstream GGUF repo | Approx. size | Configured residency | Role |
+|---|---|---:|---|---|
+| Orchestrator (`orchestrator`) | Qwen3-4B-Instruct-2507 — [`bartowski/Qwen_Qwen3-4B-Instruct-2507-GGUF`](https://huggingface.co/bartowski/Qwen_Qwen3-4B-Instruct-2507-GGUF) | 4B | Core/resident | Fast route selection and structured orchestration. Shares the same model ID and file as `fast`/`general`. |
+| General/fast (`general`, `fast`) | Qwen3-4B-Instruct-2507 — same repo above | 4B | Core/resident because the model ID is shared with the orchestrator | General analysis and fast specialist work. |
+| Planner/reasoner (`reasoner`) | Qwen3-4B-Thinking-2507 — [`bartowski/Qwen_Qwen3-4B-Thinking-2507-GGUF`](https://huggingface.co/bartowski/Qwen_Qwen3-4B-Thinking-2507-GGUF) | 4B | Heavy/swappable | Multi-step analysis for planner, triage, and log roles. |
+| CTF/code specialist (`coder`) | WhiteRabbitNeo-2.5-Qwen-2.5-Coder-7B — [`bartowski/WhiteRabbitNeo-2.5-Qwen-2.5-Coder-7B-GGUF`](https://huggingface.co/bartowski/WhiteRabbitNeo-2.5-Qwen-2.5-Coder-7B-GGUF) | 7B | Heavy/swappable | Configured for supplied challenge/code analysis; it has no executable tool grant in the current registry. |
+| Cleaner/compaction (`cleaner`) | Qwen3-1.7B — [`bartowski/Qwen_Qwen3-1.7B-GGUF`](https://huggingface.co/bartowski/Qwen_Qwen3-1.7B-GGUF) | 1.7B | Core/resident | Small model used for task-state compaction. |
+| Embeddings (`nomic_embedding`, auxiliary) | Nomic Embed v1.5 — [`nomic-ai/nomic-embed-text-v1.5-GGUF`](https://huggingface.co/nomic-ai/nomic-embed-text-v1.5-GGUF) | 0.1B | Loaded directly by the embedding adapter, outside llama-swap | Local document/query embeddings for RAG. |
+
+`local.yaml` also records a hash and local path for an abliterated Llama 3.1 8B file as `general_fallback`. The code that builds the runtime currently loads the `models` aliases; this auxiliary entry is not an active model fallback in the runtime. Its source repository is unresolved between candidate repos, so the file's provenance and corresponding download are not established by the config. Foundation-Sec-8B is not present in the active config or routing.
+
+The local GGUFs are SHA256-checked against local YAML values. This detects file mismatch but does not authenticate the publisher or pin the upstream HF revision. The packaged llama.cpp and llama-swap artifacts are pinned by release and archive hash in setup code.
+
+## Hardware
+
+The project's stated target is **8 GB VRAM and 16 GB system RAM**. Treat that as a target configuration, not a verified minimum or a measured guarantee. CPU inference may be possible with compatible llama.cpp binaries, but will be substantially slower; the packaged Windows llama.cpp installer currently requires AVX2. No fresh-machine GPU placement or full-roster memory benchmark has been reported.
+
+The Nomic embedding installer probes native support and can retry with a generic `llama-cpp-python` CPU wheel after an illegal-instruction failure (`0xC000001D`). If that also fails, the explicit degraded hash-embedding mode is used and labeled as reduced-quality retrieval. This fallback has been tested by simulated failure in tests, not on physical hardware with incompatible CPU instructions.
+
+## Installation
+
+### Beginner track (not yet available)
+
+A packaged Windows `.exe` is **not currently built or published**. Although packaged first-run setup code exists, this repository has no executable release build recipe and a fresh-machine installation has not been verified. There is no executable download link to provide yet.
+
+### Advanced track: run from source
+
+This path is independent of the future packaged installer. It requires Python `>=3.11,<3.14` (3.11, 3.12, or 3.13), Git, a local llama.cpp `llama-server`, llama-swap, and the GGUF files listed above. Downloading models and runtimes requires network access; inference itself is configured for local endpoints.
 
 ```powershell
-python -m venv .venv
+py -3.12 -m venv .venv
 .\.venv\Scripts\Activate.ps1
-python -m pip install -e ".[dev,ollama,rag,ui,tui]"
+python -m pip install --upgrade pip
+python -m pip install -e ".[dev]"
+python -m pip install -e ".[rag,ui,tui]"
 ```
 
-The source CLI and API are available through the package scripts after installation. To run the desktop shell from source:
+Clone the repository using its hosting URL, then run these commands from the checkout root. This checkout has no configured Git remote URL to copy into a clone command.
+
+Replace `-3.12` with an installed supported interpreter selector (`-3.11`, `-3.12`, or `-3.13`). The first install is the requested editable development install; the second adds optional RAG, GUI, and TUI dependencies. You can omit extras for interfaces/features you will not use.
+
+Download the configured Q4_K_M GGUFs with the Hugging Face CLI. First install its Python package, then download to a model folder:
+
+```powershell
+python -m pip install huggingface_hub
+$ModelDir = Join-Path $PWD "models"
+New-Item -ItemType Directory -Force -Path $ModelDir | Out-Null
+hf download bartowski/Qwen_Qwen3-4B-Instruct-2507-GGUF Qwen_Qwen3-4B-Instruct-2507-Q4_K_M.gguf --local-dir $ModelDir
+hf download bartowski/Qwen_Qwen3-4B-Thinking-2507-GGUF Qwen_Qwen3-4B-Thinking-2507-Q4_K_M.gguf --local-dir $ModelDir
+hf download bartowski/WhiteRabbitNeo-2.5-Qwen-2.5-Coder-7B-GGUF WhiteRabbitNeo-2.5-Qwen-2.5-Coder-7B-Q4_K_M.gguf --local-dir $ModelDir
+hf download bartowski/Qwen_Qwen3-1.7B-GGUF Qwen_Qwen3-1.7B-Q4_K_M.gguf --local-dir $ModelDir
+hf download nomic-ai/nomic-embed-text-v1.5-GGUF nomic-embed-text-v1.5.Q4_K_M.gguf --local-dir $ModelDir
+```
+
+The checked-in local profile currently contains machine-specific paths under `C:/Users/user/models/` and uses shortened Qwen filenames. Before running on another machine, edit each `path` in `framework/config/local.yaml` to match your files. For the 1.7B file, either set the configured path to the downloaded `Qwen_Qwen3-1.7B-Q4_K_M.gguf`, or rename the file to the configured basename. Keep the YAML SHA256 values aligned with the actual files; the loader validates file pins before model use. Do not treat the unresolved `general_fallback` file as a reproducible download until its source is resolved.
+
+The local profile expects the llama-swap proxy at `http://127.0.0.1:8080`. The packaged first-run setup generates `%LOCALAPPDATA%\CyberAgentFramework\config\llama-swap.yaml` from `local.yaml` and starts pinned binaries. For a source installation, install the compatible llama.cpp/llama-swap binaries yourself and generate a config from the edited model paths:
+
+```powershell
+$env:LEON_LLAMA_SERVER = Read-Host "Absolute path to llama-server.exe"
+@'
+import os
+from pathlib import Path
+from framework.config import load_config
+from framework.llama_swap import write_swap_config
+
+config = load_config(Path("framework/config"), "local")
+write_swap_config(config, Path(os.environ["LEON_LLAMA_SERVER"]), Path(r"config\llama-swap.yaml"))
+'@ | python -
+```
+
+Point the llama-swap process at that generated YAML using the option supported by the installed pinned release, then start the local API:
+
+```powershell
+$env:CYBER_AGENT_TOKEN = "replace-with-a-long-random-local-token"
+python main.py api --profile local
+```
+
+The API defaults to `127.0.0.1:8000`. Source mode does not run the beginner setup wizard. `CYBER_AGENT_CONFIG_DIR` can point the API at a directory containing `base.yaml`, `local.yaml`, and `agents.yaml`; `python main.py --config custom.yaml` is **not** a supported command. `python main.py --check-system` runs the one-off system diagnostic separately.
+
+## Usage
+
+All three clients connect to the same backend API, task store, history, and event records. Start the local API first, except that the desktop launcher can start a local API when one is not already reachable. Set `CYBER_AGENT_TOKEN` in each client environment to the same token used by the API.
+
+### GUI
+
+With the `ui` extra installed, launch the source GUI with:
 
 ```powershell
 python -m ui.launcher
 ```
 
-For API use, set a local random token and start the service:
+The UI presents a local task workspace with task submission, presets (`web`, `crypto`, `pwn`, `forensics`), task history, status, logs, and approval dialogs. Safe Mode starts on. The source launcher can connect to or start the local API; the packaged launcher additionally contains setup screens for hardware checks and runtime/model installation. A real desktop PyWebView launch has **not** been verified in the release checks; code/tests use mocks for that path.
+
+### TUI
+
+With the `tui` extra installed, run:
 
 ```powershell
-$env:CYBER_AGENT_TOKEN = "use-a-long-random-token-here"
-cyber-agent api --profile local
+agenttui
 ```
 
-The default model endpoint is `http://127.0.0.1:11434`. Configure a different local port with `CYBER_AGENT_OLLAMA_URL`; non-local inference endpoints are rejected. The API defaults to loopback. A specific private bind can be configured when using the TUI over SSH; public and wildcard binds are rejected.
+The TUI shows backend/resource status, a task and scope form, event log, presets, and history. It is intended for use on the host or over SSH to that host; SSH only transports the client connection and does not move model inference to the SSH client. A real SSH session has **not** been verified, and this project does not bundle or configure an SSH daemon. Approval modal keys are `y` to approve and `n` or `Esc` to reject. Main-screen keys are `d` raw event details, `h` history, `s` Safe Mode toggle (confirmation required to turn it off), and `Ctrl+C` to quit.
 
-## CTF and lab analysis
+### CLI (`agentctl`)
 
-Use the `ctf_challenge_review` pipeline or route directly to `ctf_analyst`. The analyst uses the configured coder model. Current packaged onboarding pulls a tiered Qwen Coder model; it does not yet install the WhiteRabbitNeo model in the project vision. The `pwn`, `web`, `crypto`, and `forensics` presets supply task context; provide challenge files and output under `data/inputs/` for the parser tools that accept files.
+Run `agentctl --help` or `agentctl <command> --help` for the installed command help. These commands require a reachable API and token except for `--help`:
 
-Do not submit targets outside an authorized competition or isolated lab. Current built-in tools parse evidence and do not contact the target. The GUI requires a concrete target/scope label and blocks wildcard scopes.
+| Command | Purpose |
+|---|---|
+| `agentctl run --target SCOPE --task TEXT [--preset web\|crypto\|pwn\|forensics] [--allow-tools] [--wait]` | Submit a task. `--allow-tools` exposes only that agent's configured offline parser tools; it does not enable live scanning. |
+| `agentctl status [--json]` | Show backend health/resources and active tasks. |
+| `agentctl history [--last N] [--target SCOPE]` | List recent saved tasks. |
+| `agentctl approve TASK_ID` / `agentctl reject TASK_ID` | Resolve a currently pending human checkpoint. |
+| `agentctl logs TASK_ID [--follow]` | Read saved events or follow live events. |
 
-## Interfaces
-
-- GUI: `python -m ui.launcher` or the packaged desktop build. The first-run system check is packaged-only; source users manage their own environment.
-- TUI: `agenttui`; intended for SSH sessions to the host running the local API.
-- CLI: `agentctl` for scriptable submissions and JSON results.
-- API: FastAPI REST and WebSocket endpoints on the configured local/private interface.
-
-All clients use the same task store and event feed.
-
-## Reliability and safety controls
-
-- SQLite task state and append-only audit events persist across model swaps and restarts.
-- Watchdog step/repetition limits, confidence routing, fallback chains, and bounded context reduce runaway loops.
-- Tool calls are checked against per-agent grants and a fixed command allowlist; workers use argv-only execution and bounded input paths.
-- Safe Mode withholds all tool schemas for a task; turn it off only when the configured offline parsers are needed. The CLI requires an explicit `--allow-tools` flag.
-- Tool results are tagged as untrusted data. Deterministic checks validate parser output; model claims do not replace checks.
-- Human approval checkpoints are available through the API and clients.
-- RAG queries use local snapshots; refresh is an explicit operator action.
-- Model inference uses a local Ollama or loopback llama.cpp endpoint. No external model API is supported by the runtime.
-
-These controls do not make the parser worker a full OS sandbox. See `docs/THREAT_MODEL.md` and `docs/ENGINEERING_READINESS.md` for tested limits and missing capabilities.
-
-## Configuration and data
-
-- `framework/config/base.yaml`: default model aliases, model contexts, retrieval sources, and pipelines.
-- `framework/config/local.yaml`: packaged local model aliases and service profile.
-- `framework/config/agents.yaml`: agent registry and fixed tool definitions.
-- `framework/config/agent_templates/`: agent role prompts.
-- `data/`: local databases, inputs, and RAG snapshots. Keep task records and snapshots out of version control.
-
-Refresh a RAG snapshot from a local JSONL source with `cyber-agent refresh-rag --profile local --source <name> --file <path> --version <label>`.
-
-## Verification
+PowerShell examples:
 
 ```powershell
-python -m unittest discover -s tests -v
-cyber-agent eval --profile local
+$env:CYBER_AGENT_TOKEN = "replace-with-the-same-api-token"
+agentctl status
+agentctl run --target "local sample files" --preset forensics --task "Summarize the supplied PCAP" --wait
+agentctl history --last 10
+$TaskId = "paste-a-task-id-here"
+agentctl logs $TaskId
+agentctl approve $TaskId
 ```
 
-The suite exercises routing, state recovery, watchdogs, approvals, tool restrictions, system setup, and local-only model configuration. Host GPU placement, model quality, and real CTF performance require measurement on the target machine.
+Expected output is task-specific. A submission prints `Task submitted: <id>`; with `--wait`, the CLI prints status updates and then `Task completed.` or an approval instruction. Exit codes implemented by the CLI are 0 for successful command/completion, 2 for a terminal task error/rejection/timeout, and 3 when a task reaches an approval checkpoint while waiting. Click usage/input failures use Click's error exit behavior. Approval checkpoints are supported by the API and clients, but the currently shipped parser-only workflow does not normally invoke a consequential-action approval.
 
-## Project status
+## Safety features
 
-This repository has the reliability and local routing foundation, and now includes an explicit CTF analysis role. The installer model tiers also differ from the target model stack: they use a 1.7B router and Qwen Coder aliases rather than the 4B Qwen orchestrator and WhiteRabbitNeo specialist. The project is not yet the complete execution-focused system described in the vision: there is no llama-swap integration, no active network/pentest tool adapter, no competition flag verifier, and no release build recipe for a standalone packaged `.exe`. The readiness checklist tracks these gaps rather than presenting them as completed features.
+- **Tool allowlist:** the YAML registry and dispatcher accept only `parse_nmap`, `parse_log`, and `parse_pcap`. These parse supplied files; no shell, scanner, or exploit tool is registered. The command policy runs a fixed Python parser worker with bounded inputs and timeouts.
+- **Target/scope input checks:** API and CLI/TUI reject blank, wildcard, and unrestricted scope strings. This is input validation, not a live-target CIDR/IP allowlist. Because shipped tools do not contact a target, there is no active network target policy to enforce yet.
+- **Human approval:** API checkpoint endpoints and GUI/TUI/CLI actions can approve or reject a task waiting at a checkpoint. The GUI/TUI show a decision dialog; CLI uses `agentctl approve TASK_ID` or `agentctl reject TASK_ID`. No active target operation currently invokes this gate.
+- **Safe Mode:** API requests default to Safe Mode, which withholds tool schemas. GUI and TUI start with Safe Mode on; the CLI only exposes configured tools when passed `--allow-tools`. Current tools are offline parsers. Turning Safe Mode off does not add tools or enable target access.
+- **Untrusted content and verification:** supplied files, tool output, and retrieved text are treated as untrusted. Code checks parser output structure; it cannot verify behavior of a remote target.
+- **Parser isolation:** parser subprocesses have bounded paths/timeouts and run under the service user's account. They are not a full OS sandbox and share that user's permissions. Broader VM/container isolation for router/tool execution is not implemented.
+- **API exposure:** API tokens are required; the default bind is loopback and configuration rejects public/wildcard addresses. For TUI over SSH, use a specific trusted private/VPN interface and protect the static token. Do not expose the API publicly.
+
+## Configuration and local data
+
+### Configuration
+
+The YAML registry is `framework/config/agents.yaml`; shared defaults are in `base.yaml`, and local runtime model paths/profile settings are in `local.yaml`. A deployment directory can be selected with `CYBER_AGENT_CONFIG_DIR` for `base.yaml`, the selected profile YAML, and the registry YAML.
+
+The agent registry defines:
+
+| Field | What it controls |
+|---|---|
+| `role`, `template_path` | Agent behavior label and prompt template. |
+| `model` | Alias resolved through the profile's model table. |
+| `swap_group` | Agent's logical residency grouping; generated llama-swap config derives core/heavy groups from model aliases. |
+| `fallback_chain` | Ordered agent fallback choices. |
+| `tools`, `idempotent_tools` | Granted parser names and which read-only tools may be retried as idempotent. |
+| `rag` / `rag_scope`, `rag_chunk_tokens` | Named retrieval collection access and per-agent chunk budget. |
+| `grammar_file` | Optional grammar file setting for an agent. |
+
+`base.yaml` also contains model contexts, RAG source names/paths/collections, pipelines, confidence threshold, step and repetition limits, parser timeouts, data directory, and compaction settings. `local.yaml` contains model IDs, absolute local GGUF paths, SHA256 values, context/offload settings, auxiliary model inventory, API bind, and local llama-server URL. Secrets belong in environment variables, not YAML. Backend connection settings are in `framework/config/interface.yaml` and can be overridden with `CYBER_AGENT_API_URL`, `CYBER_AGENT_API_HOST`, `CYBER_AGENT_API_PORT`, and `CYBER_AGENT_TOKEN`.
+
+### Data and logs
+
+The default `data/` directory stores task state (`tasks.db`), event/evaluation trace data (`eval_logs.db`), inputs (`inputs/`), and configured RAG snapshots (`rag_snapshots/`). The packaged setup log is `%LOCALAPPDATA%\CyberAgentFramework\logs\setup.log`. Task databases and snapshots may contain prompts, target labels, or evidence: back them up as sensitive data. Do not delete these files to troubleshoot without first deciding that you can lose task history or locally indexed data. Re-downloadable model binaries and generated caches can be rebuilt, but retain the YAML/hash configuration used to validate them.
+
+## Known limitations and verification status
+
+- **Scope:** file-analysis only. No active network scanning or exploitation tool is shipped. The docs describe active pentest work as not yet implemented, not a permanent project pivot.
+- **Models:** small local models can hallucinate, miss novel attack paths, or mishandle adversarial input. Human review remains necessary; the project has no current human-comparison benchmark result.
+- **llama-swap:** config generation and packaged setup are present; runtime core/heavy group eviction remains unverified on real hardware.
+- **Constrained decoding:** code generates/sends schema and grammar-related constraints, but end-to-end GBNF constrained decoding against the live configured model is unverified.
+- **RAG:** Nomic embedding code and scoped collections exist, but a real persistent Chroma index/query round trip with ranked-result validation remains unverified. The development `local.yaml` and packaged setup also use different expected Nomic model locations; check the path for your deployment.
+- **Hash embeddings:** explicit degraded hash retrieval is available with a separate collection and reduced retrieval quality. Its CPU-incompatibility fallback path has simulated-failure coverage only, not testing on incompatible physical hardware.
+- **Interfaces:** FastAPI and client code are present. A real PyWebView desktop launch and a real SSH TUI session remain unverified. A standalone backend/API smoke test on a fresh machine is also outstanding.
+- **Packaging:** no packaged executable build recipe/spec or fresh-machine install has been completed.
+- **Hardware:** no real GPU offload, VRAM placement, or full model-swap performance measurement has been confirmed on the target hardware.
+- **Supply chain:** local model files have configured SHA256 checks, but their HF revisions are not pinned in YAML. The abliterated auxiliary model's repository provenance is unresolved. Recheck the pinned `diskcache==5.6.3` advisory in [`docs/SECURITY_NOTES.md`](docs/SECURITY_NOTES.md) before releases; its status is time-sensitive and this README does not assert that the advisory has cleared.
+- **Licensing:** the repository currently has no root project `LICENSE` or third-party notices file. Review [License](#license) before redistribution.
+
+The current source profile records the Nomic embedding path under `C:/Users/user/models/`, while packaged setup checks `%LOCALAPPDATA%\CyberAgentFramework\models\`. That machine-specific mismatch has not been resolved generally; edit the profile or place the model where the active setup expects it.
+
+## Troubleshooting
+
+- **`hf` is not recognized:** install/update `huggingface_hub` in the active environment, then reopen PowerShell so the virtual environment's `Scripts` directory is on `PATH`. Check with `Get-Command hf`.
+- **`0xC000001D` / illegal instruction loading `llama-cpp-python`:** this indicates the wheel uses CPU instructions unavailable on the host. The installer can retry with its generic CPU wheel and then explicitly fall back to labeled hash embeddings. Restart the system check and confirm the UI/API reports degraded retrieval; do not assume that fallback has been validated on your physical CPU.
+- **Model not found or hash mismatch:** compare each `models.*.path` in `framework/config/local.yaml` with the downloaded filename and verify `sha256`. The default paths are machine-specific. The configured aliases require exact files; renaming means also ensuring the expected digest matches.
+- **Imports appear to omit current source changes:** confirm the editable install points to this checkout, not an older package: `python -c "import framework; print(framework.__file__)"`. Reinstall with `python -m pip install -e ".[dev]"` if needed.
+- **Backend connection/auth error:** start the API, use the same `CYBER_AGENT_TOKEN` in both processes, and check the host/port in `framework/config/interface.yaml` or the `CYBER_AGENT_API_*` variables.
+- **Setup failure reports:** the packaged setup log is `%LOCALAPPDATA%\CyberAgentFramework\logs\setup.log`. Source-only users should also retain the terminal output from `python main.py --check-system`.
+
+## Contributing and development
+
+Install on a supported Python version from the repository root, then verify editable imports and run pytest:
+
+```powershell
+py -3.12 -m venv .venv
+.\.venv\Scripts\Activate.ps1
+python -m pip install -e ".[dev,rag,ui,tui]"
+python -c "import framework; print(framework.__file__)"
+python -m pytest -v
+```
+
+The supported interpreter range is `>=3.11,<3.14`; use the matching `py -3.11`, `py -3.12`, or `py -3.13` command. Run the standalone diagnostic with:
+
+```powershell
+python main.py --check-system
+```
+
+Ruff and mypy are not configured as project dependencies or validated workflows in the current `pyproject.toml`; do not treat their output as a maintained project gate. Test and lint status can change; report the actual command and results when you run them.
+
+Prompt template rendering has fixture-backed snapshots under `tests/snapshots/`. When intentionally changing rendered prompt output, review the template and fixture changes first, then regenerate with:
+
+```powershell
+python tests/update_prompt_snapshots.py
+python -m pytest tests/test_prompt_templates.py -v
+```
+
+Review and commit the snapshot diff deliberately. Do not regenerate snapshots just to make a failing test pass without checking the changed prompt.
+
+## License
+
+The repository does not currently contain a root `LICENSE` or `NOTICE`/`THIRD_PARTY_LICENSES` file. No project-level redistribution license is stated here. The models have separate terms; check each source and exact revision before use or redistribution:
+
+| Referenced model | License information |
+|---|---|
+| Qwen3-4B-Instruct-2507, Qwen3-4B-Thinking-2507, Qwen3-1.7B | Qwen model cards identify Apache-2.0; see [Qwen3-4B-Instruct-2507](https://huggingface.co/Qwen/Qwen3-4B-Instruct-2507), [Qwen3-4B-Thinking-2507](https://huggingface.co/Qwen/Qwen3-4B-Thinking-2507), and [Qwen3-1.7B](https://huggingface.co/Qwen/Qwen3-1.7B). |
+| WhiteRabbitNeo-2.5-Qwen-2.5-Coder-7B | The source/model repo reports Apache-2.0: [WhiteRabbitNeo model card](https://huggingface.co/WhiteRabbitNeo/WhiteRabbitNeo-2.5-Qwen-2.5-Coder-7B). Review its full card and the quantized repository terms. |
+| Nomic Embed v1.5 | Apache-2.0 metadata: [Nomic GGUF repository](https://huggingface.co/nomic-ai/nomic-embed-text-v1.5-GGUF). |
+| Meta Llama 3.1 8B Instruct abliterated auxiliary file | Llama 3.1 Community License terms apply to the base family ([license](https://www.llama.com/llama3_1/license/)). The exact abliterated source is unresolved between candidate repositories; the project has not established which repository produced the locally pinned file or recorded its license provenance. |
+
+Foundation-Sec-8B is not currently configured or bundled. The project should add its own license and third-party notices before publishing a release.
+
+## Credits
+
+Project Leon builds on the Qwen team’s Qwen models, WhiteRabbitNeo’s cybersecurity-tuned model, and Nomic AI’s embedding model. Runtime and interface components include [llama.cpp](https://github.com/ggml-org/llama.cpp), [llama-swap](https://github.com/mostlygeek/llama-swap), FastAPI, Textual, Click, and [pywebview](https://pywebview.flowrl.com/).

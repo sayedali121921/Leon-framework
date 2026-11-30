@@ -22,7 +22,7 @@ test run under 3.15 does not establish project compatibility with it.
 On Windows, these tests launch child Python processes using ordinary
 `subprocess.run` defaults:
 
-- `tests/test_memory.py::TaskStoreTests::test_event_api_persists_full_and_incremental_history_across_process_restart`
+- `tests/test_task_state.py::TaskStoreTests::test_event_api_persists_full_and_incremental_history_across_process_restart`
 - `tests/test_sandbox_adapter.py::PythonFallbackSandboxTests::test_audit_does_not_store_command_arguments`
 - `tests/test_sandbox_adapter.py::PythonFallbackSandboxTests::test_executes_argv_and_audits_the_tool`
 

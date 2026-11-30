@@ -6,7 +6,7 @@ Project Leon is built for authorized CTF competitions, isolated security labs, a
 
 ## What currently runs
 
-- All model inference uses a local Ollama endpoint, a loopback llama.cpp server, or the explicitly configured Docker host gateway for a same-machine container. Remote model URLs fail configuration validation.
+- All model inference uses a local llama-swap proxy and llama.cpp server. The default endpoint is loopback; `host.docker.internal` is accepted only for a same-host Docker deployment. Remote model URLs fail configuration validation.
 - SQLite task and event databases, RAG snapshots, model files, and inputs are local application data.
 - The fixed tool catalog parses user-supplied Nmap XML, logs, and PCAP. It does not scan, exploit, brute-force credentials, or make changes to targets.
 - The API defaults to loopback and rejects wildcard/public binds. A private bind can be used to connect an SSH TUI client to the host. API tokens are required.
@@ -24,8 +24,8 @@ Project Leon is built for authorized CTF competitions, isolated security labs, a
 
 ## Known limits
 
-- There is no llama-swap integration; Ollama manages model loading and eviction.
-- The router, planner, and specialists are configured to local model aliases, but actual GPU placement and quality depend on the host's Ollama configuration and hardware.
+- llama-swap is pinned to v272 and its config is generated from the model roster. Core and heavy group eviction must still be validated on each supported host and VRAM tier.
+- llama-server and model files are pinned to exact versions/hashes. `-ngl 99` requests GPU offload; the runtime must be checked for actual GPU placement because the flag alone does not prove it.
 - API authentication is a shared static token. Private-interface access should be limited to trusted SSH/VPN clients.
 - Local databases may contain prompts, targets, and evidence. Protect and back them up as sensitive data.
 - A model can be wrong or manipulated by supplied challenge content. Verify factual claims from tool results and keep retrieved/tool text inert.
@@ -34,7 +34,7 @@ Project Leon is built for authorized CTF competitions, isolated security labs, a
 ## Operating guidance
 
 1. Use only competition-provided or explicitly authorized lab material.
-2. Keep Ollama and llama.cpp endpoints on the local machine. Do not configure cloud inference.
+2. Keep llama-swap and llama-server on the local machine. Do not configure cloud inference.
 3. Keep the API on loopback unless an SSH/TUI workflow needs a specific private interface; never use a wildcard or public bind.
 4. Limit `data/inputs/` to files approved for analysis and avoid running under an administrator account.
 5. Review model output and the local audit trail. Confidence is a routing signal, not proof.
