@@ -209,8 +209,18 @@ def bwrap_command(
     ]
     if Path("/lib64").exists():
         command.extend(["--ro-bind", "/lib64", "/lib64"])
+    if (
+        Path("/etc/ld.so.cache").is_file()
+        or Path("/etc/alternatives").is_dir()
+        or Path("/etc/ssl/certs").is_dir()
+    ):
+        command.extend(["--dir", "/etc"])
+    if Path("/etc/ld.so.cache").is_file():
+        command.extend(["--ro-bind", "/etc/ld.so.cache", "/etc/ld.so.cache"])
+    if Path("/etc/alternatives").is_dir():
+        command.extend(["--ro-bind", "/etc/alternatives", "/etc/alternatives"])
     if Path("/etc/ssl/certs").is_dir():
-        command.extend(["--dir", "/etc", "--dir", "/etc/ssl"])
+        command.extend(["--dir", "/etc/ssl"])
         command.extend(["--ro-bind", "/etc/ssl/certs", "/etc/ssl/certs"])
     command.extend(["--", str(selected_binary), *arguments])
     return [

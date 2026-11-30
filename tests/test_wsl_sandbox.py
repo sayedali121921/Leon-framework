@@ -142,6 +142,19 @@ class WSLSandboxRunnerTests(unittest.TestCase):
     "requires the provisioned Kali WSL sandbox",
 )
 class WSLSandboxIntegrationTests(unittest.TestCase):
+    def test_registered_binary_can_resolve_multiarch_system_libraries(self):
+        result = WSLSandboxRunner().run_tool(
+            task_id="library-cache-check-" + uuid.uuid4().hex[:10],
+            tool_name="nmap",
+            arguments=["--version"],
+            timeout_seconds=15,
+            allowed_cidrs=[],
+            binary_path="/usr/bin/nmap",
+        )
+
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("Nmap version", result.stdout)
+
     def test_hostile_http_output_is_wrapped_before_the_next_model_call(self):
         token = uuid.uuid4().hex
         hostile_text = (
