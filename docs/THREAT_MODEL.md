@@ -2,7 +2,7 @@
 
 ## Intended use
 
-Project Leon is built for authorized CTF competitions, isolated security labs, and security analysis. The operator is responsible for confirming permission and configuring the lab CIDR allowlist. The registered-tool executor is a separate, opt-in subprocess path and is not yet wired into the orchestrator or any user interface.
+Project Leon is built for authorized CTF competitions, isolated security labs, and security analysis. The operator is responsible for confirming permission and configuring the lab CIDR allowlist. The registered-tool executor is an opt-in subprocess path; `LiveToolDispatcher` can attach it to a `RoleAgent`, but the default bootstrap, API task flow, GUI, TUI, and CLI do not enable live-tool calls.
 
 ## What currently runs
 
@@ -36,7 +36,7 @@ Project Leon is built for authorized CTF competitions, isolated security labs, a
 - API authentication is a shared static token. Private-interface access should be limited to trusted SSH/VPN clients.
 - Local databases may contain prompts, targets, and evidence. Protect and back them up as sensitive data.
 - A model can be wrong or manipulated by supplied challenge content. Verify factual claims from tool results and keep retrieved/tool text inert.
-- Active-tool integration with the task pipeline and user interfaces, WSL tool installation and per-platform registry resolution, and a standalone executable release build are not implemented yet. The CIDR check and WSL isolation currently protect only the standalone registered-tool executor. See `ENGINEERING_READINESS.md`.
+- Default live-tool integration with the task pipeline and user interfaces, WSL installation of the registered tools and per-platform registry resolution, and a standalone executable release build are not implemented yet. The CIDR check and WSL isolation currently protect only explicitly configured agent calls through the standalone executor. See `ENGINEERING_READINESS.md`.
 
 ## Operating guidance
 
