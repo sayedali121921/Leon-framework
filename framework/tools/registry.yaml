@@ -6,7 +6,7 @@ tools:
         backend: wsl
         distro: kali-linux
         binary_path: /usr/bin/nmap
-    argument_template: ["-oX", "-", "{target}"]
+    argument_template: ["-sT", "-Pn", "-n", "-oX", "-", "{target}"]
     timeout_seconds: 300
     idempotent: true
     risk_level: recon
