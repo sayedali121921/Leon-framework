@@ -10,7 +10,7 @@ class ToolRegistryTests(unittest.TestCase):
     def test_loads_registered_tools_and_resolves_their_binaries(self):
         tools = load_tool_registry(platform="linux", binary_resolver=lambda _name: sys.executable)
 
-        self.assertEqual(set(tools), {"nmap", "gobuster", "nikto", "hydra"})
+        self.assertEqual(set(tools), {"nmap", "gobuster", "nikto", "hydra", "hydra_wp_login"})
         self.assertTrue(all(Path(tool.binary_path).is_file() for tool in tools.values()))
         self.assertEqual(tools["nmap"].risk_level, "recon")
         self.assertTrue(tools["nmap"].idempotent)
@@ -23,6 +23,15 @@ class ToolRegistryTests(unittest.TestCase):
         self.assertEqual(tools["hydra"].risk_level, "exploitation")
         self.assertFalse(tools["hydra"].idempotent)
         self.assertTrue(tools["hydra"].requires_approval)
+        wp_login = tools["hydra_wp_login"]
+        self.assertEqual(wp_login.risk_level, "exploitation")
+        self.assertFalse(wp_login.idempotent)
+        self.assertTrue(wp_login.requires_approval)
+        self.assertEqual(wp_login.timeout_seconds, 30)
+        self.assertEqual(wp_login.argument_template[-2:], [
+            "http-post-form",
+            "/wp-login.php:log=^USER^&pwd=^PASS^&wp-submit=Log+In&redirect_to=%2Fwp-admin%2F&testcookie=1:F=ERROR",
+        ])
 
     def test_rejects_a_malformed_registry_entry(self):
         with tempfile.TemporaryDirectory() as directory:

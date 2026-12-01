@@ -51,3 +51,16 @@ tools:
     risk_level: exploitation
     requires_approval: true
     output_parser: null
+  - name: hydra_wp_login
+    binary_path: hydra
+    platform_invocations:
+      windows:
+        backend: wsl
+        distro: kali-linux
+        binary_path: /usr/bin/hydra
+    argument_template: ["-L", "{userlist}", "-P", "{passlist}", "-s", "80", "-t", "1", "-f", "{target}", "http-post-form", "/wp-login.php:log=^USER^&pwd=^PASS^&wp-submit=Log+In&redirect_to=%2Fwp-admin%2F&testcookie=1:F=ERROR"]
+    timeout_seconds: 30
+    idempotent: false
+    risk_level: exploitation
+    requires_approval: true
+    output_parser: null
