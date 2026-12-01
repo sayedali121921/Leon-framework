@@ -53,7 +53,7 @@ model_contexts:
 
 # Reserve generation room for a visible answer from the Qwen Thinking model.
 model_reasoning_budgets:
-  reasoner: 128
+  reasoner: 64
 
 compaction_model: cleaner
 compaction_interval: 15
