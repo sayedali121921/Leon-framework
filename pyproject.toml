@@ -40,7 +40,7 @@ include = ["framework*", "ui*"]
 "framework.config" = ["*.yaml", "agent_templates/*.md", "prompt_templates/*.md"]
 "framework.tools" = ["registry.yaml", "target_scope.yaml"]
 "framework.interface" = ["web/*.html", "web/*.css", "web/*.js"]
-"framework.eval" = ["golden_sets/*.json"]
+"framework.eval" = ["*.json", "golden_sets/*.json"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
