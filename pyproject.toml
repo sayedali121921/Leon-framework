@@ -25,7 +25,7 @@ rag = ["chromadb==1.5.9", "llama-cpp-python==0.3.38"]
 ui = ["pywebview==6.2.1"]
 tui = ["textual==8.2.8"]
 native = ["pybind11==3.1.0"]
-dev = ["pytest==9.2.0", "pytest-asyncio==1.5.0"]
+dev = ["httpx2==2.17.0", "pytest==9.2.0", "pytest-asyncio==1.5.0"]
 
 [project.scripts]
 cyber-agent = "framework.cli:main"
@@ -44,3 +44,4 @@ include = ["framework*", "ui*"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+asyncio_default_fixture_loop_scope = "function"
