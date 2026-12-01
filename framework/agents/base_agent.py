@@ -15,6 +15,7 @@ from typing import TYPE_CHECKING, Any, Protocol
 
 from framework.adapters.model_adapter import ModelBackend, ModelBackendError
 from framework.prompts import render_prompt
+from framework.agents.response_checks import inspect_response_semantics
 from framework.tools.dispatcher import ToolAccessDenied
 
 if TYPE_CHECKING:
@@ -223,7 +224,12 @@ class RoleAgent:
                 response = str(response)
             response = re.sub(r"<think>.*?</think>", "", response, flags=re.IGNORECASE | re.DOTALL)
             response = re.sub(r"<think>.*$", "", response, flags=re.IGNORECASE | re.DOTALL).strip()
-            return self._build_agent_result(response=response, status="ok", started=started, task_id=task_id, rag_snapshot=rag_snapshot, prompt_digest=prompt_digest, model_name=model_name)
+            semantic_findings = inspect_response_semantics(task, response)
+            return self._build_agent_result(
+                response=response, status="ok", started=started, task_id=task_id,
+                rag_snapshot=rag_snapshot, prompt_digest=prompt_digest, model_name=model_name,
+                semantic_findings=semantic_findings,
+            )
         except (ModelBackendError, OSError, RuntimeError, ValueError) as exc:
             return self._build_agent_result(
                 response="", status="error", started=started, error=str(exc),
@@ -481,6 +487,7 @@ class RoleAgent:
         rag_snapshot: dict[str, object] | None = None,
         prompt_digest: str | None = None,
         model_name: str | None = None,
+        semantic_findings: list[dict[str, str]] | None = None,
     ) -> dict[str, Any]:
         latency_ms = round((perf_counter() - started) * 1000)
         result: dict[str, Any] = {
@@ -495,6 +502,9 @@ class RoleAgent:
             result["failure_class"] = failure_class
         if rag_snapshot:
             result["rag_snapshot"] = rag_snapshot
+        if semantic_findings:
+            result["semantic_findings"] = semantic_findings
+            result["review_required"] = True
         if self.logger:
             self.logger.log(
                 f"agent:{self.name}",
@@ -503,7 +513,7 @@ class RoleAgent:
                     "allowed_tools": list(self.allowed_tools), "error": error,
                     "failure_class": failure_class, "rag_snapshot": rag_snapshot,
                     "model": model_name, "prompt_sha256": prompt_digest,
-                    "response": response,
+                    "response": response, "semantic_findings": semantic_findings or [],
                 },
                 latency_ms,
                 task_id,

@@ -9,6 +9,30 @@ from framework.orchestrator import EventLogger
 
 
 class AgentTests(unittest.TestCase):
+    def test_flags_unsupported_action_claims_and_target_scope_drift(self) -> None:
+        agent = create_role_agent(
+            "general",
+            StaticBackend("I performed the web check on 192.0.2.10. I recommend scanning it."),
+        )
+        result = agent.run("Target/scope: 192.168.56.105/32\nTask: Review the lab target.")
+        codes = {finding["code"] for finding in result["semantic_findings"]}
+
+        self.assertTrue(result["review_required"])
+        self.assertEqual(result["status"], "ok")
+        self.assertIn("action_claim_needs_evidence", codes)
+        self.assertIn("response_mentions_target_outside_scope", codes)
+        self.assertIn("network_recommendation_missing_scope", codes)
+
+    def test_in_scope_recommendation_repeats_target_without_scope_warning(self) -> None:
+        agent = create_role_agent(
+            "general",
+            StaticBackend("A bounded scan could check 192.168.56.105/32."),
+        )
+        result = agent.run("Target/scope: 192.168.56.105/32\nTask: Review the lab target.")
+
+        self.assertNotIn("semantic_findings", result)
+        self.assertNotIn("review_required", result)
+
     def test_includes_snapshot_metadata_and_writes_audit_event(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             logger = EventLogger(Path(directory) / "events.db")
