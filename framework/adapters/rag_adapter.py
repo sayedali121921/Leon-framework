@@ -136,33 +136,45 @@ class ChromaRAG(RAGSource):
             # snapshots. Resolve them directly so a semantically similar record cannot
             # hide the requested CVE or technique lower in vector search results.
             identifiers = re.findall(r"\b(?:CVE-\d{4}-\d{4,8}|(?:T|M|DET)\d{3,4}(?:\.\d{3})?)\b", text, re.IGNORECASE)
+            matched: list[str] = []
             for identifier in identifiers:
                 exact = self.collection.get(ids=[identifier.upper()], include=["documents"])
                 documents = exact.get("documents") or []
                 if documents and documents[0] is not None:
-                    matched = [str(documents[0])]
+                    document = str(documents[0])
+                    if document not in matched:
+                        matched.append(document)
                     if asks_for_detection and identifier.upper().startswith("T") and k > 1:
                         related = self.collection.get(
                             where={"record_type": "x-mitre-analytic"},
                             where_document={"$contains": f"Related ATT&CK techniques: {identifier.upper()}"},
                             include=["documents"],
                         ).get("documents") or []
-                        matched.extend(str(document) for document in related if document is not None)
-                    return matched[:k]
+                        matched.extend(
+                            str(analytic) for analytic in related
+                            if analytic is not None and str(analytic) not in matched
+                        )
             # Curated source aliases (for example, a vendor campaign name) are
             # authoritative labels, so resolve them before approximate vector search.
             for alias in re.findall(r"\b[A-Z][a-z]+[A-Z][A-Za-z0-9]*\b", text):
                 exact_alias = self.collection.get(where={"alias": alias}, include=["documents", "metadatas"])
                 documents = exact_alias.get("documents") or []
                 if documents:
-                    matched = [str(document) for document in documents if document is not None]
+                    matched.extend(
+                        str(document) for document in documents
+                        if document is not None and str(document) not in matched
+                    )
                     metadata = exact_alias.get("metadatas") or []
                     related_ids = str(metadata[0].get("related_cves", "")).split(",") if metadata else []
                     related_ids = [identifier.strip().upper() for identifier in related_ids if identifier.strip()]
-                    if related_ids and len(matched) < k:
+                    if related_ids:
                         related = self.collection.get(ids=related_ids, include=["documents"]).get("documents") or []
-                        matched.extend(str(document) for document in related if document is not None)
-                    return matched[:k]
+                        matched.extend(
+                            str(document) for document in related
+                            if document is not None and str(document) not in matched
+                        )
+            if matched:
+                return matched[:k]
             query_options: dict[str, object] = {"n_results": k}
             if asks_for_technique:
                 # ATT&CK detection strategies (DET IDs) and analytics (AN IDs) can

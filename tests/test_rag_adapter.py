@@ -131,6 +131,42 @@ class ChromaRAGIdentifierTests(unittest.TestCase):
         self.assertIn({"alias": "ToolShell"}, rag.collection.where_filters)
         self.assertEqual(rag.collection.related_ids, ["CVE-2025-49704", "CVE-2025-53770"])
 
+    def test_multiple_exact_ids_and_alias_context_are_combined(self) -> None:
+        kev_records = {
+            "CVE-2025-49704": "CISA KEV CVE-2025-49704",
+            "CVE-2025-49706": "CISA KEV CVE-2025-49706",
+            "CVE-2025-53770": "CISA KEV CVE-2025-53770",
+        }
+        advisory = "ToolShell advisory links CVE-2025-49704, CVE-2025-49706, CVE-2025-53770, CVE-2025-53771"
+
+        class Collection:
+            def get(self, ids=None, include=None, where=None, where_document=None):
+                self.alias_filters = getattr(self, "alias_filters", []) + [where]
+                if where == {"alias": "ToolShell"}:
+                    return {
+                        "documents": [advisory],
+                        "metadatas": [{"related_cves": ",".join((*kev_records, "CVE-2025-53771"))}],
+                    }
+                if ids:
+                    self.id_lookups = getattr(self, "id_lookups", []) + [ids]
+                    return {"documents": [kev_records[item] for item in ids if item in kev_records]}
+                return {"documents": []}
+
+            def query(self, **kwargs):
+                raise AssertionError("exact IDs and alias should not need vector search")
+
+        rag = ChromaRAG.__new__(ChromaRAG)
+        rag.collection = Collection()
+
+        documents = rag.query(
+            "Classify CVE-2025-49704, CVE-2025-49706, CVE-2025-53770 and CVE-2025-53771 in ToolShell.",
+            k=5,
+        )
+
+        self.assertEqual(documents, [*kev_records.values(), advisory])
+        self.assertEqual(rag.collection.id_lookups[:3], [[item] for item in kev_records])
+        self.assertIn({"alias": "ToolShell"}, rag.collection.alias_filters)
+
 
 if __name__ == "__main__":
     unittest.main()
