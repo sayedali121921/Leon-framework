@@ -18,7 +18,7 @@ class ToolRegistryTests(unittest.TestCase):
         self.assertEqual(tools["nmap"].output_parser, "parse_nmap_xml")
         self.assertEqual(
             tools["nmap"].argument_template,
-            ["-sT", "-Pn", "-n", "-oX", "-", "{target}"],
+            ["-sT", "-Pn", "-n", "-sV", "-oX", "-", "-p", "22,80,443,8080,31337", "{target}"],
         )
         self.assertEqual(tools["hydra"].risk_level, "exploitation")
         self.assertFalse(tools["hydra"].idempotent)
