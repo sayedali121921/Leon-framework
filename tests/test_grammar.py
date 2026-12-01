@@ -70,10 +70,40 @@ class LlamaGrammarTests(unittest.TestCase):
             returned = json.dumps({"choices": [{"message": {
                 "content": "", "reasoning_content": "private reasoning must not be returned",
             }}]}).encode()
-            with patch("framework.adapters.model_adapter.urlopen", return_value=io.BytesIO(returned)):
+            with patch("framework.adapters.model_adapter.urlopen", side_effect=[io.BytesIO(returned), io.BytesIO(returned)]):
                 with self.assertRaisesRegex(ModelBackendError, "empty visible assistant message") as raised:
                     backend.generate("prompt", "system")
         self.assertNotIn("private reasoning", str(raised.exception))
+
+    def test_llama_server_retries_empty_and_truncated_generations_once(self):
+        with tempfile.TemporaryDirectory() as directory:
+            model = Path(directory) / "model.gguf"
+            model.write_bytes(b"fixture")
+            backend = LlamaServerBackend("http://127.0.0.1:8080", "small-local", directory,
+                                          model_path=model, model_sha256=hashlib.sha256(b"fixture").hexdigest())
+            empty = json.dumps({"choices": [{"message": {"content": "", "reasoning_content": "hidden"}, "finish_reason": "length"}]}).encode()
+            complete = json.dumps({"choices": [{"message": {"content": "recovered"}, "finish_reason": "stop"}]}).encode()
+            with patch("framework.adapters.model_adapter.urlopen", side_effect=[io.BytesIO(empty), io.BytesIO(complete)]) as open_url:
+                result = backend.generate("prompt", "system")
+            first_request, second_request = [call.args[0] for call in open_url.call_args_list]
+            first_payload, second_payload = [json.loads(request.data) for request in (first_request, second_request)]
+        self.assertEqual(result["content"], "recovered")
+        self.assertEqual(result["recovery_attempts"], 1)
+        self.assertEqual(first_payload["max_tokens"], 1024)
+        self.assertEqual(second_payload["max_tokens"], 2048)
+
+    def test_llama_server_retries_length_truncated_content(self):
+        with tempfile.TemporaryDirectory() as directory:
+            model = Path(directory) / "model.gguf"
+            model.write_bytes(b"fixture")
+            backend = LlamaServerBackend("http://127.0.0.1:8080", "small-local", directory,
+                                          model_path=model, model_sha256=hashlib.sha256(b"fixture").hexdigest())
+            partial = json.dumps({"choices": [{"message": {"content": "partial"}, "finish_reason": "length"}]}).encode()
+            complete = json.dumps({"choices": [{"message": {"content": "complete"}, "finish_reason": "stop"}]}).encode()
+            with patch("framework.adapters.model_adapter.urlopen", side_effect=[io.BytesIO(partial), io.BytesIO(complete)]) as open_url:
+                result = backend.generate("prompt", "system")
+        self.assertEqual(result["content"], "complete")
+        self.assertEqual(open_url.call_count, 2)
 
     def test_agent_tool_turn_uses_structured_schema_and_parses_arguments(self):
         class GrammarBackend:

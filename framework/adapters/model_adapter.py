@@ -89,7 +89,8 @@ class LlamaServerBackend(ModelBackend):
         return response
 
     def _request(self, prompt: str, system: str, tools: list[dict[str, Any]] | None = None,
-                 schema: dict[str, Any] | None = None, options: dict[str, Any] | None = None) -> dict[str, Any]:
+                 schema: dict[str, Any] | None = None, options: dict[str, Any] | None = None,
+                 _recovery_attempt: int = 0) -> dict[str, Any]:
         self._verify_model_pin()
         generation = options or {}
         payload: dict[str, Any] = {
@@ -116,12 +117,31 @@ class LlamaServerBackend(ModelBackend):
         message = choices[0].get("message") if isinstance(choices, list) and choices else None
         if not isinstance(message, Mapping) or not isinstance(message.get("content"), str):
             raise ModelBackendError("llama-server returned no chat message content")
-        if not message["content"].strip():
+        finish_reason = choices[0].get("finish_reason")
+        content = message["content"]
+        max_tokens = int(generation.get("num_predict", 1024))
+        needs_recovery = not content.strip() or finish_reason == "length"
+        if needs_recovery and _recovery_attempt == 0 and max_tokens < 2048:
+            # A reasoning model can consume its whole visible-output allowance
+            # before answering. Retry once with a bounded larger allowance;
+            # unresolved failures still reach the caller as explicit errors.
+            retry_options = dict(generation)
+            retry_options["num_predict"] = min(max_tokens * 2, 2048)
+            retried = self._request(
+                prompt, system, tools=tools, schema=schema, options=retry_options,
+                _recovery_attempt=1,
+            )
+            retried["recovery_attempts"] = 1
+            return retried
+        if not content.strip():
             # Reasoning models can spend a small generation budget entirely in
             # a hidden reasoning channel. Never return that as a successful,
             # empty assistant answer or expose the private channel as fallback.
             raise ModelBackendError("llama-server returned an empty visible assistant message")
-        return dict(message)
+        normalized = dict(message)
+        normalized["finish_reason"] = finish_reason
+        normalized["recovery_attempts"] = _recovery_attempt
+        return normalized
 
     def _verify_model_pin(self) -> None:
         if self._pin_checked:
