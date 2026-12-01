@@ -5,6 +5,8 @@ from __future__ import annotations
 from pathlib import Path, PureWindowsPath
 from typing import Any
 
+import psutil
+
 from framework.config import AppConfig
 
 
@@ -26,17 +28,25 @@ def _path_for_llama_swap(value: str | Path) -> str:
     return normalized.replace('"', '\\"')
 
 
-def render_swap_config(config: AppConfig, llama_server: str | Path) -> dict[str, Any]:
+def render_swap_config(
+    config: AppConfig,
+    llama_server: str | Path,
+    total_ram_gb: float | None = None,
+) -> dict[str, Any]:
     """Build model commands and groups from the hash-pinned local model config."""
     if set(config.model_paths) != set(config.models) or set(config.model_hashes) != set(config.models):
         raise ValueError("llama-swap config requires a local path and SHA256 for every model alias")
     unique: dict[str, dict[str, Any]] = {}
     core: set[str] = set()
     heavy: set[str] = set()
-    # Keep only the orchestrator's default model resident. The cleaner is
-    # usually small, but a persistent cleaner plus a resident reasoning/coder
-    # model can exhaust RAM on the 16 GB systems this app targets.
+    # On lower-memory systems keep only the orchestrator resident. At 32 GB,
+    # the additional cleaner residency avoids repeated swaps without crowding
+    # the heavier reasoning/coder model group.
+    if total_ram_gb is None:
+        total_ram_gb = psutil.virtual_memory().total / (1024 ** 3)
     core_aliases = {"orchestrator"}
+    if total_ram_gb >= 32 and "cleaner" in config.models:
+        core_aliases.add("cleaner")
     for alias, model_id in config.models.items():
         context = config.model_contexts.get(alias, 8192)
         ngl = config.model_ngl.get(alias, 99)

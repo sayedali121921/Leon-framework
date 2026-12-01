@@ -11,7 +11,7 @@ class LlamaSwapConfigTests(unittest.TestCase):
     def test_local_roster_generates_context_gpu_and_group_settings(self):
         with patch.dict("os.environ", {"CYBER_AGENT_MODELS_DIR": "/var/lib/project-leon/models"}):
             config = load_config(Path(__file__).parents[1] / "framework" / "config")
-        rendered = render_swap_config(config, "/usr/local/bin/llama-server")
+        rendered = render_swap_config(config, "/usr/local/bin/llama-server", total_ram_gb=16)
         models = rendered["models"]
         groups = rendered["routing"]["router"]["settings"]["groups"]
 
@@ -29,6 +29,15 @@ class LlamaSwapConfigTests(unittest.TestCase):
         self.assertFalse(groups["heavy"]["exclusive"])
         self.assertIn("leon-qwen3-1.7b", groups["heavy"]["members"])
         self.assertIn("leon-qwen3-4b-thinking", groups["heavy"]["members"])
+
+    def test_high_memory_profile_keeps_cleaner_resident(self):
+        config = load_config(Path(__file__).parents[1] / "framework" / "config")
+        rendered = render_swap_config(config, "llama-server", total_ram_gb=32)
+        groups = rendered["routing"]["router"]["settings"]["groups"]
+
+        self.assertIn("leon-qwen3-1.7b", groups["core"]["members"])
+        self.assertEqual(rendered["models"]["leon-qwen3-1.7b"]["ttl"], 0)
+        self.assertNotIn("leon-qwen3-1.7b", groups["heavy"]["members"])
 
     def test_config_can_be_generated_before_models_are_downloaded(self):
         config = load_config(Path(__file__).parents[1] / "framework" / "config")
