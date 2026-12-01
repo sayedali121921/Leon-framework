@@ -138,6 +138,8 @@ class LlamaServerBackend(ModelBackend):
             # a hidden reasoning channel. Never return that as a successful,
             # empty assistant answer or expose the private channel as fallback.
             raise ModelBackendError("llama-server returned an empty visible assistant message")
+        if finish_reason == "length":
+            raise ModelBackendError("llama-server response remained truncated after the bounded output-budget retry")
         normalized = dict(message)
         normalized["finish_reason"] = finish_reason
         normalized["recovery_attempts"] = _recovery_attempt

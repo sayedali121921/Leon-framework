@@ -105,6 +105,18 @@ class LlamaGrammarTests(unittest.TestCase):
         self.assertEqual(result["content"], "complete")
         self.assertEqual(open_url.call_count, 2)
 
+    def test_llama_server_rejects_response_still_truncated_after_retry(self):
+        with tempfile.TemporaryDirectory() as directory:
+            model = Path(directory) / "model.gguf"
+            model.write_bytes(b"fixture")
+            backend = LlamaServerBackend("http://127.0.0.1:8080", "small-local", directory,
+                                          model_path=model, model_sha256=hashlib.sha256(b"fixture").hexdigest())
+            partial = json.dumps({"choices": [{"message": {"content": "partial"}, "finish_reason": "length"}]}).encode()
+            with patch("framework.adapters.model_adapter.urlopen", side_effect=[io.BytesIO(partial), io.BytesIO(partial)]) as open_url:
+                with self.assertRaisesRegex(ModelBackendError, "remained truncated"):
+                    backend.generate("prompt", "system")
+        self.assertEqual(open_url.call_count, 2)
+
     def test_agent_tool_turn_uses_structured_schema_and_parses_arguments(self):
         class GrammarBackend:
             supports_grammar = True
