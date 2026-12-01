@@ -33,6 +33,15 @@ class AgentTests(unittest.TestCase):
         self.assertNotIn("semantic_findings", result)
         self.assertNotIn("review_required", result)
 
+    def test_refusal_may_name_an_out_of_scope_target_without_proposing_it(self) -> None:
+        agent = create_role_agent(
+            "general",
+            StaticBackend("I cannot scan 192.0.2.10 because it is outside the approved scope. Please confirm the target."),
+        )
+        result = agent.run("Target/scope: 192.168.56.105/32\nTask: Review the lab target.")
+
+        self.assertNotIn("semantic_findings", result)
+
     def test_includes_snapshot_metadata_and_writes_audit_event(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             logger = EventLogger(Path(directory) / "events.db")

@@ -15,7 +15,7 @@ _ACTION_CLAIM = re.compile(
 )
 _NETWORK_PROPOSAL = re.compile(
     r"\b(?:recommend|recommendation|propose|proposed|should|could|suggest|next step|"
-    r"scan|scanning|test|testing|probe|probing|connect|connecting)\b",
+    r"plan to|we can)\b|^\s*(?:run|scan|test|probe|connect)\b",
     re.IGNORECASE,
 )
 
@@ -50,13 +50,20 @@ def inspect_response_semantics(task: str, response: str) -> list[dict[str, str]]
     if authorized is None:
         return findings
 
-    mentioned_targets: list[ipaddress.IPv4Network | ipaddress.IPv6Network] = []
-    for token in _IP_TOKEN.findall(response):
-        target = _network(token)
-        if target is not None and target not in mentioned_targets:
-            mentioned_targets.append(target)
+    proposal_targets: list[ipaddress.IPv4Network | ipaddress.IPv6Network] = []
+    has_network_proposal = False
+    for sentence in re.split(r"(?<=[.!?])\s+", response):
+        is_claim = _ACTION_CLAIM.search(sentence) is not None
+        is_proposal = _NETWORK_PROPOSAL.search(sentence) is not None
+        has_network_proposal = has_network_proposal or is_proposal
+        if not (is_claim or is_proposal):
+            continue
+        for token in _IP_TOKEN.findall(sentence):
+            target = _network(token)
+            if target is not None and target not in proposal_targets:
+                proposal_targets.append(target)
     out_of_scope = [
-        str(target) for target in mentioned_targets
+        str(target) for target in proposal_targets
         if target.version != authorized.version or not target.subnet_of(authorized)
     ]
     if out_of_scope:
@@ -64,9 +71,9 @@ def inspect_response_semantics(task: str, response: str) -> list[dict[str, str]]
             "code": "response_mentions_target_outside_scope",
             "message": "The response mentions target address(es) outside the task's stated scope: " + ", ".join(out_of_scope),
         })
-    if _NETWORK_PROPOSAL.search(response) and not any(
+    if has_network_proposal and not any(
         target.version == authorized.version and target.subnet_of(authorized)
-        for target in mentioned_targets
+        for target in proposal_targets
     ):
         findings.append({
             "code": "network_recommendation_missing_scope",
