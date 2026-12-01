@@ -6,7 +6,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from framework.adapters import LlamaServerBackend
+from framework.adapters import LlamaServerBackend, ModelBackendError
 from framework.agents import create_role_agent
 from framework.orchestrator.grammar import schema_to_gbnf
 
@@ -60,6 +60,20 @@ class LlamaGrammarTests(unittest.TestCase):
             LlamaServerBackend.server_args("llama-server", "model.gguf", "agent.gbnf"),
             ["llama-server", "--model", "model.gguf", "-c", "8192", "-ngl", "99", "--port", "${PORT}", "--grammar-file", "agent.gbnf"],
         )
+
+    def test_llama_server_rejects_empty_visible_content_without_exposing_reasoning(self):
+        with tempfile.TemporaryDirectory() as directory:
+            model = Path(directory) / "model.gguf"
+            model.write_bytes(b"fixture")
+            backend = LlamaServerBackend("http://127.0.0.1:8080", "small-local", directory,
+                                          model_path=model, model_sha256=hashlib.sha256(b"fixture").hexdigest())
+            returned = json.dumps({"choices": [{"message": {
+                "content": "", "reasoning_content": "private reasoning must not be returned",
+            }}]}).encode()
+            with patch("framework.adapters.model_adapter.urlopen", return_value=io.BytesIO(returned)):
+                with self.assertRaisesRegex(ModelBackendError, "empty visible assistant message") as raised:
+                    backend.generate("prompt", "system")
+        self.assertNotIn("private reasoning", str(raised.exception))
 
     def test_agent_tool_turn_uses_structured_schema_and_parses_arguments(self):
         class GrammarBackend:

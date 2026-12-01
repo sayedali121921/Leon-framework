@@ -116,6 +116,11 @@ class LlamaServerBackend(ModelBackend):
         message = choices[0].get("message") if isinstance(choices, list) and choices else None
         if not isinstance(message, Mapping) or not isinstance(message.get("content"), str):
             raise ModelBackendError("llama-server returned no chat message content")
+        if not message["content"].strip():
+            # Reasoning models can spend a small generation budget entirely in
+            # a hidden reasoning channel. Never return that as a successful,
+            # empty assistant answer or expose the private channel as fallback.
+            raise ModelBackendError("llama-server returned an empty visible assistant message")
         return dict(message)
 
     def _verify_model_pin(self) -> None:

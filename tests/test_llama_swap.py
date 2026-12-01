@@ -17,15 +17,17 @@ class LlamaSwapConfigTests(unittest.TestCase):
 
         self.assertIn("\"/usr/local/bin/llama-server\" --model \"/var/lib/project-leon/models/Qwen3-1.7B-Q4_K_M.gguf\"", models["leon-qwen3-1.7b"]["cmd"])
         self.assertIn("-c 8192 -ngl 99", models["leon-whiterabbitneo-7b"]["cmd"])
-        self.assertEqual(models["leon-qwen3-1.7b"]["ttl"], 0)
+        self.assertIn("--reasoning-budget 128", models["leon-qwen3-4b-thinking"]["cmd"])
+        self.assertEqual(models["leon-qwen3-1.7b"]["ttl"], 600)
         self.assertEqual(
             groups["core"]["members"],
-            ["leon-qwen3-1.7b", "leon-qwen3-4b-instruct"],
+            ["leon-qwen3-4b-instruct"],
         )
         self.assertFalse(groups["core"]["swap"])
         self.assertTrue(groups["core"]["persistent"])
         self.assertTrue(groups["heavy"]["swap"])
         self.assertFalse(groups["heavy"]["exclusive"])
+        self.assertIn("leon-qwen3-1.7b", groups["heavy"]["members"])
         self.assertIn("leon-qwen3-4b-thinking", groups["heavy"]["members"])
 
     def test_config_can_be_generated_before_models_are_downloaded(self):

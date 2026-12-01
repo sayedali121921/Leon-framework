@@ -63,6 +63,7 @@ class AppConfig:
     rag_sources: dict[str, RAGConfig]
     agents: dict[str, AgentConfig]
     model_contexts: dict[str, int] = field(default_factory=dict)
+    model_reasoning_budgets: dict[str, int] = field(default_factory=dict)
     sandbox: str = "python_fallback"
     auth: str = "static_token"
     bind_host: str = "127.0.0.1"
@@ -132,6 +133,10 @@ class AppConfig:
             raise ConfigError("model_ngl entries must be between 0 and 999")
         if set(self.model_ngl) - set(self.models):
             raise ConfigError("model_ngl entries must use configured model aliases")
+        if any(not 0 <= budget <= 8192 for budget in self.model_reasoning_budgets.values()):
+            raise ConfigError("model_reasoning_budgets entries must be between 0 and 8192")
+        if set(self.model_reasoning_budgets) - set(self.models):
+            raise ConfigError("model_reasoning_budgets entries must use configured model aliases")
         if set(self.tool_timeouts) - SUPPORTED_TOOLS:
             raise ConfigError(f"tool_timeouts contains unsupported tools: {sorted(set(self.tool_timeouts) - SUPPORTED_TOOLS)}")
         if set(self.command_allowlist) - SUPPORTED_TOOLS:
@@ -338,6 +343,7 @@ def load_config(config_dir: str | Path, profile: str = "local") -> AppConfig:
         rag_sources=sources,
         agents=agents,
         model_contexts={str(k): int(v) for k, v in raw.get("model_contexts", {}).items()},
+        model_reasoning_budgets={str(k): int(v) for k, v in raw.get("model_reasoning_budgets", {}).items()},
         sandbox=str(raw.get("sandbox", "python_fallback")),
         auth=str(raw.get("auth", "static_token")),
         bind_host=os.environ.get("CYBER_AGENT_BIND_HOST", str(raw.get("bind_host", "127.0.0.1"))),

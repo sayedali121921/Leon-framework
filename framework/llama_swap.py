@@ -33,7 +33,10 @@ def render_swap_config(config: AppConfig, llama_server: str | Path) -> dict[str,
     unique: dict[str, dict[str, Any]] = {}
     core: set[str] = set()
     heavy: set[str] = set()
-    core_aliases = {"orchestrator", "cleaner"}
+    # Keep only the orchestrator's default model resident. The cleaner is
+    # usually small, but a persistent cleaner plus a resident reasoning/coder
+    # model can exhaust RAM on the 16 GB systems this app targets.
+    core_aliases = {"orchestrator"}
     for alias, model_id in config.models.items():
         context = config.model_contexts.get(alias, 8192)
         ngl = config.model_ngl.get(alias, 99)
@@ -41,6 +44,9 @@ def render_swap_config(config: AppConfig, llama_server: str | Path) -> dict[str,
         path_text = _path_for_llama_swap(path)
         binary_text = _path_for_llama_swap(llama_server)
         command = f'"{binary_text}" --model "{path_text}" --host 127.0.0.1 --port ${{PORT}} --jinja -c {context} -ngl {ngl}'
+        reasoning_budget = config.model_reasoning_budgets.get(alias)
+        if reasoning_budget is not None:
+            command += f" --reasoning-budget {reasoning_budget}"
         current = {"cmd": command, "ttl": 0 if alias in core_aliases else 600}
         if model_id in unique and unique[model_id]["cmd"] != command:
             raise ValueError(f"model id {model_id} has conflicting path or runtime settings")
@@ -52,7 +58,8 @@ def render_swap_config(config: AppConfig, llama_server: str | Path) -> dict[str,
     if core:
         groups["core"] = {"persistent": True, "swap": False, "exclusive": False, "members": sorted(core)}
     if heavy:
-        # swap=true evicts peers in this group; exclusive=false preserves the core group.
+        # Heavy and auxiliary models swap with one another while the single
+        # orchestrator model remains resident.
         groups["heavy"] = {"swap": True, "exclusive": False, "members": sorted(heavy)}
     return {
         "models": unique,

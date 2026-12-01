@@ -156,6 +156,18 @@ class ConfigTests(unittest.TestCase):
                 rag_sources={}, agents={}, model_contexts={"orchestrator": 1024},
             ).validate()
 
+    def test_validates_per_alias_reasoning_budgets(self) -> None:
+        base = {
+            "models": {"orchestrator": "router", "general": "general"},
+            "rag_sources": {},
+            "agents": {},
+        }
+        AppConfig(**base, model_reasoning_budgets={"general": 128}).validate()
+        with self.assertRaisesRegex(ConfigError, "configured model aliases"):
+            AppConfig(**base, model_reasoning_budgets={"planner": 128}).validate()
+        with self.assertRaisesRegex(ConfigError, "between 0 and 8192"):
+            AppConfig(**base, model_reasoning_budgets={"general": 9000}).validate()
+
     def test_validates_fallback_targets_and_cycles(self) -> None:
         config = AppConfig(
             models={"orchestrator": "router", "general": "general"},

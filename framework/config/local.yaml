@@ -51,6 +51,10 @@ model_contexts:
   general: 4096
   cleaner: 4096
 
+# Reserve generation room for a visible answer from the Qwen Thinking model.
+model_reasoning_budgets:
+  reasoner: 128
+
 compaction_model: cleaner
 compaction_interval: 15
 max_command_retries: 3
