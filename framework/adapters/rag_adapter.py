@@ -23,6 +23,20 @@ def _select_relevant_documents(query: str, documents: list[str]) -> list[str]:
     return [document for document in documents if terms.intersection(document.casefold().split())]
 
 
+def _annotate_kev_membership(document: str) -> str:
+    """Make the authoritative CVE ID explicit without treating cross-references as KEV entries."""
+    match = re.match(r"^(CISA Known Exploited Vulnerability:\s*CVE-\d{4}-\d{4,8})(?=\s)", document)
+    if not match:
+        return document
+    primary_record = match.group(1)
+    remainder = document[match.end():]
+    note = (
+        f" This source record confirms KEV membership for {primary_record.split(':', 1)[1].strip()} only; "
+        "other CVE IDs mentioned in its fields are cross-references and do not establish KEV membership."
+    )
+    return f"{primary_record}{note}{remainder}"
+
+
 class RAGSource(ABC):
     @abstractmethod
     def query(self, text: str, k: int = 5) -> list[str]:
@@ -174,7 +188,7 @@ class ChromaRAG(RAGSource):
                             if document is not None and str(document) not in matched
                         )
             if matched:
-                return matched[:k]
+                return [_annotate_kev_membership(document) for document in matched[:k]]
             query_options: dict[str, object] = {"n_results": k}
             if asks_for_technique:
                 # ATT&CK detection strategies (DET IDs) and analytics (AN IDs) can
@@ -226,11 +240,7 @@ class ChromaRAG(RAGSource):
             raise RAGError(f"local Chroma query failed: {exc}") from exc
         candidates = [str(document) for document in documents if document is not None]
         relevant = _select_relevant_documents(text, candidates)
-        if asks_for_detection:
-            # Keep only analytics explicitly linked through ATT&CK's strategy graph;
-            # semantically related records for a different technique are not evidence.
-            return relevant[:k]
-        return relevant[:k]
+        return [_annotate_kev_membership(document) for document in relevant[:k]]
 
     def snapshot_info(self) -> dict[str, object]:
         manifest = self._active_manifest

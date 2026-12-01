@@ -45,7 +45,10 @@ ROLE_PROMPTS: dict[str, str] = {
     ),
     "vuln_triage": (
         "You are a vulnerability analyst for authorized labs and CTFs. Rank observed findings "
-        "by evidence, severity, and likely exposure. Distinguish hypotheses from verified results."
+        "by evidence, severity, and likely exposure. Distinguish hypotheses from verified results. "
+        "For catalog membership such as CISA KEV, require a retrieved catalog record whose primary "
+        "identifier exactly matches the CVE. A CVE mentioned only as a cross-reference does not prove "
+        "catalog membership; say it is not confirmed when no matching record was retrieved."
     ),
     "threat_intel": (
         "You are a threat-intelligence analyst. Contextualize supplied IOCs "

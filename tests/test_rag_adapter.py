@@ -43,6 +43,29 @@ class ChromaRAGIdentifierTests(unittest.TestCase):
         )
         self.assertEqual(rag.collection.requested, ["CVE-2021-44228"])
 
+    def test_kev_record_marks_primary_membership_separately_from_cross_references(self) -> None:
+        record = (
+            "CISA Known Exploited Vulnerability: CVE-2025-49706 Vendor/project: Microsoft "
+            "Description: This issue has patch bypass CVE-2025-53771."
+        )
+
+        class Collection:
+            def get(self, ids=None, include=None):
+                return {"documents": [record]}
+
+            def query(self, **kwargs):
+                raise AssertionError("exact CVE lookup should not run vector search")
+
+        rag = ChromaRAG.__new__(ChromaRAG)
+        rag.collection = Collection()
+
+        result = rag.query("Find CVE-2025-49706 in the CISA KEV catalog", k=1)[0]
+
+        self.assertTrue(result.startswith("CISA Known Exploited Vulnerability: CVE-2025-49706"))
+        self.assertIn("confirms KEV membership for CVE-2025-49706 only", result)
+        self.assertIn("other CVE IDs mentioned in its fields are cross-references", result)
+        self.assertIn("CVE-2025-53771", result)
+
     def test_technique_query_filters_detection_strategies_and_checks_five_candidates(self) -> None:
         technique = "Type: attack-pattern; Name: PowerShell; ID: T1059.001; Description: PowerShell execution."
         analytic = "Type: x-mitre-analytic; Name: Analytic; ID: AN0001; Detection analytic: PowerShell execution."
