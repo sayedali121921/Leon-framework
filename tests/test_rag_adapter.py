@@ -2,7 +2,7 @@ import unittest
 from unittest.mock import patch
 
 from framework.adapters import InMemoryRAG
-from framework.adapters.rag_adapter import RAGError, UnavailableRAG
+from framework.adapters.rag_adapter import ChromaRAG, RAGError, UnavailableRAG
 
 
 class InMemoryRAGTests(unittest.TestCase):
@@ -22,6 +22,114 @@ class InMemoryRAGTests(unittest.TestCase):
         with patch.dict("os.environ", {"CYBER_AGENT_EMBEDDING_MODE": "hash"}):
             self.assertEqual(rag.query("fixture"), ["fixture result"])
             self.assertTrue(rag.snapshot_info()["version"])
+
+
+class ChromaRAGIdentifierTests(unittest.TestCase):
+    def test_exact_cve_identifier_is_resolved_without_vector_search(self) -> None:
+        class Collection:
+            def get(self, ids, include):
+                self.requested = ids
+                return {"documents": ["CISA KEV CVE-2021-44228 Apache Log4j2"]}
+
+            def query(self, **kwargs):
+                raise AssertionError("exact CVE lookup should not run vector search")
+
+        rag = ChromaRAG.__new__(ChromaRAG)
+        rag.collection = Collection()
+
+        self.assertEqual(
+            rag.query("Find CVE-2021-44228 and its remediation", k=5),
+            ["CISA KEV CVE-2021-44228 Apache Log4j2"],
+        )
+        self.assertEqual(rag.collection.requested, ["CVE-2021-44228"])
+
+    def test_technique_query_filters_detection_strategies_and_checks_five_candidates(self) -> None:
+        technique = "Type: attack-pattern; Name: PowerShell; ID: T1059.001; Description: PowerShell execution."
+        analytic = "Type: x-mitre-analytic; Name: Analytic; ID: AN0001; Detection analytic: PowerShell execution."
+
+        class Collection:
+            def get(self, ids=None, include=None, where=None, where_document=None):
+                if where and "alias" in where:
+                    return {"documents": []}
+                self.related_filter = (where, where_document)
+                return {"documents": [analytic]}
+
+            def query(self, **kwargs):
+                self.options = getattr(self, "options", [])
+                self.options.append(kwargs)
+                if kwargs["where"] == {"record_type": "attack-pattern"}:
+                    return {"documents": [["Type: attack-pattern; Name: unrelated; ID: T1000;", technique]]}
+                return {"documents": [[analytic]]}
+
+        class Embedding:
+            def embed_queries(self, queries):
+                self.queries = getattr(self, "queries", []) + queries
+                return [[0.0]]
+
+        rag = ChromaRAG.__new__(ChromaRAG)
+        rag.embedding = Embedding()
+        rag.collection = Collection()
+
+        documents = rag.query(
+            "For the ATT&CK technique, give the exact name for PowerShell execution and its detection guidance.",
+            k=5,
+        )
+
+        self.assertEqual(documents, [technique, analytic])
+        self.assertEqual(rag.embedding.queries, ["PowerShell execution"])
+        self.assertEqual(
+            [call["where"] for call in rag.collection.options],
+            [{"record_type": "attack-pattern"}],
+        )
+        self.assertEqual([call["n_results"] for call in rag.collection.options], [5])
+        self.assertEqual(
+            rag.collection.related_filter,
+            ({"record_type": "x-mitre-analytic"}, {"$contains": "Related ATT&CK techniques: T1059.001"}),
+        )
+
+    def test_exact_technique_id_can_include_linked_detection_analytics(self) -> None:
+        technique = "Type: attack-pattern; Name: Network Service Discovery; ID: T1046"
+        analytic = "Type: x-mitre-analytic; Name: Analytic 1058; ID: AN1058; Related ATT&CK techniques: T1046"
+
+        class Collection:
+            def get(self, ids=None, include=None, where=None, where_document=None):
+                if ids:
+                    return {"documents": [technique]}
+                self.related_filter = (where, where_document)
+                return {"documents": [analytic]}
+
+        rag = ChromaRAG.__new__(ChromaRAG)
+        rag.collection = Collection()
+
+        self.assertEqual(rag.query("For ATT&CK technique T1046, give detection analytics.", k=5), [technique, analytic])
+        self.assertEqual(
+            rag.collection.related_filter,
+            ({"record_type": "x-mitre-analytic"}, {"$contains": "Related ATT&CK techniques: T1046"}),
+        )
+
+    def test_curated_camel_case_alias_is_resolved_before_vector_search(self) -> None:
+        advisory = "Alias: ToolShell; CVE-2025-49704 and CVE-2025-49706"
+        kev = "CISA Known Exploited Vulnerability: CVE-2025-49704"
+
+        class Collection:
+            def get(self, ids=None, include=None, where=None, where_document=None):
+                self.where_filters = getattr(self, "where_filters", []) + [where]
+                if where == {"alias": "ToolShell"}:
+                    return {"documents": [advisory], "metadatas": [{"related_cves": "CVE-2025-49704,CVE-2025-53770"}]}
+                if ids:
+                    self.related_ids = ids
+                    return {"documents": [kev]}
+                return {"documents": []}
+
+            def query(self, **kwargs):
+                raise AssertionError("curated alias lookup should not need vector search")
+
+        rag = ChromaRAG.__new__(ChromaRAG)
+        rag.collection = Collection()
+
+        self.assertEqual(rag.query("Which CVEs are part of SharePoint ToolShell?", k=5), [advisory, kev])
+        self.assertIn({"alias": "ToolShell"}, rag.collection.where_filters)
+        self.assertEqual(rag.collection.related_ids, ["CVE-2025-49704", "CVE-2025-53770"])
 
 
 if __name__ == "__main__":

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 from abc import ABC, abstractmethod
 from pathlib import Path
 from collections.abc import Mapping
@@ -126,13 +127,98 @@ class ChromaRAG(RAGSource):
             return []
         if k < 1:
             raise ValueError("k must be positive")
+        asks_for_technique = bool(re.search(r"\b(?:ATT&CK|technique)\b", text, re.IGNORECASE))
+        asks_for_detection = asks_for_technique and bool(
+            re.search(r"\b(?:detection|analytic|analytics|log source|monitoring)\b", text, re.IGNORECASE)
+        )
         try:
-            query_embedding = self.embedding.embed_queries([text])
-            results = self.collection.query(query_embeddings=query_embedding, n_results=k)
-            documents = results.get("documents", [[]])[0]
+            # Exact identifiers are authoritative keys in the imported ATT&CK and KEV
+            # snapshots. Resolve them directly so a semantically similar record cannot
+            # hide the requested CVE or technique lower in vector search results.
+            identifiers = re.findall(r"\b(?:CVE-\d{4}-\d{4,8}|(?:T|M|DET)\d{3,4}(?:\.\d{3})?)\b", text, re.IGNORECASE)
+            for identifier in identifiers:
+                exact = self.collection.get(ids=[identifier.upper()], include=["documents"])
+                documents = exact.get("documents") or []
+                if documents and documents[0] is not None:
+                    matched = [str(documents[0])]
+                    if asks_for_detection and identifier.upper().startswith("T") and k > 1:
+                        related = self.collection.get(
+                            where={"record_type": "x-mitre-analytic"},
+                            where_document={"$contains": f"Related ATT&CK techniques: {identifier.upper()}"},
+                            include=["documents"],
+                        ).get("documents") or []
+                        matched.extend(str(document) for document in related if document is not None)
+                    return matched[:k]
+            # Curated source aliases (for example, a vendor campaign name) are
+            # authoritative labels, so resolve them before approximate vector search.
+            for alias in re.findall(r"\b[A-Z][a-z]+[A-Z][A-Za-z0-9]*\b", text):
+                exact_alias = self.collection.get(where={"alias": alias}, include=["documents", "metadatas"])
+                documents = exact_alias.get("documents") or []
+                if documents:
+                    matched = [str(document) for document in documents if document is not None]
+                    metadata = exact_alias.get("metadatas") or []
+                    related_ids = str(metadata[0].get("related_cves", "")).split(",") if metadata else []
+                    related_ids = [identifier.strip().upper() for identifier in related_ids if identifier.strip()]
+                    if related_ids and len(matched) < k:
+                        related = self.collection.get(ids=related_ids, include=["documents"]).get("documents") or []
+                        matched.extend(str(document) for document in related if document is not None)
+                    return matched[:k]
+            query_options: dict[str, object] = {"n_results": k}
+            if asks_for_technique:
+                # ATT&CK detection strategies (DET IDs) and analytics (AN IDs) can
+                # outrank technique records. Keep technique questions scoped to ATT&CK
+                # object types, and search a small candidate pool before applying k.
+                instruction_words = {
+                    "and", "attack", "att", "ck", "cite", "citation", "current",
+                    "enterprise", "exact", "for", "from", "give",
+                    "id", "in", "is", "its", "mitre", "name", "one", "point", "record",
+                    "technique", "the", "what",
+                }
+                retrieval_noise = instruction_words | {"detection", "guidance", "analytic", "analytics", "log", "source", "sources", "monitoring"}
+                terms = [
+                    term.strip(".,:;!?()[]{}")
+                    for term in re.findall(r"[\w.-]+", text)
+                    if term.casefold().strip(".,:;!?()[]{}") not in retrieval_noise
+                ]
+                technique_query = " ".join(terms) or text
+                query_embedding = self.embedding.embed_queries([technique_query])
+                query_options["where"] = {"record_type": "attack-pattern"}
+                query_options["n_results"] = max(k, 5)
+                query_options["query_embeddings"] = query_embedding
+                results = self.collection.query(**query_options)
+                documents = results.get("documents", [[]])[0]
+                if asks_for_detection:
+                    technique_candidates = _select_relevant_documents(
+                        text, [str(document) for document in documents if document is not None]
+                    )
+                    primary = technique_candidates[0] if technique_candidates else None
+                    identifier_match = re.search(r"\bT\d{3,4}(?:\.\d{3})?\b", primary or "", re.IGNORECASE)
+                    if primary and identifier_match and k > 1:
+                        technique_id = identifier_match.group(0).upper()
+                        analytics = self.collection.get(
+                            where={"record_type": "x-mitre-analytic"},
+                            where_document={"$contains": f"Related ATT&CK techniques: {technique_id}"},
+                            include=["documents"],
+                        ).get("documents") or []
+                        documents = [primary] + [str(document) for document in analytics if document is not None]
+                    elif primary:
+                        documents = [primary]
+                    else:
+                        documents = []
+            else:
+                query_embedding = self.embedding.embed_queries([text])
+                query_options["query_embeddings"] = query_embedding
+                results = self.collection.query(**query_options)
+                documents = results.get("documents", [[]])[0]
         except Exception as exc:
             raise RAGError(f"local Chroma query failed: {exc}") from exc
-        return _select_relevant_documents(text, [str(document) for document in documents if document is not None])
+        candidates = [str(document) for document in documents if document is not None]
+        relevant = _select_relevant_documents(text, candidates)
+        if asks_for_detection:
+            # Keep only analytics explicitly linked through ATT&CK's strategy graph;
+            # semantically related records for a different technique are not evidence.
+            return relevant[:k]
+        return relevant[:k]
 
     def snapshot_info(self) -> dict[str, object]:
         manifest = self._active_manifest
