@@ -71,6 +71,48 @@ class ConfigTests(unittest.TestCase):
                 config = load_config(config_dir)
         self.assertEqual(config.model_paths["orchestrator"].as_posix(), "/var/lib/leon/models/router.gguf")
 
+    def test_discovers_user_models_directory_from_pinned_files(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            config_dir = root / "framework" / "config"
+            config_dir.mkdir(parents=True)
+            (config_dir / "base.yaml").write_text(
+                "models:\n"
+                "  orchestrator: {id: router, path: router.gguf, sha256: '" + "0" * 64 + "'}\n"
+                "  general: {id: general, path: general.gguf, sha256: '" + "1" * 64 + "'}\n"
+                "agents: {}\n",
+                encoding="utf-8",
+            )
+            (config_dir / "local.yaml").write_text("{}\n", encoding="utf-8")
+            user_models = root / "operator" / "models"
+            user_models.mkdir(parents=True)
+            (user_models / "router.gguf").touch()
+            (user_models / "general.gguf").touch()
+            with patch.dict("os.environ", {}, clear=True), patch("framework.paths.Path.home", return_value=user_models.parent):
+                config = load_config(config_dir)
+
+        self.assertEqual(config.model_paths["orchestrator"].parent, user_models)
+
+    def test_explicit_models_directory_takes_precedence_over_discovery(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            project = Path(directory)
+            config_dir = project / "framework" / "config"
+            config_dir.mkdir(parents=True)
+            (config_dir / "base.yaml").write_text(
+                "models:\n"
+                "  orchestrator: {id: router, path: router.gguf, sha256: '" + "0" * 64 + "'}\n"
+                "  general: {id: general, path: general.gguf, sha256: '" + "1" * 64 + "'}\n"
+                "agents: {}\n",
+                encoding="utf-8",
+            )
+            (config_dir / "local.yaml").write_text("models_dir: explicit-models\n", encoding="utf-8")
+            discovered = project / "models"
+            discovered.mkdir()
+            (discovered / "present.gguf").touch()
+            config = load_config(config_dir)
+
+        self.assertEqual(config.model_paths["orchestrator"], project / "explicit-models" / "router.gguf")
+
     def test_uses_platformdirs_data_directory_for_cli_and_gui_default(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             config_dir = Path(directory) / "framework" / "config"

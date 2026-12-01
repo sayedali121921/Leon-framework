@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+from collections.abc import Sequence
 from pathlib import Path, PurePosixPath, PureWindowsPath
 
 from platformdirs import user_data_dir, user_log_dir
@@ -36,10 +37,22 @@ def models_dir(
     configured: str | os.PathLike[str] | None = None,
     project_root: Path | None = None,
     default_root: Path | None = None,
+    required_files: Sequence[str | os.PathLike[str]] = (),
 ) -> Path:
     value = os.environ.get("CYBER_AGENT_MODELS_DIR") or configured
     if value is None:
-        return (default_root or app_data_dir()) / "models"
+        default = (default_root or app_data_dir()) / "models"
+        candidates = []
+        if project_root is not None:
+            candidates.append(project_root / "models")
+        candidates.extend((Path.home() / "models", default))
+        for candidate in dict.fromkeys(candidates):
+            if required_files:
+                if all((candidate / relative).is_file() for relative in required_files):
+                    return candidate
+            elif candidate.is_dir() and any(candidate.glob("*.gguf")):
+                return candidate
+        return default
     return resolve_config_path(value, project_root or Path.cwd())
 
 

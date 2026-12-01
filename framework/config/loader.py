@@ -6,7 +6,7 @@ from dataclasses import dataclass, field
 import ipaddress
 import hashlib
 import os
-from pathlib import Path
+from pathlib import Path, PurePosixPath, PureWindowsPath
 from typing import Any
 from urllib.parse import urlsplit
 
@@ -328,7 +328,22 @@ def load_config(config_dir: str | Path, profile: str = "local") -> AppConfig:
     model_paths: dict[str, Path] = {}
     model_hashes: dict[str, str] = {}
     model_ids: dict[str, str] = {}
-    configured_models_dir = resolve_models_dir(raw.get("models_dir"), project_root)
+    relative_model_files: list[str] = []
+    for entry in models.values():
+        if not isinstance(entry, dict) or not isinstance(entry.get("path"), str):
+            continue
+        model_path_text = entry["path"]
+        if not (Path(model_path_text).is_absolute() or PurePosixPath(model_path_text).is_absolute() or PureWindowsPath(model_path_text).is_absolute()):
+            relative_model_files.append(model_path_text)
+    for entry in raw.get("auxiliary_models", {}).values():
+        if not isinstance(entry, dict) or not isinstance(entry.get("path"), str):
+            continue
+        model_path_text = entry["path"]
+        if not (Path(model_path_text).is_absolute() or PurePosixPath(model_path_text).is_absolute() or PureWindowsPath(model_path_text).is_absolute()):
+            relative_model_files.append(model_path_text)
+    configured_models_dir = resolve_models_dir(
+        raw.get("models_dir"), project_root, required_files=relative_model_files,
+    )
     for alias, value in models.items():
         if isinstance(value, dict):
             model_ids[str(alias)] = str(value.get("id", alias))
