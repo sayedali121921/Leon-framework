@@ -154,7 +154,7 @@ class RoleAgent:
     idempotent_tools: tuple[str, ...] | None = None
     swap_group: str = "default"
     grammar_file: str | None = None
-    _rag_cache: OrderedDict[tuple[str, int], tuple[str, ...]] = field(default_factory=OrderedDict, init=False, repr=False)
+    _rag_cache: OrderedDict[tuple[int, str, str, str, int], tuple[str, ...]] = field(default_factory=OrderedDict, init=False, repr=False)
     _rag_cache_lock: threading.Lock = field(default_factory=threading.Lock, init=False, repr=False)
 
     def __post_init__(self) -> None:
@@ -259,7 +259,12 @@ class RoleAgent:
 
     def _retrieve_rag_documents(self, query: str, k: int = 5) -> tuple[list[str], bool]:
         """Cache immutable snapshot lookups per agent and bound cache growth."""
-        key = (query, k)
+        source_identity = id(self.rag)
+        snapshot_info = getattr(self.rag, "snapshot_info", None)
+        snapshot = snapshot_info() if callable(snapshot_info) else {}
+        version = str(snapshot.get("version", "")) if isinstance(snapshot, dict) else ""
+        collection = str(snapshot.get("collection", "")) if isinstance(snapshot, dict) else ""
+        key = (source_identity, version, collection, query, k)
         with self._rag_cache_lock:
             cached = self._rag_cache.get(key)
             if cached is not None:

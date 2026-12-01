@@ -78,6 +78,19 @@ class AgentTests(unittest.TestCase):
         self.assertEqual(first, second)
         self.assertLessEqual(count_rag_tokens(first[0]), agent.max_rag_chunk_tokens)
 
+    def test_rag_cache_is_separated_by_source_snapshot_version(self) -> None:
+        first = InMemoryRAG(["first snapshot evidence"], version="v1")
+        second = InMemoryRAG(["second snapshot evidence"], version="v2")
+        agent = create_role_agent("threat_intel", StaticBackend("answer"), rag=first)
+
+        old_docs, old_hit = agent._retrieve_rag_documents("snapshot")
+        agent.rag = second
+        new_docs, new_hit = agent._retrieve_rag_documents("snapshot")
+
+        self.assertFalse(old_hit)
+        self.assertFalse(new_hit)
+        self.assertNotEqual(old_docs, new_docs)
+
     def test_retrieved_chunks_respect_configured_token_budget(self) -> None:
         truncated = truncate_rag_chunk("technique evidence " * 200, 32)
         self.assertLessEqual(count_rag_tokens(truncated), 32)
