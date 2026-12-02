@@ -233,7 +233,10 @@ def create_app(
         prompt = f"Target/scope: {request['target']}\nPreset: {request.get('preset') or 'general'}\n\nTask: {request['task']}"
         disable_tools = request.get("safe_mode", True)
         if request.get("pipeline"):
-            steps = orchestrator.run_pipeline(prompt, configured_pipelines[request["pipeline"]], task_id, disable_tools)
+            steps = orchestrator.run_pipeline(
+                prompt, configured_pipelines[request["pipeline"]], task_id, disable_tools,
+                first_agent_tools=request.get("tools"),
+            )
             return {**steps[-1], "pipeline": request["pipeline"], "steps": steps}
         if request.get("agents"):
             steps = orchestrator.dispatch_parallel(prompt, request["agents"], task_id, disable_tools)
@@ -418,8 +421,8 @@ def create_app(
     async def submit_task(request: TaskRequest, _: None = Depends(verify_token)) -> dict[str, Any]:
         if sum(bool(value) for value in (request.agent, request.pipeline, request.agents)) > 1:
             raise HTTPException(status_code=422, detail="agent, pipeline, and parallel agents are mutually exclusive")
-        if request.tools is not None and not request.agent:
-            raise HTTPException(status_code=422, detail="tool selection requires a directly selected agent")
+        if request.tools is not None and not (request.agent or request.pipeline):
+            raise HTTPException(status_code=422, detail="tool selection requires a selected agent or pipeline")
         if request.pipeline and request.pipeline not in configured_pipelines:
             raise HTTPException(status_code=404, detail="unknown pipeline")
         if request.agents:
@@ -431,12 +434,13 @@ def create_app(
         if request.agent and request.agent not in orchestrator.agents:
             raise HTTPException(status_code=404, detail="unknown agent")
         if request.tools is not None:
-            granted_tools = set(orchestrator.agents[request.agent].allowed_tools)
+            tool_agent = request.agent or configured_pipelines[request.pipeline][0]
+            granted_tools = set(orchestrator.agents[tool_agent].allowed_tools)
             if len(request.tools) != len(set(request.tools)):
                 raise HTTPException(status_code=422, detail="tool selection cannot contain duplicates")
             denied_tools = set(request.tools) - granted_tools
             if denied_tools:
-                raise HTTPException(status_code=403, detail={"detail": "agent is not configured for selected tools", "tools": sorted(denied_tools)})
+                raise HTTPException(status_code=403, detail={"detail": "pipeline's first agent is not configured for selected tools", "tools": sorted(denied_tools)})
         admission_limit = max_concurrent_tasks + max_queued_tasks
         active_count = task_store.count_active_tasks()
         if active_count >= admission_limit:

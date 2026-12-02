@@ -54,7 +54,8 @@ agents:
     tools: []
     idempotent_tools: []
     rag_scope: [pentest_docs, pentest_catalog]
-    rag_chunk_tokens: 768
+    # Keep 4K-context responses viable when the durable task history is attached.
+    rag_chunk_tokens: 256
     grammar_file: null
     template_path: framework/config/agent_templates/general.md
   planner:
@@ -86,7 +87,8 @@ agents:
     fallback_chain: [general]
     rag: mitre_attack
     rag_scope: [mitre_attack, pentest_docs, pentest_catalog]
-    rag_chunk_tokens: 768
+    # Recon also receives tool schemas and tool output in the same model context.
+    rag_chunk_tokens: 256
     tools: [parse_nmap, parse_pcap]
     idempotent_tools: [parse_nmap, parse_pcap]
     grammar_file: null
@@ -133,7 +135,7 @@ agents:
     swap_group: resident
     fallback_chain: [general]
     rag_scope: [pentest_catalog]
-    rag_chunk_tokens: 768
+    rag_chunk_tokens: 256
     tools: []
     idempotent_tools: []
     grammar_file: null

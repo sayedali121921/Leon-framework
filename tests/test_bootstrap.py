@@ -11,6 +11,13 @@ from framework.orchestrator import EventLogger
 
 
 class BootstrapTests(unittest.TestCase):
+    def test_small_context_pipeline_agents_use_bounded_rag_chunks(self) -> None:
+        config = load_config(Path(__file__).parents[1] / "framework" / "config", "local")
+
+        for name in ("general", "recon", "report_writer"):
+            with self.subTest(agent=name):
+                self.assertLessEqual(config.agents[name].rag_chunk_tokens, 256)
+
     def test_selects_llama_server_backend_from_config(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "model.gguf"

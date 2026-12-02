@@ -125,6 +125,38 @@ class ApiInterfaceTests(unittest.TestCase):
             finally:
                 release.set()
 
+    def test_pipeline_tool_selection_is_validated_against_its_first_agent(self):
+        with tempfile.TemporaryDirectory() as directory:
+            received = []
+            def runner(request, _task_id, _checkpoint):
+                received.append(request)
+                return {"status": "ok", "response": "finished"}
+
+            orchestrator = Orchestrator(logger=EventLogger(Path(directory) / "events.db"))
+            orchestrator.register_agent(create_role_agent("recon", StaticBackend("analysis"), allowed_tools=("parse_nmap",)))
+            store = TaskStore(Path(directory) / "tasks.db")
+            app = create_app(
+                orchestrator, store, expected_token="test-token", task_runner=runner,
+                pipelines={"scan": ["recon"]},
+            )
+            with TestClient(app) as client:
+                headers = {"X-Token": "test-token"}
+                accepted = client.post("/task", headers=headers, json={
+                    "task": "scan the lab", "target": "lab.local", "pipeline": "scan",
+                    "tools": ["parse_nmap"], "safe_mode": False,
+                })
+                self.assertEqual(accepted.status_code, 202)
+                deadline = time.monotonic() + 2
+                while time.monotonic() < deadline and store.get_task(accepted.json()["task_id"])["status"] == "queued":
+                    time.sleep(0.01)
+                denied = client.post("/task", headers=headers, json={
+                    "task": "scan the lab", "target": "lab.local", "pipeline": "scan",
+                    "tools": ["parse_pcap"], "safe_mode": False,
+                })
+
+            self.assertEqual(denied.status_code, 403)
+            self.assertEqual(received[0]["tools"], ["parse_nmap"])
+
     def test_simultaneous_task_submissions_cannot_exceed_capacity(self):
         with tempfile.TemporaryDirectory() as directory:
             started = threading.Event()

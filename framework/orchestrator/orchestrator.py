@@ -23,6 +23,37 @@ class UnknownAgent(KeyError):
     """A task requested an unregistered specialist."""
 
 
+def _bounded_handoff_events(events: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Keep recent evidence and decisions small when handing work to another agent."""
+    tool_results = [event for event in events if event.get("event_type") == "command_result"][-2:]
+    agent_results = [event for event in events if event.get("event_type") == "agent_result"][-3:]
+    control_events = [
+        event for event in events
+        if event.get("event_type") in {"verification_result", "watchdog_triggered", "fallback_selected", "fallback_chain_exhausted"}
+    ][-2:]
+    selected = {int(event.get("sequence", index)): event for index, event in enumerate((*tool_results, *agent_results, *control_events))}
+    bounded = []
+    for _sequence, event in sorted(selected.items()):
+        event_type = event.get("event_type")
+        content_limit = 1_100 if event_type == "command_result" else 500 if event_type == "agent_result" else 180
+        content = str(event.get("content", ""))
+        if len(content) > content_limit:
+            content = content[:content_limit] + "…[handoff excerpt; full evidence remains in task history]"
+        metadata = event.get("metadata", {})
+        safe_metadata = {
+            key: metadata[key] for key in ("tool", "status", "error", "failure_class", "check", "passed", "from", "to")
+            if key in metadata
+        } if isinstance(metadata, dict) else {}
+        bounded.append({
+            "sequence": event.get("sequence"),
+            "agent": event.get("agent"),
+            "event_type": event_type,
+            "content": content,
+            "metadata": safe_metadata,
+        })
+    return bounded
+
+
 def _render_state_events(events: list[dict[str, Any]]) -> str:
     """Keep tool-originated values inside literal, escaped data tags in model prompts."""
     lines = []
@@ -121,7 +152,7 @@ class Orchestrator:
                     "failure_class": result.get("failure_class") if index else None,
                 })
                 # Read the durable shared history immediately before the agent acts.
-                prior_state = self.state.get_agent_context(task_id)
+                prior_state = _bounded_handoff_events(self.state.get_agent_context(task_id))
                 if prior_state:
                     prior_state_text = _render_state_events(prior_state)
                     prior_state_text = prior_state_text.replace("--- BEGIN UNTRUSTED DATA ---", "[escaped state boundary]")
@@ -182,7 +213,7 @@ class Orchestrator:
 
     def run_pipeline(
         self, task: str, agent_sequence: Sequence[str], task_id: str | None = None,
-        disable_tools: bool = False,
+        disable_tools: bool = False, first_agent_tools: Sequence[str] | None = None,
     ) -> list[dict[str, Any]]:
         if not agent_sequence:
             self._log("error", {"pipeline": [], "reason": "empty_pipeline"}, task_id)
@@ -195,11 +226,15 @@ class Orchestrator:
             raise UnknownAgent(", ".join(sorted(unknown)))
         results: list[dict[str, Any]] = []
         prior_outputs: list[str] = []
-        for name in agent_sequence:
+        for index, name in enumerate(agent_sequence):
             current_task = task
             if self.state is None and prior_outputs:
                 current_task = "\n\n".join(prior_outputs)
-            output = self.dispatch_task(current_task, name, task_id=task_id, disable_tools=disable_tools)
+            allowed_tools = first_agent_tools if index == 0 else None
+            output = self.dispatch_task(
+                current_task, name, task_id=task_id, allowed_tools=allowed_tools,
+                disable_tools=disable_tools,
+            )
             results.append(output)
             if output["status"] != "ok":
                 break

@@ -6,9 +6,41 @@ from pathlib import Path
 from framework.adapters import ModelBackend, ModelBackendError, StaticBackend
 from framework.agents import create_role_agent
 from framework.orchestrator import EventLogger, Orchestrator
+from framework.orchestrator.orchestrator import _bounded_handoff_events
 
 
 class OrchestratorTests(unittest.TestCase):
+    def test_pipeline_can_narrow_first_agent_tools(self) -> None:
+        backend = StaticBackend("bounded analysis")
+        orchestrator = Orchestrator()
+        orchestrator.register_agent(create_role_agent("recon", backend, allowed_tools=("parse_nmap", "parse_pcap")))
+        orchestrator.register_agent(create_role_agent("report_writer", StaticBackend("report")))
+
+        results = orchestrator.run_pipeline(
+            "review scoped evidence", ["recon", "report_writer"], first_agent_tools=("parse_nmap",),
+        )
+
+        self.assertEqual([result["status"] for result in results], ["ok", "ok"])
+        self.assertEqual(
+            [tool["function"]["name"] for tool in backend.calls[0]["tools"]], ["parse_nmap"],
+        )
+
+    def test_handoff_context_keeps_tool_evidence_and_bounds_agent_history(self) -> None:
+        events = [
+            {"sequence": 1, "agent": "old", "event_type": "task_note", "content": "irrelevant" * 500, "metadata": {}},
+            {"sequence": 2, "agent": "recon", "event_type": "command_result", "content": '{"ports":[80,443]}', "metadata": {"tool": "nmap"}},
+            {"sequence": 3, "agent": "recon", "event_type": "agent_result", "content": "x" * 2000, "metadata": {"status": "ok"}},
+            {"sequence": 4, "agent": "watchdog", "event_type": "watchdog_triggered", "content": "repeat blocked", "metadata": {"failure_class": "repetition_limit"}},
+        ]
+
+        handoff = _bounded_handoff_events(events)
+
+        self.assertEqual([item["event_type"] for item in handoff], ["command_result", "agent_result", "watchdog_triggered"])
+        self.assertIn('"ports":[80,443]', handoff[0]["content"])
+        self.assertIn("full evidence remains in task history", handoff[1]["content"])
+        self.assertEqual(handoff[0]["metadata"], {"tool": "nmap"})
+        self.assertLess(sum(len(item["content"]) for item in handoff), 2_000)
+
     def test_safe_mode_withholds_tool_schemas_from_the_agent(self) -> None:
         backend = StaticBackend("analysis only")
         orchestrator = Orchestrator()
