@@ -329,8 +329,21 @@ def create_app(
         if task_runner is None:
             await asyncio.to_thread(orchestrator.prewarm_router_model)
         for record in task_store.list_recoverable_tasks():
-            if record["status"] == "running":
-                task_store.update(record["task_id"], "queued")
+            if record["status"] in {"running", "pending_approval"}:
+                interrupted = {
+                    "status": "error",
+                    "failure_class": "interrupted_requires_review",
+                    "error": (
+                        "Task execution was interrupted and was not resumed because prior actions may have side effects. "
+                        "Review its activity before submitting a new task."
+                    ),
+                }
+                task_store.update(record["task_id"], "error", interrupted)
+                publish(
+                    record["task_id"], "task_interrupted", interrupted,
+                    "The interrupted task was not resumed. Review its activity before continuing.",
+                )
+                continue
             try:
                 request = TaskRequest(**record["request"])
             except Exception:

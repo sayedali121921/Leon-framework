@@ -27,14 +27,21 @@ class TaskStoreTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 store.update("task-1", "unknown")
 
-    def test_persists_request_for_restart_recovery(self) -> None:
+    def test_lists_queued_running_and_approval_waiting_requests_for_startup_handling(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             store = TaskStore(Path(directory) / "tasks.db")
             request = {"task": "review logs", "agent": "log_analyst", "tools": []}
-            store.create("task-1", request)
-            store.update("task-1", "running")
+            store.create("queued", request)
+            store.create("running", request)
+            store.update("running", "running")
+            store.create("approval", request)
+            store.update("approval", "pending_approval")
             recovered = TaskStore(Path(directory) / "tasks.db").list_recoverable_tasks()
-        self.assertEqual(recovered, [{"task_id": "task-1", "status": "running", "request": request}])
+        self.assertEqual(
+            [(record["task_id"], record["status"]) for record in recovered],
+            [("queued", "queued"), ("running", "running"), ("approval", "pending_approval")],
+        )
+        self.assertTrue(all(record["request"] == request for record in recovered))
 
     def test_task_state_is_append_only_persistent_and_summarized(self) -> None:
         with tempfile.TemporaryDirectory() as directory:

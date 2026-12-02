@@ -39,6 +39,15 @@ class ApiRecoveryTests(unittest.TestCase):
                 "agent": "general", "pipeline": None,
                 "agents": None, "tools": None,
             })
+            interrupted_request = {
+                "task": "do not replay this task", "target": "local fixture", "preset": None, "safe_mode": True,
+                "agent": "general", "pipeline": None,
+                "agents": None, "tools": None,
+            }
+            task_store.create("interrupted-task", interrupted_request)
+            task_store.update("interrupted-task", "running")
+            task_store.create("approval-task", interrupted_request)
+            task_store.update("approval-task", "pending_approval")
             orchestrator = Orchestrator(logger=logger, router_model=StaticBackend('{"ready":true}'))
             orchestrator.register_agent(create_role_agent("general", StaticBackend("resumed")))
             app = create_app(orchestrator, task_store, expected_token="test-token")
@@ -50,9 +59,15 @@ class ApiRecoveryTests(unittest.TestCase):
                     if response.json()["status"] == "completed":
                         break
                     time.sleep(0.01)
+                self.assertEqual(len(app.state.recovery_tasks), 1)
 
             self.assertEqual(response.status_code, 200)
             self.assertEqual(response.json()["result"]["response"], "resumed")
+            for task_id in ("interrupted-task", "approval-task"):
+                task = task_store.get_task(task_id)
+                self.assertEqual(task["status"], "error")
+                self.assertEqual(task["result"]["failure_class"], "interrupted_requires_review")
+                self.assertIn("was not resumed", task["result"]["error"])
 
 
 class ApiInterfaceTests(unittest.TestCase):

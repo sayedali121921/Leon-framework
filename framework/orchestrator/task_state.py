@@ -151,10 +151,12 @@ class TaskStore:
         return [self.get_task(task_id) for task_id in ids]
 
     def list_recoverable_tasks(self) -> list[dict[str, Any]]:
-        """Return unfinished requests so an API process can resume them at startup."""
+        """Return queued requests and interrupted requests for safe startup handling."""
         with closing(sqlite3.connect(self.database_path)) as connection:
             rows = connection.execute(
-                "SELECT task_id, status, request_json FROM tasks WHERE status IN ('queued', 'running') AND request_json IS NOT NULL ORDER BY created_at"
+                "SELECT task_id, status, request_json FROM tasks "
+                "WHERE status IN ('queued', 'running', 'pending_approval') "
+                "AND request_json IS NOT NULL ORDER BY created_at"
             ).fetchall()
         return [{"task_id": row[0], "status": row[1], "request": json.loads(row[2])} for row in rows]
 
