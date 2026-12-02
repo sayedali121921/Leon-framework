@@ -1,0 +1,404 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://pentest-knowledge-base.local/schemas/canonical_metadata_schema.json",
+  "title": "Canonical cybersecurity RAG record",
+  "description": "Canonical metadata envelope for retrieval units. It permits repository-specific payload fields and content types while preserving provenance. This is a target schema; existing Phase 1 records are heterogeneous and are not rewritten.",
+  "type": "object",
+  "additionalProperties": true,
+  "required": [
+    "document_id",
+    "content_type",
+    "source_repository",
+    "source_path",
+    "content_hash"
+  ],
+  "properties": {
+    "document_id": {
+      "type": "string",
+      "minLength": 1
+    },
+    "chunk_id": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "repository": {
+      "type": "string"
+    },
+    "source_repository": {
+      "type": "string"
+    },
+    "source_path": {
+      "type": "string"
+    },
+    "source_relative_path": {
+      "type": "string"
+    },
+    "source_hash": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "content_hash": {
+      "type": "string"
+    },
+    "document_title": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "title": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "section_title": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "topic": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "subtopic": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "domain": {
+      "type": [
+        "string",
+        "array",
+        "null"
+      ],
+      "items": {
+        "type": "string"
+      }
+    },
+    "content_type": {
+      "type": "string"
+    },
+    "language": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "code_language": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "chunk_index": {
+      "type": [
+        "integer",
+        "null"
+      ],
+      "minimum": 0
+    },
+    "total_chunks": {
+      "type": [
+        "integer",
+        "null"
+      ],
+      "minimum": 1
+    },
+    "content": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "text": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "extraction_status": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "validation_status": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "source_commit": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "document_status": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "description": "Use values such as published, draft, archived, historical, active, or unknown only when supported by source metadata."
+    },
+    "tags": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "references": {
+      "type": "array"
+    },
+    "version": {},
+    "metadata": {
+      "type": "object"
+    },
+    "content_ref": {
+      "type": "object",
+      "description": "Optional pointer into immutable source catalogs: file, line, byte offset, and byte length."
+    },
+    "identifiers": {
+      "type": "object",
+      "description": "Type-specific CVE, CWE, CVSS, EDB-ID, Nuclei template ID, ATT&CK, or other identifiers."
+    },
+    "retrieval_text": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "description": "Optional denormalized text used by retrieval; preserve original code and field values in content/payload."
+    }
+  },
+  "$defs": {
+    "cve": {
+      "type": "object",
+      "properties": {
+        "cve_id": {
+          "type": "string"
+        },
+        "published_date": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "modified_date": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "vendor": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "product": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "affected_versions": {
+          "type": "array"
+        },
+        "cwe": {
+          "type": "array"
+        },
+        "cvss": {
+          "type": [
+            "object",
+            "array",
+            "null"
+          ]
+        },
+        "references": {
+          "type": "array"
+        },
+        "record_status": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      }
+    },
+    "exploitdb": {
+      "type": "object",
+      "properties": {
+        "edb_id": {
+          "type": [
+            "string",
+            "integer"
+          ]
+        },
+        "cve": {
+          "type": "array"
+        },
+        "platform": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "exploit_type": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "language": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "authentication_required": {
+          "type": [
+            "boolean",
+            "string",
+            "null"
+          ]
+        },
+        "privileges_required": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "source_body_available": {
+          "type": "boolean"
+        }
+      }
+    },
+    "nuclei": {
+      "type": "object",
+      "properties": {
+        "template_id": {
+          "type": "string"
+        },
+        "severity": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "tags": {
+          "type": "array"
+        },
+        "protocol": {
+          "type": "array"
+        },
+        "matchers": {
+          "type": "array"
+        },
+        "extractors": {
+          "type": "array"
+        },
+        "references": {
+          "type": "array"
+        }
+      }
+    },
+    "dataset_event": {
+      "type": "object",
+      "properties": {
+        "dataset_id": {
+          "type": "string"
+        },
+        "event_id": {
+          "type": [
+            "string",
+            "integer",
+            "null"
+          ]
+        },
+        "event_fields": {
+          "type": "object"
+        },
+        "scenario": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "mitre_attack_ids": {
+          "type": "array"
+        },
+        "source_sha256": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      }
+    },
+    "wordlist": {
+      "type": "object",
+      "properties": {
+        "filename": {
+          "type": "string"
+        },
+        "relative_path": {
+          "type": "string"
+        },
+        "category": {
+          "type": "string"
+        },
+        "size_bytes": {
+          "type": "integer"
+        },
+        "line_count": {
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "encoding": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "sha256": {
+          "type": "string"
+        },
+        "raw_entries_embedded": {
+          "const": false
+        }
+      }
+    }
+  },
+  "x-canonical-mapping": {
+    "source_repository": "source_repository",
+    "source_relative_path": "source_path",
+    "title": "document_title",
+    "content or text": "content",
+    "section or section_title": "section_title",
+    "topic/subdomain": "topic/subtopic",
+    "content_hash": "content_hash; when absent, calculate a hash over a documented canonical body representation",
+    "chunk_index/chunk_count": "chunk_index/total_chunks; do not infer where unavailable",
+    "source_commit": "source_commit",
+    "language/code_language": "set only when provided or detected with an explicit detection method",
+    "draft/published/archived": "document_status; preserve source-status evidence"
+  },
+  "x-validation-rules": [
+    "Do not require chunk_id for whole documents or catalog records.",
+    "Content payload is optional for wordlist catalogs; raw wordlist entries remain external.",
+    "Structured records use specialized identifiers/fields rather than being flattened into prose.",
+    "Keep generated summaries separate from source-supported content.",
+    "Unknown fields are retained.",
+    "Every retrieval result must have stable source provenance and a resolvable source path."
+  ]
+}
