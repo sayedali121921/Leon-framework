@@ -70,6 +70,8 @@ class AppConfig:
     rate_limit: bool = False
     confidence_threshold: float = 0.6
     max_steps_per_task: int = 12
+    max_concurrent_tasks: int = 1
+    max_queued_tasks: int = 4
     tool_timeouts: dict[str, int] = field(default_factory=lambda: dict(DEFAULT_TOOL_TIMEOUTS))
     data_dir: Path = field(default_factory=lambda: app_data_dir() / "data")
     profile: str = "local"
@@ -102,6 +104,10 @@ class AppConfig:
             raise ConfigError("confidence_threshold must be between 0 and 1")
         if not 1 <= self.max_steps_per_task <= 24:
             raise ConfigError("max_steps_per_task must be between 1 and the hard limit of 24")
+        if not 1 <= self.max_concurrent_tasks <= 16:
+            raise ConfigError("max_concurrent_tasks must be between 1 and 16")
+        if not 1 <= self.max_queued_tasks <= 256:
+            raise ConfigError("max_queued_tasks must be between 1 and 256")
         if self.compaction_interval < 1:
             raise ConfigError("compaction_interval must be at least 1")
         if self.compaction_model is not None and self.compaction_model not in self.models:
@@ -365,6 +371,8 @@ def load_config(config_dir: str | Path, profile: str = "local") -> AppConfig:
         rate_limit=bool(raw.get("rate_limit", False)),
         confidence_threshold=float(raw.get("confidence_threshold", 0.6)),
         max_steps_per_task=int(raw.get("max_steps_per_task", 12)),
+        max_concurrent_tasks=int(raw.get("max_concurrent_tasks", 1)),
+        max_queued_tasks=int(raw.get("max_queued_tasks", 4)),
         tool_timeouts={
             **DEFAULT_TOOL_TIMEOUTS,
             **{str(name): int(timeout) for name, timeout in raw.get("tool_timeouts", {}).items()},

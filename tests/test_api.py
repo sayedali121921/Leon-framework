@@ -2,6 +2,7 @@ import tempfile
 import threading
 import time
 import unittest
+from concurrent.futures import ThreadPoolExecutor
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from unittest.mock import patch
@@ -80,6 +81,129 @@ class ApiInterfaceTests(unittest.TestCase):
             verification_scope=verification_scope,
         )
         return app, store
+
+    def test_task_admission_is_bounded_and_durable_queue_is_drained(self):
+        with tempfile.TemporaryDirectory() as directory:
+            started = threading.Event()
+            release = threading.Event()
+
+            def runner(_request, _task_id, _checkpoint):
+                started.set()
+                release.wait(timeout=5)
+                return {"status": "ok", "response": "finished"}
+
+            logger = EventLogger(Path(directory) / "bounded-events.db")
+            store = TaskStore(Path(directory) / "bounded-tasks.db")
+            orchestrator = Orchestrator(logger=logger)
+            app = create_app(
+                orchestrator, store, expected_token="test-token", task_runner=runner,
+                max_concurrent_tasks=1, max_queued_tasks=1,
+            )
+            headers = {"X-Token": "test-token"}
+            try:
+                with TestClient(app) as client:
+                    first = client.post("/task", headers=headers, json={"task": "first", "target": "lab.local"})
+                    self.assertEqual(first.status_code, 202)
+                    self.assertTrue(started.wait(timeout=2))
+                    second = client.post("/task", headers=headers, json={"task": "second", "target": "lab.local"})
+                    self.assertEqual(second.status_code, 202)
+                    self.assertEqual(store.get_task(second.json()["task_id"])["status"], "queued")
+
+                    rejected = client.post("/task", headers=headers, json={"task": "third", "target": "lab.local"})
+                    self.assertEqual(rejected.status_code, 429)
+                    self.assertEqual(store.count_active_tasks(), 2)
+                    self.assertEqual(rejected.headers["Retry-After"], "5")
+                    self.assertEqual(rejected.json()["detail"]["capacity"], 2)
+
+                    release.set()
+                    for response in (first, second):
+                        task_id = response.json()["task_id"]
+                        deadline = time.monotonic() + 3
+                        while time.monotonic() < deadline and store.get_task(task_id)["status"] not in {"completed", "error"}:
+                            time.sleep(0.01)
+                        self.assertEqual(store.get_task(task_id)["status"], "completed")
+            finally:
+                release.set()
+
+    def test_simultaneous_task_submissions_cannot_exceed_capacity(self):
+        with tempfile.TemporaryDirectory() as directory:
+            started = threading.Event()
+            release = threading.Event()
+
+            def runner(_request, _task_id, _checkpoint):
+                started.set()
+                release.wait(timeout=5)
+                return {"status": "ok", "response": "finished"}
+
+            logger = EventLogger(Path(directory) / "events.db")
+            store = TaskStore(Path(directory) / "tasks.db")
+            app = create_app(
+                Orchestrator(logger=logger), store, expected_token="test-token", task_runner=runner,
+                max_concurrent_tasks=1, max_queued_tasks=1,
+            )
+            headers = {"X-Token": "test-token"}
+            try:
+                with TestClient(app) as client, ThreadPoolExecutor(max_workers=3) as pool:
+                    barrier = threading.Barrier(3)
+
+                    def submit(number):
+                        barrier.wait(timeout=2)
+                        return client.post("/task", headers=headers, json={
+                            "task": f"parallel-{number}", "target": "lab.local",
+                        })
+
+                    responses = list(pool.map(submit, range(3)))
+                    self.assertEqual(sorted(response.status_code for response in responses), [202, 202, 429])
+                    self.assertEqual(store.count_active_tasks(), 2)
+                    self.assertTrue(started.wait(timeout=2))
+                    release.set()
+            finally:
+                release.set()
+
+    def test_shutdown_leaves_queued_work_for_safe_restart_recovery(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            started = threading.Event()
+            release = threading.Event()
+
+            def delayed_runner(_request, _task_id, _checkpoint):
+                started.set()
+                release.wait(timeout=5)
+                return {"status": "ok", "response": "finished before shutdown"}
+
+            first_store = TaskStore(root / "tasks.db")
+            first_app = create_app(
+                Orchestrator(logger=EventLogger(root / "first-events.db")), first_store,
+                expected_token="test-token", task_runner=delayed_runner,
+                max_concurrent_tasks=1, max_queued_tasks=1,
+            )
+            headers = {"X-Token": "test-token"}
+            with TestClient(first_app) as client:
+                first = client.post("/task", headers=headers, json={"task": "active", "target": "lab.local"})
+                self.assertEqual(first.status_code, 202)
+                self.assertTrue(started.wait(timeout=2))
+                queued = client.post("/task", headers=headers, json={"task": "queued", "target": "lab.local"})
+                self.assertEqual(queued.status_code, 202)
+                timer = threading.Timer(0.1, release.set)
+                timer.start()
+
+            timer.join(timeout=1)
+            first_id = first.json()["task_id"]
+            queued_id = queued.json()["task_id"]
+            self.assertEqual(first_store.get_task(first_id)["status"], "completed")
+            self.assertEqual(first_store.get_task(queued_id)["status"], "queued")
+
+            second_store = TaskStore(root / "tasks.db")
+            second_app = create_app(
+                Orchestrator(logger=EventLogger(root / "second-events.db")), second_store,
+                expected_token="test-token", task_runner=lambda *_: {"status": "ok", "response": "recovered"},
+                max_concurrent_tasks=1, max_queued_tasks=1,
+            )
+            with TestClient(second_app):
+                deadline = time.monotonic() + 2
+                while time.monotonic() < deadline and second_store.get_task(queued_id)["status"] != "completed":
+                    time.sleep(0.01)
+            self.assertEqual(second_store.get_task(queued_id)["result"]["response"], "recovered")
 
     def test_deterministic_http_checks_gate_task_completion(self):
         server = ThreadingHTTPServer(("127.0.0.1", 0), _VerificationStatusHandler)

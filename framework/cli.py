@@ -89,6 +89,8 @@ def main() -> None:
         TaskStore(config.data_dir / "tasks.db"),
         rate_limit=config.rate_limit,
         pipelines=config.pipelines,
+        max_concurrent_tasks=config.max_concurrent_tasks,
+        max_queued_tasks=config.max_queued_tasks,
     )
     uvicorn.run(app, host=config.bind_host, port=arguments.port)
 

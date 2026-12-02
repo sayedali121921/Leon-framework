@@ -105,6 +105,8 @@ def create_app(
     pipelines: Mapping[str, Sequence[str]] | None = None,
     task_runner: Callable[[dict[str, Any], str, Callable[..., None]], dict[str, Any]] | None = None,
     verification_scope: TargetScope | None = None,
+    max_concurrent_tasks: int = 1,
+    max_queued_tasks: int = 4,
 ):
     """Create the shared authenticated API; task_runner supports service adapters and test stubs."""
     try:
@@ -117,6 +119,8 @@ def create_app(
     token = expected_token or os.environ.get("CYBER_AGENT_TOKEN")
     if not token:
         raise RuntimeError("CYBER_AGENT_TOKEN must be set; tokens are never stored in source or config")
+    if not 1 <= max_concurrent_tasks <= 16 or not 1 <= max_queued_tasks <= 256:
+        raise ValueError("task capacity must allow 1-16 workers and 1-256 queued tasks")
 
     class VerificationRequest(BaseModel):
         model_config = ConfigDict(extra="forbid")
@@ -185,6 +189,10 @@ def create_app(
     app = FastAPI(title="Project Leon Framework API", version="0.2.0")
     app.state.recovery_tasks = []
     app.state.running_tasks = []
+    app.state.max_concurrent_tasks = max_concurrent_tasks
+    app.state.max_queued_tasks = max_queued_tasks
+    app.state.task_wakeup = asyncio.Event()
+    app.state.task_shutdown = asyncio.Event()
     active_verification_scope = verification_scope or load_target_scope()
     verifier = DeterministicVerifier(orchestrator.state, active_verification_scope)
     app.state.deterministic_verifier = verifier
@@ -324,36 +332,65 @@ def create_app(
             task_store.update(task_id, "error", result)
             publish(task_id, "task_error", {"error_type": type(exc).__name__}, "The task failed. Open advanced details for the recorded error.")
 
+    async def task_worker() -> None:
+        while not app.state.task_shutdown.is_set():
+            # Clear before querying durable state so a concurrent submission is
+            # either observed by the query or leaves the event set for the wait.
+            app.state.task_wakeup.clear()
+            record = await asyncio.to_thread(task_store.claim_next_queued_task)
+            if record is None:
+                await app.state.task_wakeup.wait()
+                continue
+            try:
+                request = TaskRequest(**record["request"])
+                await asyncio.to_thread(execute_task, record["task_id"], request)
+            except asyncio.CancelledError:
+                raise
+            except Exception as exc:
+                try:
+                    task_store.update(record["task_id"], "error", {
+                        "status": "error", "failure_class": "task_worker_error",
+                        "error": "queued task could not be processed",
+                    })
+                    publish(record["task_id"], "task_error", {"error_type": type(exc).__name__})
+                except Exception:
+                    pass
+
     @asynccontextmanager
     async def lifespan(_app):
         if task_runner is None:
             await asyncio.to_thread(orchestrator.prewarm_router_model)
-        for record in task_store.list_recoverable_tasks():
-            if record["status"] in {"running", "pending_approval"}:
-                interrupted = {
-                    "status": "error",
-                    "failure_class": "interrupted_requires_review",
-                    "error": (
-                        "Task execution was interrupted and was not resumed because prior actions may have side effects. "
-                        "Review its activity before submitting a new task."
-                    ),
-                }
-                task_store.update(record["task_id"], "error", interrupted)
-                publish(
-                    record["task_id"], "task_interrupted", interrupted,
-                    "The interrupted task was not resumed. Review its activity before continuing.",
-                )
-                continue
-            try:
-                request = TaskRequest(**record["request"])
-            except Exception:
-                task_store.update(record["task_id"], "error", {
-                    "status": "error", "error": "saved task request is invalid",
-                })
-                continue
-            task = asyncio.create_task(asyncio.to_thread(execute_task, record["task_id"], request))
-            app.state.recovery_tasks.append(task)
-        yield
+        for record in task_store.list_interrupted_tasks():
+            interrupted = {
+                "status": "error",
+                "failure_class": "interrupted_requires_review",
+                "error": (
+                    "Task execution was interrupted and was not resumed because prior actions may have side effects. "
+                    "Review its activity before submitting a new task."
+                ),
+            }
+            task_store.update(record["task_id"], "error", interrupted)
+            publish(
+                record["task_id"], "task_interrupted", interrupted,
+                "The interrupted task was not resumed. Review its activity before continuing.",
+            )
+        workers = [asyncio.create_task(task_worker()) for _ in range(max_concurrent_tasks)]
+        app.state.running_tasks = workers
+        app.state.recovery_tasks = workers
+        app.state.task_wakeup.set()
+        try:
+            yield
+        finally:
+            app.state.task_shutdown.set()
+            app.state.task_wakeup.set()
+            _done, pending = await asyncio.wait(workers, timeout=10)
+            if pending:
+                logger = getattr(orchestrator, "logger", None)
+                if logger:
+                    logger.log("api", "warning", {"event": "task_workers_shutdown_timeout", "workers": len(pending)})
+                for worker in pending:
+                    worker.cancel()
+                await asyncio.gather(*pending, return_exceptions=True)
 
     app.router.lifespan_context = lifespan
 
@@ -400,10 +437,18 @@ def create_app(
             denied_tools = set(request.tools) - granted_tools
             if denied_tools:
                 raise HTTPException(status_code=403, detail={"detail": "agent is not configured for selected tools", "tools": sorted(denied_tools)})
+        admission_limit = max_concurrent_tasks + max_queued_tasks
+        active_count = task_store.count_active_tasks()
+        if active_count >= admission_limit:
+            raise HTTPException(
+                status_code=429,
+                detail={"message": "task capacity reached", "active": active_count, "capacity": admission_limit},
+                headers={"Retry-After": "5"},
+            )
         task_id = str(uuid.uuid4())
         task_store.create(task_id, request.model_dump())
         publish(task_id, "task_queued", {"target": request.target}, "Task queued.")
-        app.state.running_tasks.append(asyncio.create_task(asyncio.to_thread(execute_task, task_id, request)))
+        app.state.task_wakeup.set()
         return {"task_id": task_id, "status": "queued"}
 
     @app.get("/task/{task_id}/status")

@@ -98,6 +98,7 @@ class TaskStore:
             columns = {row[1] for row in connection.execute("PRAGMA table_info(tasks)")}
             if "request_json" not in columns:
                 connection.execute("ALTER TABLE tasks ADD COLUMN request_json TEXT")
+            connection.execute("CREATE INDEX IF NOT EXISTS idx_tasks_status_created ON tasks(status, created_at)")
 
     def create(self, task_id: str, request: dict[str, Any] | None = None) -> None:
         timestamp = datetime.now(UTC).isoformat()
@@ -159,6 +160,45 @@ class TaskStore:
                 "AND request_json IS NOT NULL ORDER BY created_at"
             ).fetchall()
         return [{"task_id": row[0], "status": row[1], "request": json.loads(row[2])} for row in rows]
+
+    def list_interrupted_tasks(self) -> list[dict[str, str]]:
+        """List only work that was already executing and must not be replayed."""
+        with closing(sqlite3.connect(self.database_path)) as connection:
+            rows = connection.execute(
+                "SELECT task_id, status FROM tasks "
+                "WHERE status IN ('running', 'pending_approval') ORDER BY created_at"
+            ).fetchall()
+        return [{"task_id": row[0], "status": row[1]} for row in rows]
+
+    def count_active_tasks(self) -> int:
+        """Count durable work still consuming admission capacity."""
+        with closing(sqlite3.connect(self.database_path)) as connection:
+            row = connection.execute(
+                "SELECT COUNT(*) FROM tasks WHERE status IN ('queued', 'running', 'pending_approval')"
+            ).fetchone()
+        return int(row[0])
+
+    def claim_next_queued_task(self) -> dict[str, Any] | None:
+        """Atomically claim the oldest queued task for one in-process worker."""
+        timestamp = datetime.now(UTC).isoformat()
+        with self._lock, closing(sqlite3.connect(self.database_path)) as connection, connection:
+            row = connection.execute(
+                "SELECT task_id, request_json FROM tasks WHERE status = 'queued' "
+                "AND request_json IS NOT NULL ORDER BY created_at, task_id LIMIT 1"
+            ).fetchone()
+            if row is None:
+                return None
+            cursor = connection.execute(
+                "UPDATE tasks SET updated_at = ?, status = 'running' WHERE task_id = ? AND status = 'queued'",
+                (timestamp, row[0]),
+            )
+            if cursor.rowcount != 1:
+                return None
+        try:
+            request = json.loads(row[1])
+        except (TypeError, json.JSONDecodeError):
+            request = None
+        return {"task_id": row[0], "request": request}
 
 
 class TaskStateStore:

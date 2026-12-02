@@ -51,6 +51,10 @@ pipelines:
 confidence_threshold: 0.6
 low_confidence_agent: planner
 max_steps_per_task: 12
+# One investigation at a time protects the single local model service; a small
+# durable backlog lets the operator submit follow-up work without unbounded tasks.
+max_concurrent_tasks: 1
+max_queued_tasks: 4
 tool_timeouts:
   parse_nmap: 10
   parse_log: 20
