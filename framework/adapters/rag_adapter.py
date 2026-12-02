@@ -58,8 +58,14 @@ class ScopedRAG(RAGSource):
     def query(self, text: str, k: int = 5) -> list[str]:
         documents = []
         per_source = max(1, k // len(self.sources))
+        failures: list[str] = []
         for source in self.sources.values():
-            documents.extend(source.query(text, k=per_source))
+            try:
+                documents.extend(source.query(text, k=per_source))
+            except RAGError as exc:
+                failures.append(str(exc))
+        if failures and not documents:
+            raise RAGError("all scoped RAG sources are unavailable: " + "; ".join(failures))
         return documents[:k]
 
     def snapshot_info(self) -> dict[str, object]:
