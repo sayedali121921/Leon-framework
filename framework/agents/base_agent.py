@@ -180,6 +180,9 @@ class RoleAgent:
         allowed_tools: Sequence[str] | None = None,
     ) -> dict[str, Any]:
         """Generate a response; failures are explicit, structured results."""
+        # Resolve at call time to avoid the API/orchestrator import cycle.
+        from framework.api.approval import TaskRejected
+
         started = perf_counter()
         context = ""
         rag_snapshot: dict[str, object] | None = None
@@ -233,6 +236,9 @@ class RoleAgent:
                 rag_snapshot=rag_snapshot, prompt_digest=prompt_digest, model_name=model_name,
                 semantic_findings=semantic_findings,
             )
+        except TaskRejected:
+            # Operator rejection is terminal control flow for the API handler.
+            raise
         except (ModelBackendError, OSError, RuntimeError, ValueError) as exc:
             return self._build_agent_result(
                 response="", status="error", started=started, error=str(exc),
@@ -337,6 +343,8 @@ class RoleAgent:
     ) -> str:
         if not requests:
             return ""
+        from framework.api.approval import TaskRejected
+
         if self.tool_dispatcher is None:
             raise RuntimeError("tool requests were supplied but this agent has no dispatcher")
         if self.sandbox is not None and not isinstance(self.tool_dispatcher.sandbox, type(self.sandbox)):
@@ -374,6 +382,9 @@ class RoleAgent:
                     result = self.tool_dispatcher.invoke(
                         tool_name, payload, capabilities, task_id=task_id,
                     )
+                except TaskRejected:
+                    # Never retry or classify an operator decision as a tool failure.
+                    raise
                 except ToolAccessDenied:
                     if state_store:
                         state_store.log_event(task_id, self.name, "command_rejected", "Command was denied by the allowlist", {
