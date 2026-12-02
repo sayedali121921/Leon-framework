@@ -216,6 +216,7 @@ class TaskStateStore:
         self.database_path.parent.mkdir(parents=True, exist_ok=True)
         self._lock = threading.Lock()
         self._compaction_lock = threading.Lock()
+        self._compaction_disabled_tasks: set[str] = set()
         self.compactor = compactor
         self.compaction_interval = compaction_interval
         with closing(sqlite3.connect(self.database_path)) as connection, connection:
@@ -280,7 +281,7 @@ class TaskStateStore:
 
     def compact_task_event_history_if_due(self, task_id: str) -> bool:
         """Summarize a configured batch of raw events and persist the structured result."""
-        if self.compactor is None:
+        if self.compactor is None or task_id in self._compaction_disabled_tasks:
             return False
         with self._compaction_lock:
             with closing(sqlite3.connect(self.database_path)) as connection:
@@ -305,7 +306,32 @@ class TaskStateStore:
                     "sequence": previous[0], "timestamp": "", "agent": "compactor",
                     "event_type": "prior_compaction_summary", "content": previous[2], "metadata": {},
                 })
-            summary = self.compactor(events)
+            try:
+                summary = self.compactor(events)
+            except Exception as exc:
+                # Compaction is an optional context optimization. A failed
+                # summarizer must not turn a successfully persisted observation
+                # or verification result into a failed investigation task.
+                # Keep the original append-only events and fall back to the
+                # orchestrator's bounded raw-event handoff for this task.
+                self._compaction_disabled_tasks.add(task_id)
+                timestamp = datetime.now(UTC).isoformat()
+                metadata = {
+                    "failure_type": type(exc).__name__,
+                    "through_sequence": events[-1]["sequence"],
+                }
+                with self._lock, closing(sqlite3.connect(self.database_path)) as connection, connection:
+                    connection.execute(
+                        "INSERT INTO task_events(task_id, timestamp, agent, event_type, content, metadata_json) "
+                        "VALUES (?, ?, 'compactor', 'compaction_failure', ?, ?)",
+                        (
+                            task_id,
+                            timestamp,
+                            "Optional task-history compaction failed; original events remain available.",
+                            json.dumps(metadata, sort_keys=True),
+                        ),
+                    )
+                return False
             if not isinstance(summary, dict) or set(summary) != {"tried", "confirmed", "open"}:
                 raise ValueError("compactor must return tried, confirmed, and open sections")
             for section in ("tried", "confirmed", "open"):

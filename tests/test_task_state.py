@@ -7,7 +7,9 @@ import json
 from contextlib import closing
 from pathlib import Path
 
+from framework.adapters.model_adapter import ModelBackendError
 from framework.orchestrator import TaskStateStore, TaskStore
+from framework.orchestrator.verifier import DeterministicVerifier
 
 
 class TaskStoreTests(unittest.TestCase):
@@ -158,6 +160,35 @@ class TaskStoreTests(unittest.TestCase):
         self.assertEqual(len(compacted["detail"]["confirmed"]), 6)
         self.assertIn("compaction", summary)
         self.assertEqual(len(events), 13)
+
+    def test_compaction_model_failure_does_not_fail_verification_event_persistence(self) -> None:
+        calls = []
+
+        def failing_compactor(events):
+            calls.append(events)
+            raise ModelBackendError("model returned truncated output")
+
+        with tempfile.TemporaryDirectory() as directory:
+            store = TaskStateStore(
+                Path(directory) / "events.db", compactor=failing_compactor, compaction_interval=15,
+            )
+            for index in range(14):
+                store.log_event("task-compact-failure", "agent", "command_result", f"evidence {index}")
+
+            result = DeterministicVerifier(store).verify_claim(
+                "flag_format", "task-compact-failure", "verifier", "candidate flag",
+                value="flag{test}", pattern=r"flag\{[^}]+\}",
+            )
+            store.log_event("task-compact-failure", "agent", "hypothesis", "follow-up remains possible")
+            events = store.get_task_state("task-compact-failure")
+
+        self.assertTrue(result.passed)
+        self.assertEqual(len(calls), 1)
+        self.assertIn("verification_result", [event["event_type"] for event in events])
+        failures = [event for event in events if event["event_type"] == "compaction_failure"]
+        self.assertEqual(len(failures), 1)
+        self.assertEqual(failures[0]["metadata"]["failure_type"], "ModelBackendError")
+        self.assertIn("original events remain available", failures[0]["content"])
 
 
 if __name__ == "__main__":

@@ -27,21 +27,27 @@ def _bounded_handoff_events(events: list[dict[str, Any]]) -> list[dict[str, Any]
     """Keep recent evidence and decisions small when handing work to another agent."""
     tool_results = [event for event in events if event.get("event_type") == "command_result"][-2:]
     agent_results = [event for event in events if event.get("event_type") == "agent_result"][-3:]
+    evidence_assessments = [
+        event for event in events if event.get("event_type") in {"hypothesis", "ruled_out"}
+    ][-2:]
     control_events = [
         event for event in events
         if event.get("event_type") in {"verification_result", "watchdog_triggered", "fallback_selected", "fallback_chain_exhausted"}
     ][-2:]
-    selected = {int(event.get("sequence", index)): event for index, event in enumerate((*tool_results, *agent_results, *control_events))}
+    selected = {
+        int(event.get("sequence", index)): event
+        for index, event in enumerate((*tool_results, *agent_results, *evidence_assessments, *control_events))
+    }
     bounded = []
     for _sequence, event in sorted(selected.items()):
         event_type = event.get("event_type")
-        content_limit = 1_100 if event_type == "command_result" else 500 if event_type == "agent_result" else 180
+        content_limit = 1_100 if event_type == "command_result" else 500 if event_type in {"agent_result", "hypothesis", "ruled_out"} else 180
         content = str(event.get("content", ""))
         if len(content) > content_limit:
             content = content[:content_limit] + "…[handoff excerpt; full evidence remains in task history]"
         metadata = event.get("metadata", {})
         safe_metadata = {
-            key: metadata[key] for key in ("tool", "status", "error", "failure_class", "check", "passed", "from", "to")
+            key: metadata[key] for key in ("tool", "status", "error", "failure_class", "check", "passed", "from", "to", "confidence")
             if key in metadata
         } if isinstance(metadata, dict) else {}
         bounded.append({
