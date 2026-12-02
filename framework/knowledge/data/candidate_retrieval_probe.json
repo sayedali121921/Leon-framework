@@ -1,0 +1,143 @@
+{
+  "citation_commit_correctness": 1.0,
+  "citation_count": 1090,
+  "domains": {
+    "01 Reconnaissance and information gathering": {
+      "available@10": 0,
+      "available@5": 0,
+      "available_questions": 0,
+      "hit@10": 0,
+      "hit@5": 0
+    },
+    "02 Network penetration testing": {
+      "available@10": 0,
+      "available@5": 0,
+      "available_questions": 0,
+      "hit@10": 0,
+      "hit@5": 0
+    },
+    "03 Web application penetration testing": {
+      "available@10": 1,
+      "available@5": 1,
+      "available_questions": 1,
+      "hit@10": 1,
+      "hit@5": 1
+    },
+    "04 API penetration testing": {
+      "available@10": 0,
+      "available@5": 0,
+      "available_questions": 0,
+      "hit@10": 0,
+      "hit@5": 0
+    },
+    "05 Authentication and credential attacks": {
+      "available@10": 4,
+      "available@5": 4,
+      "available_questions": 4,
+      "hit@10": 2,
+      "hit@5": 2
+    },
+    "06 Linux security and privilege escalation": {
+      "available@10": 3,
+      "available@5": 3,
+      "available_questions": 3,
+      "hit@10": 2,
+      "hit@5": 0
+    },
+    "07 Windows and Active Directory": {
+      "available@10": 3,
+      "available@5": 3,
+      "available_questions": 3,
+      "hit@10": 1,
+      "hit@5": 0
+    },
+    "08 Exploitation and vulnerability research": {
+      "available@10": 1,
+      "available@5": 1,
+      "available_questions": 1,
+      "hit@10": 0,
+      "hit@5": 0
+    },
+    "09 Binary exploitation and reverse engineering": {
+      "available@10": 1,
+      "available@5": 1,
+      "available_questions": 1,
+      "hit@10": 1,
+      "hit@5": 1
+    },
+    "10 Cryptography and cryptographic attacks": {
+      "available@10": 4,
+      "available@5": 4,
+      "available_questions": 4,
+      "hit@10": 2,
+      "hit@5": 2
+    },
+    "11 Post-exploitation and lateral movement": {
+      "available@10": 2,
+      "available@5": 2,
+      "available_questions": 2,
+      "hit@10": 2,
+      "hit@5": 0
+    },
+    "12 Cloud, containers, and infrastructure": {
+      "available@10": 0,
+      "available@5": 0,
+      "available_questions": 0,
+      "hit@10": 0,
+      "hit@5": 0
+    },
+    "13 Wireless, mobile, and specialized security": {
+      "available@10": 0,
+      "available@5": 0,
+      "available_questions": 0,
+      "hit@10": 0,
+      "hit@5": 0
+    },
+    "14 Digital forensics and incident analysis": {
+      "available@10": 3,
+      "available@5": 3,
+      "available_questions": 3,
+      "hit@10": 3,
+      "hit@5": 3
+    },
+    "15 Detection, threat intelligence, and reporting": {
+      "available@10": 2,
+      "available@5": 2,
+      "available_questions": 2,
+      "hit@10": 1,
+      "hit@5": 0
+    }
+  },
+  "expected_source_absent_from_curated_slice": 86,
+  "expected_source_present_in_curated_slice": 24,
+  "latency_ms": {
+    "mean": 37.36598727270823,
+    "p50": 34.59729999940464
+  },
+  "mrr": 0.05091991341991342,
+  "precision": null,
+  "questions": 110,
+  "recall_against_candidate_references": {
+    "10": 0.13636363636363635,
+    "5": 0.08181818181818182
+  },
+  "recall_on_available_candidate_sources": {
+    "10": 0.625,
+    "5": 0.375
+  },
+  "relevance_review": "not_completed; archive guide requires independent review before interpreting as retrieval quality",
+  "status": "candidate_reference_probe_not_gold",
+  "structured_catalog": {
+    "backend": "jsonl_fts5",
+    "path": "framework/knowledge/data/curated_structured_catalog.jsonl",
+    "record_count": 31446,
+    "version": "baf2b118b48a57b545086f5cd739960cc15e2c34f8ef71aa05052dace5bccc13"
+  },
+  "vector_snapshot": {
+    "backend": "chroma",
+    "collection": "pentest_docs_849bc6ab7311",
+    "record_count": 3695,
+    "refreshed_at": "2026-12-02T15:18:49.340786+00:00",
+    "version": "archive-pilot-20261202-4de727a3409a019f"
+  }
+}

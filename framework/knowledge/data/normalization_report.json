@@ -1,0 +1,21 @@
+{
+  "all_ids_unique": true,
+  "citation_policy": "Each indexed document begins with an archive-source citation containing repository, source-relative path, source record ID, and pinned commit.",
+  "excluded_records": {
+    "oversized_indivisible_block": 501,
+    "unbalanced_code_fence": 94
+  },
+  "max_nomic_tokens": 700,
+  "nomic_input_prefix": "search_document: ",
+  "nomic_tokenizer_model": "nomic-embed-text-v1.5.Q4_K_M.gguf",
+  "schema_version": "leon-pentest-pilot-normalized-v1",
+  "source_rows": 33576,
+  "source_slice": "selected_source_records.jsonl",
+  "source_slice_sha256": "78b1bd7d9bb27f868461704437be55b0243e586653c24999af55a25289f74549",
+  "structured_records": 31446,
+  "structured_sha256": "baf2b118b48a57b545086f5cd739960cc15e2c34f8ef71aa05052dace5bccc13",
+  "target_nomic_tokens": 550,
+  "vector_ids_unique": true,
+  "vector_records": 3695,
+  "vector_sha256": "4de727a3409a019f9095e73d5e5e3d25d12a46f8a86b68f419cf740c5075a627"
+}
