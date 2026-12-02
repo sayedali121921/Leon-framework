@@ -310,7 +310,11 @@ def create_app(
                     result["review_required"] = True
             else:
                 result["verification_status"] = "not_requested"
-            failed = result.get("status") == "error"
+            review_required = bool(result.get("review_required"))
+            failed = result.get("status") == "error" or review_required
+            if review_required and result.get("status") != "error":
+                result["status"] = "error"
+                result.setdefault("failure_class", "review_required")
             status = "error" if failed else "completed"
             task_store.update(task_id, status, result)
             publish(task_id, "task_completed", {"status": status}, "Task finished." if not failed else "Task finished with an error.")

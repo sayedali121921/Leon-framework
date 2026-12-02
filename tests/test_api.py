@@ -125,6 +125,33 @@ class ApiInterfaceTests(unittest.TestCase):
             finally:
                 release.set()
 
+    def test_review_required_result_is_not_marked_completed(self):
+        with tempfile.TemporaryDirectory() as directory:
+            def runner(_request, _task_id, _checkpoint):
+                return {
+                    "agent": "report_writer", "status": "ok", "response": "Report needs citation review.",
+                    "review_required": True,
+                }
+
+            app, store = self.make_stub_app(Path(directory), runner)
+            with TestClient(app) as client:
+                submitted = client.post(
+                    "/task", headers={"X-Token": "test-token"},
+                    json={"task": "review evidence", "target": "lab.local"},
+                )
+                self.assertEqual(submitted.status_code, 202)
+                task_id = submitted.json()["task_id"]
+                deadline = time.monotonic() + 3
+                while time.monotonic() < deadline and store.get_task(task_id)["status"] not in {"completed", "error"}:
+                    time.sleep(0.01)
+                result = store.get_task(task_id)
+
+        self.assertEqual(result["status"], "error")
+        self.assertEqual(result["result"]["status"], "error")
+        self.assertEqual(result["result"]["failure_class"], "review_required")
+        self.assertTrue(result["result"]["review_required"])
+        self.assertIn("citation review", result["result"]["response"])
+
     def test_pipeline_tool_selection_is_validated_against_its_first_agent(self):
         with tempfile.TemporaryDirectory() as directory:
             received = []
