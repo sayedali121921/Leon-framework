@@ -1,0 +1,71 @@
+{
+  "repositories": [
+    {
+      "name": "CheatSheetSeries",
+      "source_commit": "5abf24e164dfa7246747d58163ea24dd7a3eaaad",
+      "status": "COMPLETED_WITH_WARNINGS"
+    },
+    {
+      "name": "HackTricks",
+      "source_commit": "87b73f6188de8159f6c1c08165e9e7fef1ba0f00",
+      "status": "COMPLETED_WITH_WARNINGS"
+    },
+    {
+      "name": "PayloadsAllTheThings",
+      "source_commit": "08ea40e77db3f42ef8f20c65196f3936a19b6c86",
+      "status": "COMPLETED_WITH_WARNINGS"
+    },
+    {
+      "name": "ExploitDB",
+      "source_commit": "d673ebee4c95b7bd6a52575c30c93dd44967a09c",
+      "status": "COMPLETED_WITH_WARNINGS"
+    },
+    {
+      "name": "Nuclei-Templates",
+      "source_commit": "f7c902540d97a735bcfebf2c29c1f2e7df961a1f",
+      "status": "COMPLETED_WITH_WARNINGS"
+    },
+    {
+      "name": "SecLists",
+      "source_commit": "9da935688c0f18a57964f436962aab9e106b1855",
+      "status": "COMPLETED"
+    },
+    {
+      "name": "cvelistV5",
+      "source_commit": "1d71fc9532e2f88f32b0449d15c260a76c311775",
+      "status": "COMPLETED_WITH_WARNINGS"
+    },
+    {
+      "name": "kev-data",
+      "source_commit": "cba9bd5ebbcdf6e914d9398f08009795aca87dec",
+      "status": "COMPLETED_WITH_WARNINGS"
+    },
+    {
+      "name": "Security-Datasets",
+      "source_commit": "d9d40ef123d2c87d5d3df28c96bcab4f0faccc87",
+      "status": "COMPLETED_WITH_WARNINGS"
+    },
+    {
+      "name": "CTF-Wiki-English",
+      "source_commit": "c680934c117f9bd50d74b72c99c97d918942cd2e",
+      "status": "COMPLETED_WITH_WARNINGS"
+    },
+    {
+      "name": "how2heap",
+      "source_commit": "0205b88e1da730f582de259f59638b10da4956e7",
+      "status": "COMPLETED_WITH_WARNINGS"
+    },
+    {
+      "name": "GTFOBins",
+      "source_commit": "acd524623f9c406acedd2754ebd9c2431f3675ad",
+      "status": "COMPLETED_WITH_WARNINGS"
+    },
+    {
+      "name": "LOLBAS",
+      "source_commit": "98a39d57b0a3873d635cd5594f2dbffa83891bc3",
+      "status": "COMPLETED_WITH_WARNINGS"
+    }
+  ],
+  "schema_version": "leon-pentest-source-lock-v1",
+  "source_archive": "Pentest-Knowledge-Base Phase 1 extraction"
+}

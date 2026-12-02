@@ -1,0 +1,59 @@
+{
+  "nuclei_metadata_sha256": "0edb5021605b90b7a05da5f81890e3729a697f788ddfd8078555f52a96422fb5",
+  "scanned_rows": {
+    "CTF-Wiki-English": 921,
+    "CheatSheetSeries": 513,
+    "ExploitDB": 47182,
+    "GTFOBins": 822,
+    "HackTricks": 5514,
+    "LOLBAS": 885,
+    "Nuclei-Templates": 14586,
+    "PayloadsAllTheThings": 1690,
+    "SecLists": 6110,
+    "Security-Datasets": 493,
+    "cvelistV5": 894969,
+    "how2heap": 373,
+    "kev-data": 1810
+  },
+  "schema_version": "leon-pentest-pilot-extract-v1",
+  "selected_rows": {
+    "CTF-Wiki-English": 400,
+    "CheatSheetSeries": 507,
+    "ExploitDB": 300,
+    "GTFOBins": 822,
+    "HackTricks": 450,
+    "LOLBAS": 728,
+    "Nuclei-Templates": 14586,
+    "PayloadsAllTheThings": 400,
+    "SecLists": 500,
+    "Security-Datasets": 493,
+    "cvelistV5": 12207,
+    "how2heap": 373,
+    "kev-data": 1810
+  },
+  "selected_source_slice_sha256": "78b1bd7d9bb27f868461704437be55b0243e586653c24999af55a25289f74549",
+  "selected_total": 33576,
+  "selection_policy": {
+    "evaluation_leakage": "The evaluation questions were not used to select records.",
+    "excluded": "Nuclei request/template bodies; Security-Datasets previews/notebooks/events; ExploitDB source code/commands; wordlist contents; PDFs; archived LOLBAS rows; oversized or malformed chunk content is filtered during normalization.",
+    "structured": "KEV plus corresponding non-rejected CVE records; all Nuclei template metadata with request bodies excluded; catalog-only SecLists; sanitized ExploitDB and dataset metadata; current GTFOBins/LOLBAS records.",
+    "vector": "Published/curated prose and code examples from OWASP, HackTricks, PayloadsAllTheThings, CTF Wiki Markdown, and how2heap; deterministic topic filters and per-source caps."
+  },
+  "source_catalog_root": "Pentest-Knowledge-Base/Metadata",
+  "source_commits": {
+    "CTF-Wiki-English": "c680934c117f9bd50d74b72c99c97d918942cd2e",
+    "CheatSheetSeries": "5abf24e164dfa7246747d58163ea24dd7a3eaaad",
+    "ExploitDB": "d673ebee4c95b7bd6a52575c30c93dd44967a09c",
+    "GTFOBins": "acd524623f9c406acedd2754ebd9c2431f3675ad",
+    "HackTricks": "87b73f6188de8159f6c1c08165e9e7fef1ba0f00",
+    "LOLBAS": "98a39d57b0a3873d635cd5594f2dbffa83891bc3",
+    "Nuclei-Templates": "f7c902540d97a735bcfebf2c29c1f2e7df961a1f",
+    "PayloadsAllTheThings": "08ea40e77db3f42ef8f20c65196f3936a19b6c86",
+    "SecLists": "9da935688c0f18a57964f436962aab9e106b1855",
+    "Security-Datasets": "d9d40ef123d2c87d5d3df28c96bcab4f0faccc87",
+    "cvelistV5": "1d71fc9532e2f88f32b0449d15c260a76c311775",
+    "how2heap": "0205b88e1da730f582de259f59638b10da4956e7",
+    "kev-data": "cba9bd5ebbcdf6e914d9398f08009795aca87dec"
+  },
+  "source_lock": "framework/knowledge/archive_audit/source_lock.json"
+}
