@@ -58,17 +58,35 @@ class ScopedRAG(RAGSource):
         self.sources = dict(sources)
 
     def query(self, text: str, k: int = 5) -> list[str]:
-        documents = []
-        per_source = max(1, k // len(self.sources))
+        source_documents: list[list[str]] = []
         failures: list[str] = []
         for source in self.sources.values():
             try:
-                documents.extend(source.query(text, k=per_source))
+                # Ask each scoped backend for enough candidates to fill its share
+                # even when k is not evenly divisible by the source count.
+                source_documents.append(source.query(text, k=(k + len(self.sources) - 1) // len(self.sources)))
             except RAGError as exc:
                 failures.append(str(exc))
+                source_documents.append([])
+        documents = [document for batch in source_documents for document in batch]
         if failures and not documents:
             raise RAGError("all scoped RAG sources are unavailable: " + "; ".join(failures))
-        return documents[:k]
+        # Each backend already returns its own ranked results. Interleave those
+        # rankings so registration order cannot consume the entire context before
+        # another explicitly scoped knowledge source is represented.
+        merged: list[str] = []
+        seen: set[str] = set()
+        for rank in range(max((len(batch) for batch in source_documents), default=0)):
+            for batch in source_documents:
+                if rank >= len(batch):
+                    continue
+                document = batch[rank]
+                if document not in seen:
+                    seen.add(document)
+                    merged.append(document)
+                    if len(merged) == k:
+                        return merged
+        return merged
 
     def snapshot_info(self) -> dict[str, object]:
         return {"backend": "scoped", "sources": {name: source.snapshot_info() for name, source in self.sources.items()}}
