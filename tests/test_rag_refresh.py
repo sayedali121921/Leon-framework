@@ -6,7 +6,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from framework.adapters.rag_adapter import ChromaRAG
-from framework.rag_refresh import load_jsonl_documents, refresh_chroma_snapshot
+from framework.rag_refresh import load_jsonl_documents, refresh_chroma_snapshot, rollback_chroma_snapshot
 
 
 class FakeCollection:
@@ -64,11 +64,12 @@ class RAGRefreshTests(unittest.TestCase):
         self.assertEqual(documents, ["local CVE record"])
         self.assertEqual(metadata[0]["source"], "fixture")
 
-    def test_refresh_switches_to_a_complete_versioned_collection(self) -> None:
+    def test_refresh_switches_snapshot_and_retains_previous_collection(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             persist = root / "snapshot"
             persist.mkdir()
+            (persist / "snapshot.json").write_text('{"collection":"legacy","version":"v1"}', encoding="utf-8")
             source = root / "snapshot.jsonl"
             source.write_text('{"id":"x","document":"new document"}\n', encoding="utf-8")
             client = FakeClient()
@@ -80,9 +81,32 @@ class RAGRefreshTests(unittest.TestCase):
                 rag = ChromaRAG("legacy", persist)
             self.assertNotEqual(manifest["collection"], "legacy")
             self.assertEqual(manifest["embedding"], "nomic-embed-text-v1.5-gguf")
-            self.assertNotIn("legacy", client.collections)
+            self.assertIn("legacy", client.collections)
+            history = json.loads((persist / "snapshot_history.json").read_text(encoding="utf-8"))
+            self.assertEqual([item["version"] for item in history], ["v1"])
             self.assertEqual(rag.query("new"), ["new document"])
             self.assertEqual(rag.snapshot_info()["version"], "v2")
+
+    def test_rollback_reactivates_retained_snapshot_without_deleting_collections(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            persist = root / "snapshot"
+            persist.mkdir()
+            source = root / "snapshot.jsonl"
+            source.write_text('{"id":"x","document":"new document"}\n', encoding="utf-8")
+            client = FakeClient()
+            old_manifest = {"collection": "legacy", "version": "v1", "embedding": "nomic-embed-text-v1.5-gguf"}
+            new_manifest = {"collection": "new_collection", "version": "v2", "embedding": "nomic-embed-text-v1.5-gguf"}
+            (persist / "snapshot.json").write_text(json.dumps(new_manifest), encoding="utf-8")
+            (persist / "snapshot_history.json").write_text(json.dumps([old_manifest]), encoding="utf-8")
+            chromadb = SimpleNamespace(PersistentClient=lambda path: client)
+            with patch.dict("sys.modules", {"chromadb": chromadb}):
+                restored = rollback_chroma_snapshot(persist, "v1")
+            self.assertEqual(restored, old_manifest)
+            self.assertEqual(json.loads((persist / "snapshot.json").read_text(encoding="utf-8")), old_manifest)
+            self.assertEqual(set(client.collections), {"legacy"})
+            history = json.loads((persist / "snapshot_history.json").read_text(encoding="utf-8"))
+            self.assertEqual({item["version"] for item in history}, {"v1", "v2"})
 
     def test_failed_refresh_keeps_the_active_manifest(self) -> None:
         with tempfile.TemporaryDirectory() as directory:

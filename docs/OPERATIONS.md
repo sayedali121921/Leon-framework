@@ -35,9 +35,13 @@ Windows `local.yaml` paths are not valid inside a Linux container.
 - Refresh RAG sources only through `cyber-agent refresh-rag`; retain the
   input source and version label so a snapshot can be traced later.
 - Refresh creates versioned Chroma collections and switches the active
-  `snapshot.json` manifest after indexing completes. Old collections are kept
-  so in-flight readers are not disrupted; review and remove obsolete versions
-  during planned maintenance.
+  `snapshot.json` manifest after indexing completes. The previous active
+  manifest is recorded in `snapshot_history.json`; prior Chroma collections
+  are retained and never automatically deleted. Reactivate one with
+  `cyber-agent rollback-rag --source <name> --version <label>`. Keep the source
+  JSONL and snapshot directory backed up together. Retention is currently
+  unlimited; do not manually prune a collection unless its manifest/history
+  references have been checked and the data owner authorizes removal.
 - Run `cyber-agent eval --profile local` and the unit suite after every change
   to models, prompts, or snapshots.
 - Rotate `CYBER_AGENT_TOKEN` regularly. This is a single-operator v1 control

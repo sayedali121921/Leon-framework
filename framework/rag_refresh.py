@@ -13,6 +13,53 @@ from framework.orchestrator import EventLogger
 from framework.adapters.local_embeddings import ExplicitHashEmbedding, NomicGGUFEmbedding
 
 
+def _read_manifest(path: Path) -> dict[str, Any] | None:
+    if not path.is_file():
+        return None
+    try:
+        value = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as exc:
+        raise RuntimeError(f"invalid RAG snapshot manifest: {path.name}") from exc
+    if not isinstance(value, dict):
+        raise RuntimeError(f"invalid RAG snapshot manifest: {path.name}")
+    return value
+
+
+def _write_json_atomically(path: Path, payload: object) -> None:
+    temporary = path.parent / f".{path.stem}-{uuid4().hex}.tmp"
+    try:
+        with temporary.open("w", encoding="utf-8", newline="\n") as handle:
+            json.dump(payload, handle, indent=2, sort_keys=True)
+            handle.write("\n")
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.replace(temporary, path)
+    except Exception:
+        temporary.unlink(missing_ok=True)
+        raise
+
+
+def _append_history(history: list[dict[str, Any]], manifest: dict[str, Any] | None) -> list[dict[str, Any]]:
+    if manifest is None:
+        return history
+    signature = (manifest.get("collection"), manifest.get("version"))
+    if not any((item.get("collection"), item.get("version")) == signature for item in history):
+        history.append(dict(manifest))
+    return history
+
+
+def _read_history(path: Path) -> list[dict[str, Any]]:
+    if not path.is_file():
+        return []
+    try:
+        history = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as exc:
+        raise RuntimeError("invalid RAG snapshot history") from exc
+    if not isinstance(history, list) or any(not isinstance(item, dict) for item in history):
+        raise RuntimeError("invalid RAG snapshot history")
+    return history
+
+
 def load_jsonl_documents(source_file: str | Path) -> tuple[list[str], list[str], list[dict[str, Any]]]:
     """Load an operator-prepared local JSONL file without any network access."""
     path = Path(source_file)
@@ -57,18 +104,10 @@ def refresh_chroma_snapshot(
     degraded_hash = os.environ.get("CYBER_AGENT_EMBEDDING_MODE") == "hash"
     embedding = ExplicitHashEmbedding() if degraded_hash else NomicGGUFEmbedding()
     manifest_path = destination / "snapshot.json"
-    previous_collection: str | None = None
-    if manifest_path.is_file():
-        previous_manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
-        if isinstance(previous_manifest, dict):
-            value = previous_manifest.get("collection")
-            previous_collection = str(value) if value else None
-    if previous_collection is None:
-        previous_collection = collection
-    try:
-        client.get_collection(previous_collection)
-    except Exception:
-        previous_collection = None
+    history_path = destination / "snapshot_history.json"
+    previous_manifest = _read_manifest(manifest_path)
+    previous_collection = str(previous_manifest.get("collection")) if previous_manifest and previous_manifest.get("collection") else None
+    history = _append_history(_read_history(history_path), previous_manifest)
     collection_version = f"{collection[:40].strip('-_') or 'snapshot'}_{uuid4().hex[:12]}"
     target = client.create_collection(
         collection_version,
@@ -101,29 +140,54 @@ def refresh_chroma_snapshot(
         manifest["degraded"] = True
     else:
         manifest["embedding_model"] = str(embedding.model_path)
-    temporary_manifest = destination / f".snapshot-{uuid4().hex}.tmp"
     try:
-        with temporary_manifest.open("w", encoding="utf-8", newline="\n") as handle:
-            json.dump(manifest, handle, indent=2, sort_keys=True)
-            handle.write("\n")
-            handle.flush()
-            os.fsync(handle.fileno())
-        os.replace(temporary_manifest, manifest_path)
+        # Persist the old active snapshot before switching the pointer. If the
+        # process stops between these writes, the old collection remains active.
+        if history:
+            _write_json_atomically(history_path, history)
+        _write_json_atomically(manifest_path, manifest)
     except Exception as exc:
-        temporary_manifest.unlink(missing_ok=True)
         try:
             client.delete_collection(collection_version)
         except Exception as cleanup_error:
             exc.add_note(f"cleanup also failed: {type(cleanup_error).__name__}")
         raise
-    if previous_collection and previous_collection != collection_version:
-        try:
-            client.delete_collection(previous_collection)
-        except Exception as exc:
-            raise RuntimeError(
-                f"Nomic snapshot is active, but the previous vector collection {previous_collection!r} "
-                "could not be removed. Remove that obsolete collection manually."
-            ) from exc
     if logger:
         logger.log("rag_refresh", "ok", {"collection": collection, "path": str(destination), **manifest})
     return manifest
+
+
+def rollback_chroma_snapshot(
+    persist_dir: str | Path,
+    version: str,
+    logger: EventLogger | None = None,
+) -> dict[str, Any]:
+    """Atomically reactivate a retained snapshot without deleting any collections."""
+    if not version.strip():
+        raise ValueError("a non-empty snapshot version is required")
+    destination = Path(persist_dir)
+    manifest_path = destination / "snapshot.json"
+    history_path = destination / "snapshot_history.json"
+    active = _read_manifest(manifest_path)
+    if active is None:
+        raise RuntimeError("no active RAG snapshot is available to roll back")
+    history = _read_history(history_path)
+    candidates = [item for item in history if item.get("version") == version]
+    if not candidates:
+        raise ValueError(f"snapshot version {version!r} is not retained")
+    target = candidates[-1]
+    try:
+        import chromadb
+    except ImportError as exc:
+        raise RuntimeError("rollback requires `pip install .[rag]`") from exc
+    client = chromadb.PersistentClient(path=str(destination))
+    try:
+        client.get_collection(str(target["collection"]))
+    except Exception as exc:
+        raise RuntimeError(f"retained snapshot collection {target.get('collection')!r} is unavailable") from exc
+    history = _append_history(history, active)
+    _write_json_atomically(history_path, history)
+    _write_json_atomically(manifest_path, target)
+    if logger:
+        logger.log("rag_rollback", "ok", {"path": str(destination), "from": active, "to": target})
+    return target
