@@ -157,7 +157,7 @@ class RoleAgent:
     idempotent_tools: tuple[str, ...] | None = None
     swap_group: str = "default"
     grammar_file: str | None = None
-    _rag_cache: OrderedDict[tuple[int, str, str, str, int], tuple[str, ...]] = field(default_factory=OrderedDict, init=False, repr=False)
+    _rag_cache: OrderedDict[tuple[int, str, str, int], tuple[str, ...]] = field(default_factory=OrderedDict, init=False, repr=False)
     _rag_cache_lock: threading.Lock = field(default_factory=threading.Lock, init=False, repr=False)
 
     def __post_init__(self) -> None:
@@ -265,9 +265,13 @@ class RoleAgent:
         source_identity = id(self.rag)
         snapshot_info = getattr(self.rag, "snapshot_info", None)
         snapshot = snapshot_info() if callable(snapshot_info) else {}
-        version = str(snapshot.get("version", "")) if isinstance(snapshot, dict) else ""
-        collection = str(snapshot.get("collection", "")) if isinstance(snapshot, dict) else ""
-        key = (source_identity, version, collection, query, k)
+        # ScopedRAG exposes child identities recursively under "sources".
+        # Canonical serialization includes those snapshots without depending on
+        # metadata dictionary insertion order.
+        snapshot_key = hashlib.sha256(
+            json.dumps(snapshot, sort_keys=True, separators=(",", ":"), default=str).encode("utf-8")
+        ).hexdigest()
+        key = (source_identity, snapshot_key, query, k)
         with self._rag_cache_lock:
             cached = self._rag_cache.get(key)
             if cached is not None:
