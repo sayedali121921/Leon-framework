@@ -1,0 +1,47 @@
+import json
+import tempfile
+import unittest
+from pathlib import Path
+
+from framework.adapters import StructuredJSONLRAG
+from framework.adapters.rag_adapter import RAGError
+
+
+class StructuredJSONLRAGTests(unittest.TestCase):
+    def _write_records(self, root: Path, records: list[dict]) -> Path:
+        path = root / "catalog.jsonl"
+        with path.open("w", encoding="utf-8", newline="\n") as handle:
+            for record in records:
+                handle.write(json.dumps(record) + "\n")
+        return path
+
+    def test_exact_cve_lookup_precedes_keyword_results_and_carries_citation(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            path = self._write_records(Path(directory), [
+                {"id": "cve-a", "document": "Source citation: [archive-source:cvelistV5:cves/a.json#CVE-2024-1000@0123456789abcdef0123456789abcdef01234567]\nCVE-2024-1000 affected product", "metadata": {"source_document_id": "cve-CVE-2024-1000", "source_record_id": "cve-CVE-2024-1000-record", "document_title": "CVE-2024-1000"}},
+                {"id": "generic", "document": "General affected product overview", "metadata": {"source_record_id": "overview"}},
+            ])
+            rag = StructuredJSONLRAG(path)
+            results = rag.query("CVE-2024-1000 affected product", k=2)
+            self.assertIn("CVE-2024-1000", results[0])
+            self.assertIn("[archive-source:cvelistV5", results[0])
+            self.assertEqual(rag.snapshot_info()["record_count"], 2)
+
+    def test_empty_query_returns_no_results_and_nonpositive_k_is_rejected(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            path = self._write_records(Path(directory), [{"id": "one", "document": "wordlist passwords", "metadata": {}}])
+            rag = StructuredJSONLRAG(path)
+            self.assertEqual(rag.query("  "), [])
+            with self.assertRaises(ValueError):
+                rag.query("passwords", k=0)
+
+    def test_invalid_contract_is_rejected(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "bad.jsonl"
+            path.write_text('{"id":"x","document":"bad"}\n', encoding="utf-8")
+            with self.assertRaisesRegex(RAGError, "requires metadata"):
+                StructuredJSONLRAG(path)
+
+
+if __name__ == "__main__":
+    unittest.main()

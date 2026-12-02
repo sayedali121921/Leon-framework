@@ -53,8 +53,8 @@ agents:
     fallback_chain: []
     tools: []
     idempotent_tools: []
-    rag_scope: []
-    rag_chunk_tokens: 256
+    rag_scope: [pentest_docs, pentest_catalog]
+    rag_chunk_tokens: 768
     grammar_file: null
     template_path: framework/config/agent_templates/general.md
   planner:
@@ -64,8 +64,8 @@ agents:
     fallback_chain: [general]
     tools: []
     idempotent_tools: []
-    rag_scope: []
-    rag_chunk_tokens: 256
+    rag_scope: [pentest_docs, pentest_catalog]
+    rag_chunk_tokens: 768
     grammar_file: null
     template_path: framework/config/agent_templates/planner.md
   ctf_analyst:
@@ -75,8 +75,8 @@ agents:
     fallback_chain: [general]
     tools: []
     idempotent_tools: []
-    rag_scope: []
-    rag_chunk_tokens: 256
+    rag_scope: [pentest_docs, pentest_catalog]
+    rag_chunk_tokens: 768
     grammar_file: null
     template_path: framework/config/agent_templates/ctf_analyst.md
   recon:
@@ -85,8 +85,8 @@ agents:
     swap_group: swappable
     fallback_chain: [general]
     rag: mitre_attack
-    rag_scope: [mitre_attack]
-    rag_chunk_tokens: 256
+    rag_scope: [mitre_attack, pentest_docs, pentest_catalog]
+    rag_chunk_tokens: 768
     tools: [parse_nmap, parse_pcap]
     idempotent_tools: [parse_nmap, parse_pcap]
     grammar_file: null
@@ -98,7 +98,7 @@ agents:
     fallback_chain: [general]
     rag: internal_logs
     rag_scope: [internal_logs]
-    rag_chunk_tokens: 256
+    rag_chunk_tokens: 768
     tools: [parse_log]
     idempotent_tools: [parse_log]
     grammar_file: null
@@ -109,8 +109,8 @@ agents:
     swap_group: swappable
     fallback_chain: [threat_intel, general]
     rag: cve_db
-    rag_scope: [cve_db]
-    rag_chunk_tokens: 256
+    rag_scope: [cve_db, pentest_catalog]
+    rag_chunk_tokens: 768
     tools: []
     idempotent_tools: []
     grammar_file: null
@@ -121,8 +121,8 @@ agents:
     swap_group: resident
     fallback_chain: [general]
     rag: mitre_attack
-    rag_scope: [mitre_attack]
-    rag_chunk_tokens: 256
+    rag_scope: [mitre_attack, pentest_catalog]
+    rag_chunk_tokens: 768
     tools: []
     idempotent_tools: []
     grammar_file: null
@@ -132,8 +132,8 @@ agents:
     model: general
     swap_group: resident
     fallback_chain: [general]
-    rag_scope: []
-    rag_chunk_tokens: 256
+    rag_scope: [pentest_catalog]
+    rag_chunk_tokens: 768
     tools: []
     idempotent_tools: []
     grammar_file: null
@@ -143,8 +143,8 @@ agents:
     model: coder
     swap_group: swappable
     fallback_chain: [general]
-    rag_scope: []
-    rag_chunk_tokens: 256
+    rag_scope: [pentest_docs, pentest_catalog]
+    rag_chunk_tokens: 768
     tools: []
     idempotent_tools: []
     grammar_file: null

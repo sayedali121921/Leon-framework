@@ -5,6 +5,8 @@ from __future__ import annotations
 import json
 import os
 import re
+import sqlite3
+import hashlib
 from abc import ABC, abstractmethod
 from pathlib import Path
 from collections.abc import Mapping
@@ -286,6 +288,105 @@ class InMemoryRAG(RAGSource):
 
     def snapshot_info(self) -> dict[str, object]:
         return {"backend": "memory", "version": self.version, "record_count": len(self.documents)}
+
+
+class StructuredJSONLRAG(RAGSource):
+    """Exact-key and FTS5 retrieval for curated structured catalogs.
+
+    This keeps CVE/KEV, template, wordlist, dataset, and tool-reference rows on
+    a local keyword path instead of forcing catalog records through embeddings.
+    The small curated JSONL is the durable source; the SQLite index is in memory.
+    """
+
+    _TERMS = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.:/-]{1,}")
+    _INDEX_FIELDS = (
+        "source_record_id", "source_chunk_id", "source_document_id", "document_title",
+        "title", "template_id", "edb_id", "cve_id", "cve_ids", "source_path",
+        "source_relative_path", "topic", "tags", "severity", "platform",
+    )
+
+    def __init__(self, jsonl_path: str | Path) -> None:
+        self.path = Path(jsonl_path)
+        if not self.path.is_file():
+            raise RAGError(f"structured RAG catalog does not exist: {self.path}")
+        self._db = sqlite3.connect(":memory:")
+        try:
+            self._db.execute("CREATE TABLE records (row_id INTEGER PRIMARY KEY, record_id TEXT NOT NULL, document TEXT NOT NULL)")
+            self._db.execute("CREATE VIRTUAL TABLE record_search USING fts5(document, tokenize='unicode61 remove_diacritics 2')")
+        except sqlite3.OperationalError as exc:
+            raise RAGError("structured catalog retrieval requires SQLite FTS5 support") from exc
+        self._exact: dict[str, list[str]] = {}
+        self._count = 0
+        digest = hashlib.sha256()
+        with self.path.open("rb") as raw_handle:
+            for line_number, raw_line in enumerate(raw_handle, start=1):
+                digest.update(raw_line)
+                if not raw_line.strip():
+                    continue
+                try:
+                    record = json.loads(raw_line)
+                except json.JSONDecodeError as exc:
+                    raise RAGError(f"invalid structured catalog JSONL at line {line_number}") from exc
+                if not isinstance(record, dict) or not isinstance(record.get("id"), str) or not isinstance(record.get("document"), str):
+                    raise RAGError(f"structured catalog line {line_number} does not match Leon's JSONL contract")
+                metadata = record.get("metadata")
+                if not isinstance(metadata, dict):
+                    raise RAGError(f"structured catalog line {line_number} requires metadata")
+                self._count += 1
+                doc = record["document"]
+                record_id = record["id"]
+                self._db.execute("INSERT INTO records(row_id, record_id, document) VALUES (?, ?, ?)", (self._count, record_id, doc))
+                self._db.execute("INSERT INTO record_search(rowid, document) VALUES (?, ?)", (self._count, doc))
+                for field in self._INDEX_FIELDS:
+                    value = metadata.get(field)
+                    if value is None:
+                        continue
+                    for item in re.split(r"[,;\s]+", str(value)):
+                        normalized = item.strip().casefold()
+                        if len(normalized) >= 3:
+                            self._exact.setdefault(normalized, []).append(record_id)
+        self._db.commit()
+        self._version = digest.hexdigest()
+        self._documents_by_id = {
+            row[0]: row[1] for row in self._db.execute("SELECT record_id, document FROM records")
+        }
+
+    def query(self, text: str, k: int = 5) -> list[str]:
+        if not text.strip():
+            return []
+        if k < 1:
+            raise ValueError("k must be positive")
+        terms = list(dict.fromkeys(term.casefold() for term in self._TERMS.findall(text)))
+        exact_ids: list[str] = []
+        for term in terms:
+            exact_ids.extend(self._exact.get(term, ()))
+        selected: list[str] = []
+        seen: set[str] = set()
+        for record_id in exact_ids:
+            if record_id not in seen:
+                seen.add(record_id)
+                selected.append(self._documents_by_id[record_id])
+                if len(selected) >= k:
+                    return selected
+        if not terms:
+            return selected
+        match = " OR ".join('"' + term.replace('"', '""') + '"' for term in terms[:24])
+        rows = self._db.execute(
+            "SELECT records.record_id, records.document FROM record_search "
+            "JOIN records ON records.row_id = record_search.rowid "
+            "WHERE record_search MATCH ? ORDER BY bm25(record_search) LIMIT ?",
+            (match, max(k * 5, 20)),
+        ).fetchall()
+        for record_id, document in rows:
+            if record_id not in seen:
+                seen.add(record_id)
+                selected.append(document)
+                if len(selected) >= k:
+                    break
+        return selected
+
+    def snapshot_info(self) -> dict[str, object]:
+        return {"backend": "jsonl_fts5", "path": str(self.path), "version": self._version, "record_count": self._count}
 
 
 class UnavailableRAG(RAGSource):

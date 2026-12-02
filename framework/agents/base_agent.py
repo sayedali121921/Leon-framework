@@ -16,6 +16,7 @@ from typing import TYPE_CHECKING, Any, Protocol
 from framework.adapters.model_adapter import ModelBackend, ModelBackendError
 from framework.prompts import render_prompt
 from framework.agents.response_checks import inspect_response_semantics
+from framework.knowledge.archive_adapter import validate_source_citations
 from framework.tools.dispatcher import ToolAccessDenied
 
 if TYPE_CHECKING:
@@ -185,6 +186,7 @@ class RoleAgent:
 
         started = perf_counter()
         context = ""
+        retrieved_documents: list[str] = []
         rag_snapshot: dict[str, object] | None = None
         prompt_digest: str | None = None
         model_name = str(getattr(self.model, "model_name", type(self.model).__name__))
@@ -197,8 +199,8 @@ class RoleAgent:
                 snapshot_info = getattr(self.rag, "snapshot_info", None)
                 rag_snapshot = snapshot_info() if callable(snapshot_info) else None
                 retrieval_query = re.sub(r"\s+", " ", re.sub(r"<[^>]*>", " ", task)).strip()[:2_000]
-                documents, _cache_hit = self._retrieve_rag_documents(retrieval_query)
-                context = "\n\nRelevant local snapshot context:\n" + "\n---\n".join(documents)
+                retrieved_documents, _cache_hit = self._retrieve_rag_documents(retrieval_query)
+                context = "\n\nRelevant local snapshot context:\n" + "\n---\n".join(retrieved_documents)
             tool_context = self._execute_tool_requests(tool_requests or [], selected_tools, task_id=task_id, seen_calls=seen_tool_calls)
             if tool_context:
                 context += "\n\nSandboxed tool results:\n" + tool_context
@@ -231,11 +233,16 @@ class RoleAgent:
             response = re.sub(r"<think>.*?</think>", "", response, flags=re.IGNORECASE | re.DOTALL)
             response = re.sub(r"<think>.*$", "", response, flags=re.IGNORECASE | re.DOTALL).strip()
             semantic_findings = inspect_response_semantics(task, response)
-            return self._build_agent_result(
+            citation_validation = validate_source_citations(response, retrieved_documents) if retrieved_documents else None
+            result = self._build_agent_result(
                 response=response, status="ok", started=started, task_id=task_id,
                 rag_snapshot=rag_snapshot, prompt_digest=prompt_digest, model_name=model_name,
-                semantic_findings=semantic_findings,
+                semantic_findings=semantic_findings, citation_validation=citation_validation,
             )
+            if citation_validation:
+                if citation_validation["status"] in {"missing", "invalid"}:
+                    result["review_required"] = True
+            return result
         except TaskRejected:
             # Operator rejection is terminal control flow for the API handler.
             raise
@@ -511,6 +518,7 @@ class RoleAgent:
         prompt_digest: str | None = None,
         model_name: str | None = None,
         semantic_findings: list[dict[str, str]] | None = None,
+        citation_validation: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
         latency_ms = round((perf_counter() - started) * 1000)
         result: dict[str, Any] = {
@@ -528,6 +536,10 @@ class RoleAgent:
         if semantic_findings:
             result["semantic_findings"] = semantic_findings
             result["review_required"] = True
+        if citation_validation:
+            result["citation_validation"] = citation_validation
+            if citation_validation["status"] in {"missing", "invalid"}:
+                result["review_required"] = True
         if self.logger:
             self.logger.log(
                 f"agent:{self.name}",
@@ -537,6 +549,7 @@ class RoleAgent:
                     "failure_class": failure_class, "rag_snapshot": rag_snapshot,
                     "model": model_name, "prompt_sha256": prompt_digest,
                     "response": response, "semantic_findings": semantic_findings or [],
+                    "citation_validation": citation_validation,
                 },
                 latency_ms,
                 task_id,

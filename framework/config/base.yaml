@@ -33,6 +33,14 @@ rag_sources:
     backend: chroma
     path: rag_snapshots/logs
     collection: internal_logs
+  pentest_docs:
+    backend: chroma
+    path: rag_snapshots/pentest_docs
+    collection: pentest_docs
+  pentest_catalog:
+    backend: jsonl
+    path: framework/knowledge/data/curated_structured_catalog.jsonl
+    collection: pentest_catalog
 
 agent_registry: agents.yaml
 

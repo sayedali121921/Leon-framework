@@ -19,7 +19,7 @@ class ConfigError(ValueError):
 
 SUPPORTED_SANDBOXES = frozenset({"python_fallback", "native_rlimit"})
 SUPPORTED_AUTH_METHODS = frozenset({"static_token"})
-SUPPORTED_RAG_BACKENDS = frozenset({"chroma"})
+SUPPORTED_RAG_BACKENDS = frozenset({"chroma", "jsonl"})
 SUPPORTED_TOOLS = frozenset({"parse_nmap", "parse_log", "parse_pcap"})
 DEFAULT_TOOL_TIMEOUTS = {"parse_nmap": 10, "parse_log": 20, "parse_pcap": 30}
 DEFAULT_PARSER_WORKER_ARGUMENT_TEMPLATE = [
@@ -297,7 +297,7 @@ def load_config(config_dir: str | Path, profile: str = "local") -> AppConfig:
         name: RAGConfig(
             name=name,
             backend=entry.get("backend", "chroma"),
-            path=resolve_config_path(entry["path"], resolved_data_dir),
+            path=resolve_config_path(entry["path"], project_root if entry.get("backend", "chroma") == "jsonl" else resolved_data_dir),
             collection=entry.get("collection", name),
         )
         for name, entry in raw_sources.items()

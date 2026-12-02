@@ -5,7 +5,7 @@ from __future__ import annotations
 from collections.abc import Callable
 from pathlib import Path
 
-from framework.adapters import ChromaRAG, LlamaServerBackend, ModelBackend, RAGError, RAGSource, ScopedRAG, UnavailableRAG, create_tool_sandbox
+from framework.adapters import ChromaRAG, LlamaServerBackend, ModelBackend, RAGError, RAGSource, ScopedRAG, StructuredJSONLRAG, UnavailableRAG, create_tool_sandbox
 from framework.agents import (
     RoleAgent,
 )
@@ -38,9 +38,9 @@ def build_orchestrator(
     rags: dict[str, RAGSource] = {}
     for name, source in config.rag_sources.items():
         try:
-            rags[name] = rag_factory(source.collection, source.path)
+            rags[name] = StructuredJSONLRAG(source.path) if source.backend == "jsonl" else rag_factory(source.collection, source.path)
         except RAGError as exc:
-            rags[name] = UnavailableRAG(
+            rags[name] = UnavailableRAG(name, str(exc)) if source.backend == "jsonl" else UnavailableRAG(
                 name, str(exc),
                 hash_fallback=lambda collection=source.collection, path=source.path: ChromaRAG(collection, path, explicit_hash=True),
                 nomic_fallback=lambda collection=source.collection, path=source.path: ChromaRAG(collection, path),
@@ -72,6 +72,12 @@ def build_orchestrator(
             next(iter(scoped_sources.values())) if len(scoped_sources) == 1
             else ScopedRAG(scoped_sources) if scoped_sources else None
         )
+        if rag_binding is not None:
+            role_prompt += (
+                " Cite claims grounded in retrieved archive material with the exact "
+                "[archive-source:...] citation shown in that record. Do not invent, "
+                "rewrite, or cite a source identifier that was not retrieved."
+            )
         orchestrator.register_agent(RoleAgent(
             name=name,
             role_prompt=role_prompt,
