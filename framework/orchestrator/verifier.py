@@ -116,6 +116,7 @@ class DeterministicVerifier:
     def verify_flag_format(value: str, pattern: str) -> VerificationResult:
         if not isinstance(value, str) or len(value) > 4096:
             raise ValueError("flag value must be a string no longer than 4096 characters")
+        DeterministicVerifier._validate_safe_flag_pattern(pattern)
         try:
             expression = re.compile(pattern)
         except re.error as exc:
@@ -123,3 +124,44 @@ class DeterministicVerifier:
         matched = expression.fullmatch(value) is not None
         return VerificationResult("flag_format", matched, pattern, value if matched else "format mismatch",
                                   "flag format matched" if matched else "flag format did not match")
+
+    @staticmethod
+    def _validate_safe_flag_pattern(pattern: str) -> None:
+        """Restrict custom flag patterns to a small, bounded regular-language subset.
+
+        Python's standard ``re`` engine has no match timeout. Grouping, alternation,
+        backreferences, and repeated quantifiers can therefore cause excessive
+        backtracking on attacker-controlled patterns. Flag formats need literals,
+        character classes, escapes, and at most one quantifier; that subset avoids
+        nested or overlapping repetition while preserving common CTF formats.
+        """
+        if not isinstance(pattern, str) or not pattern or len(pattern) > 256:
+            raise ValueError("flag pattern must be non-empty text no longer than 256 characters")
+
+        escaped = False
+        in_character_class = False
+        quantifiers = 0
+        for character in pattern:
+            if escaped:
+                if character.isdigit() or character in {"g", "k"}:
+                    raise ValueError("flag pattern backreferences are not supported")
+                escaped = False
+                continue
+            if character == "\\":
+                escaped = True
+                continue
+            if in_character_class:
+                if character == "]":
+                    in_character_class = False
+                continue
+            if character == "[":
+                in_character_class = True
+                continue
+            if character in "()|":
+                raise ValueError("flag pattern groups and alternation are not supported")
+            if character in "*+?{":
+                quantifiers += 1
+                if quantifiers > 1:
+                    raise ValueError("flag pattern may contain at most one quantifier")
+        if escaped or in_character_class:
+            raise ValueError("flag pattern contains an unterminated escape or character class")

@@ -53,6 +53,20 @@ class DeterministicVerifierTests(unittest.TestCase):
         self.assertEqual(status.observed, 202)
         self.assertTrue(flag.passed)
 
+    def test_flag_format_rejects_backtracking_regex_features(self):
+        for pattern in (r"(a+)+$", r"a*a*a*a*b", r"(a|aa)+", r"(a)\1"):
+            with self.subTest(pattern=pattern):
+                with self.assertRaises(ValueError):
+                    DeterministicVerifier.verify_flag_format("a" * 256 + "!", pattern)
+
+    def test_flag_format_bounds_pattern_length_and_keeps_common_ctf_format(self):
+        valid = DeterministicVerifier.verify_flag_format(
+            "flag{known_value}", r"flag\{[a-z_]+\}"
+        )
+        self.assertTrue(valid.passed)
+        with self.assertRaisesRegex(ValueError, "256 characters"):
+            DeterministicVerifier.verify_flag_format("flag{}", "a" * 257)
+
 
 if __name__ == "__main__":
     unittest.main()
