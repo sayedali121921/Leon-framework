@@ -1,6 +1,7 @@
 # Pentest Archive to Leon RAG Readiness
 
-**Assessment date:** 2026-12-02  
+**Assessment date:** 2026-12-02
+
 **Status:** Integrated, bounded pilot operational; broad retrieval readiness is not established.
 
 ## Phase 1 and Phase 2 reconciliation
