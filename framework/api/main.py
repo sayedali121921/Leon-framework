@@ -229,7 +229,22 @@ def create_app(
             return {**steps[-1], "pipeline": request["pipeline"], "steps": steps}
         if request.get("agents"):
             steps = orchestrator.dispatch_parallel(prompt, request["agents"], task_id, disable_tools)
-            return {**steps[-1], "parallel_agents": request["agents"], "steps": steps}
+            result = {**steps[-1], "parallel_agents": request["agents"], "steps": steps}
+            failed_agents = [
+                name for name, step in zip(request["agents"], steps, strict=True)
+                if step.get("status") != "ok"
+            ]
+            if failed_agents:
+                result.update({
+                    "status": "error",
+                    "error": "Parallel analysis failed for: " + ", ".join(failed_agents),
+                    "failure_class": "parallel_agent_failure",
+                    "failed_agents": failed_agents,
+                    "review_required": True,
+                })
+            elif any(step.get("review_required") for step in steps):
+                result["review_required"] = True
+            return result
         if request.get("agent"):
             return orchestrator.dispatch_task(prompt, request["agent"], task_id, request.get("tools"), disable_tools)
         return orchestrator.dispatch_routed_task(prompt, task_id, disable_tools)
