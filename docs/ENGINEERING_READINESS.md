@@ -30,7 +30,7 @@ The local profile pins the existing Qwen3 and WhiteRabbitNeo GGUF files by absol
 | Tool allowlist validation | Present | Supplied-evidence parsers and registered live tools use fixed capability grants and dispatcher enforcement; there is no general shell tool. Live tools are separately opt-in. |
 | Tool output treated as untrusted data | Present | Agent prompt fences context as untrusted data and escapes forged boundary markers. |
 | Deterministic verification | Present for supported checks | Parser result shapes, TCP port reachability, HTTP status, file presence, and bounded flag formats have code-level checks. These checks do not prove exploitability. |
-| Competition-specific flag regex | Missing | No CTF flag discovery or exploitation verifier exists. |
+| Flag discovery and extraction | Missing | A bounded flag-format verifier exists, but the framework has no autonomous flag discovery/extraction workflow. |
 | Per-tool timeout/retry policy | Present for current tools | YAML sets parser-specific timeouts (10s Nmap XML, 20s logs, 30s PCAP); automatic retries are fixed at zero. |
 
 ## Speed engineering
