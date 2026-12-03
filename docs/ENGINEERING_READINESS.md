@@ -21,15 +21,15 @@ The local profile pins the existing Qwen3 and WhiteRabbitNeo GGUF files by absol
 | Shared append-only state every agent reads | Present | `TaskStateStore` is append-only in SQLite; each task dispatch reads its bounded summary first. |
 | Tried commands, raw results, hypotheses, ruled-out paths | Partial | Parser tool calls/results and model results are stored. The framework has no structured hypothesis/ruled-out output contract yet. |
 | Summarize state instead of forwarding raw history | Present | Agents receive compact summaries; compaction runs at the configured interval (15 events by default) while raw history remains. |
-| State survives model swaps/restarts | Present for API tasks | SQLite state persists; unfinished API requests are re-queued at startup. llama-swap owns model residency. |
+| State survives model swaps/restarts | Present for API tasks | SQLite state persists; queued requests are re-queued at startup, while running or approval-waiting requests become interrupted/review-required and are not replayed. llama-swap owns model residency. |
 
 ## Tool execution and verification
 
 | Item | Status | Evidence / remaining work |
 |---|---|---|
-| Tool allowlist validation | Present | Fixed `KNOWN_TOOLS`, agent capabilities from YAML, and dispatcher enforcement; no shell tool exists. |
+| Tool allowlist validation | Present | Supplied-evidence parsers and registered live tools use fixed capability grants and dispatcher enforcement; there is no general shell tool. Live tools are separately opt-in. |
 | Tool output treated as untrusted data | Present | Agent prompt fences context as untrusted data and escapes forged boundary markers. |
-| Deterministic verification | Present for parser tools | Nmap, log, and PCAP result shapes/counts are checked in code. There are no HTTP/port/exploit tools to verify. |
+| Deterministic verification | Present for supported checks | Parser result shapes, TCP port reachability, HTTP status, file presence, and bounded flag formats have code-level checks. These checks do not prove exploitability. |
 | Competition-specific flag regex | Missing | No CTF flag discovery or exploitation verifier exists. |
 | Per-tool timeout/retry policy | Present for current tools | YAML sets parser-specific timeouts (10s Nmap XML, 20s logs, 30s PCAP); automatic retries are fixed at zero. |
 
@@ -57,15 +57,15 @@ The local profile pins the existing Qwen3 and WhiteRabbitNeo GGUF files by absol
 |---|---|---|
 | Retrieval scoped per agent | Present | Each configured agent has one named RAG source. |
 | Retrieved chunks limited to a few hundred tokens | Present | Each retrieved chunk is capped at 1,800 characters (roughly a few hundred tokens). |
-| Verify CVE/technique against local RAG before action | Partial | RAG is local-only and scoped, but citations are not mechanically checked; no action tools exist. |
+| Verify CVE/technique against local RAG before action | Partial | Citation IDs are checked against the records retrieved for that turn. This checks membership, not semantic support or entailment. |
 | RAG freshness process | Present | Versioned snapshots and `cyber-agent refresh-rag` are documented. |
 
 ## Scope and safety
 
 | Item | Status | Evidence / remaining work |
 |---|---|---|
-| Hardcoded target/IP allowlist | Missing for active operations | The target field is descriptive; current parser tools do not contact targets. Enforce target restrictions before adding active tools. |
-| Human approval before consequential operations | Partial | API approval checkpoints and client dialogs exist, but no active operation currently invokes them. |
+| Operator and per-task target scope | Implemented; operationally partial | The configured operator CIDR allowlist fails closed. Task IP/CIDR scope narrows that allowlist before registered execution and deterministic network checks. |
+| Human approval before consequential operations | Present for registered risky tools | Exploitation-class registered tools require the API's ApprovalGate; rejection is terminal and tested across direct, pipeline, and parallel submission paths. |
 | Isolated test network/VM | Operational | Deployment topology is operator-owned and documented; this workspace cannot verify it. |
 
 ## Observability and reliability
@@ -80,9 +80,37 @@ The local profile pins the existing Qwen3 and WhiteRabbitNeo GGUF files by absol
 | Periodic state compaction | Present | Compaction runs every 15 events by default and leaves the append-only source history intact. |
 | Keep planner reasoning out of execution context | Present | Orchestrator module is a deterministic plan validator; its returned plan is distinct from model hidden reasoning. Agent output strips `<think>` blocks. |
 | Idempotency-aware retries | Present for current tools | Parser tools are read-only and are never automatically retried. Any future state-changing tool requires a separate approval/retry policy. |
-| Resume work after restart | Present for API tasks | Saved queued/running requests are re-enqueued on FastAPI startup. CLI process recovery is not implemented. |
+| Resume work after restart | Present for queued API tasks | Queued requests resume on FastAPI startup. Work that was running or waiting for approval is marked for review and is not replayed. CLI process recovery is not implemented. |
 | YAML agent registry | Partial | YAML selects model, role, RAG, tools, pipelines, contexts, fallbacks, and generated llama-swap model groups. Router schema remains code-defined. |
 
 ## Work added in this change set
 
-The existing reliability work covers per-alias context, bounded/cached retrieval, shared task state and compaction, tagged/verified parser results, schema-constrained routing, YAML role/fallback configuration, parallel analysis, startup prewarming, task recovery, and control limits. A CTF analysis specialist and pipeline are configured. Host-specific speed, GPU placement, model quality, and task benchmarks remain deployment checks. A llama-swap controller, active lab tools, technical target allowlists, CTF flag verification, packaged executable build recipe, token/cost caps, and general repeated-reasoning detection remain open.
+The existing reliability work covers per-alias context, bounded/cached retrieval, shared task state and compaction, tagged/verified parser results, schema-constrained routing, YAML role/fallback configuration, parallel analysis, startup prewarming, task recovery, and control limits. A CTF analysis specialist, configured pipeline, and opt-in registered WSL tool path are present. Host-specific speed, GPU placement, model quality, and task benchmarks remain deployment checks. CPU/memory/output quotas for WSL tools, packaged executable build recipe, token/cost caps, and general repeated-reasoning detection remain open.
+
+## Updated assessment — 2026-12-03
+
+This section supersedes earlier rows where the checked-in implementation and December 3 handoff have moved on.
+
+| Priority | Current status | Verified facts | Remaining issue classification |
+|---|---|---|---|
+| Autonomous CTF investigation | Partial | Existing API routes into configured agents and pipelines. The pipeline now records a bounded structured plan, step outcomes, evidence references, and a report that separates model assertions from deterministic checks. A mocked API workflow exercises these paths. A real local `mr.robot` pipeline executed a sandboxed scan and model stages, but its report remained review-required because retrieval and citations were inadequate. | **Incomplete integration:** plan steps are derived from the selected fixed route; evidence does not yet cause the orchestrator to revise later actions. **Operationally unverified:** no accepted end-to-end CTF report has been demonstrated. |
+| Reliable controlled tool execution | Improved; operationally partial | Registered invocations retain fixed argument templates, approval gates, Safe Mode, and the Kali WSL Bubblewrap/nftables adapter. A per-task IP/CIDR target now narrows the configured operator allowlist, including parallel workers. Fallback agents receive only the intersection of the original agent's grants and their own grants. Nonzero exits, timeouts, and parse failures produce distinct failed outcomes; a failed tool attempt keeps a later fallback result review-required. Mocked API and unit tests cover these contracts. | **Insufficient testing:** no resource quota is enforced inside the WSL sandbox helper. **Operationally unverified:** current WSL provisioning/readiness and sandbox resource behavior were not checked in this implementation pass. |
+| Intelligent RAG and evidence verification | Partial | Retrieval remains agent-scoped and snapshot-versioned. Citation checks require referenced IDs to occur in the retrieved set. The structured investigation report preserves each stage's retrieval snapshot and citation validation, and labels model text as assertions; only passed deterministic checks appear as verified findings. | **Confirmed limitation:** citation membership does not establish that a source supports a claim. **Insufficient testing:** the 110-question set has no independently reviewed relevance labels. The December 3 real pipeline trace still contains irrelevant retrieval and failed citation validation. |
+
+### Regression checks for previously completed controls
+
+- Parallel agent failures remain visible in the API task result (`tests.test_p0_parallel`).
+- Operator approval rejection remains terminal across direct, pipeline, and parallel requests (`tests.test_p0_approval`).
+- Nested scoped-RAG snapshot changes invalidate the agent cache (`tests.test_p0_rag_cache`).
+- Startup marks interrupted work for review instead of replaying it (`tests.test_api`, `tests.test_task_state`).
+- Custom flag regex validation rejects backtracking features and retains common flag formats (`tests.test_verifier`).
+
+These tests were rerun with the execution-contract changes and passed. The supported Windows CPython 3.12 command `python -m unittest discover -s tests -q` passed **242 tests, 6 skipped**. `python -m pip check` found no broken requirements; `python -m compileall -q framework ui tests` and `git diff --check` exited successfully. This is local evidence, not hosted CI.
+
+### Boundaries and unresolved implementation
+
+- Task scopes are IP literals or CIDRs contained by the operator allowlist. Descriptive targets grant an empty network scope. Tool target hostnames remain rejected by the executor's IP/CIDR policy.
+- The new plan is a validated representation of the operator-selected agent, pipeline, or parallel route. It is not a new model planner, and it does not implement evidence-driven route changes or autonomous exploitation.
+- The WSL helper has a per-tool timeout, fail-closed egress policy, and process namespace, but it does not set CPU, address-space, process-count, or output-size quotas. Do not describe resource consumption as bounded beyond the existing time and input bounds.
+- No real target scan was run during this implementation pass. The integration test uses a mocked sandbox; its local file check is deterministic fixture verification, not CTF verification.
+- Current hosted CI has not run for local HEAD. The latest handoff records the last hosted green run on an older commit.

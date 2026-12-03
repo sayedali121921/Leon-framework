@@ -2,7 +2,7 @@
 
 Project Leon is a local, multi-agent cybersecurity analysis framework for authorized lab and CTF research; after setup, model inference and task data stay on the local machine and can run offline on consumer hardware.
 
-> **Authorized use only.** Use this project only for testing, research, and learning where you have permission: your own labs, CTF platforms, VulnHub/HTB-style environments, or other explicitly authorized material. The default interfaces analyze supplied files (Nmap XML, logs, and PCAPs). An opt-in registered-tool path can execute tools through the provisioned Kali WSL sandbox, but it is not enabled in the default app configuration and requires an explicit target CIDR allowlist; exploitation-class tools require human approval. No live lab target has been tested through the project pipeline yet. Abliterated/uncensored models appear in the local model inventory for offensive-security research. Do not use them against systems without authorization. This is a statement of project intent, not legal advice.
+> **Authorized use only.** Use this project only for testing, research, and learning where you have permission: your own labs, CTF platforms, VulnHub/HTB-style environments, or other explicitly authorized material. The default interfaces analyze supplied files (Nmap XML, logs, and PCAPs). A separate opt-in registered-tool path can execute tools through the provisioned Kali WSL sandbox; it requires an explicit target CIDR allowlist, narrows that allowlist to the task target, and requires human approval for exploitation-class tools. A local `mr.robot` VM has been exercised through the API pipeline, but its generated report remained review-required because retrieval and citations were inadequate; an accepted end-to-end investigation has not been demonstrated. Abliterated/uncensored models appear in the local model inventory for offensive-security research. Do not use them against systems without authorization. This is a statement of project intent, not legal advice.
 
 ## Table of contents
 
@@ -28,7 +28,7 @@ Project Leon is a local, multi-agent cybersecurity analysis framework for author
 - Retrieves from configured local Chroma collections when those stores are available.
 - Provides GUI, terminal UI, and CLI clients backed by one authenticated local API.
 
-The current tools analyze supplied evidence; they do not interact with live targets. The local models are small and can make mistakes. They are useful for execution-heavy, pattern-based analysis, but are not a substitute for human expertise on novel problems. This repository has no benchmark evidence that it is faster or better than skilled human CTF teams.
+The default parser tools analyze supplied evidence. Live registered-tool execution is separate and opt-in. The local models are small and can make mistakes. They are useful for execution-heavy, pattern-based analysis, but are not a substitute for human expertise on novel problems. This repository has no benchmark evidence that it is faster or better than skilled human CTF teams.
 
 ## Architecture
 
