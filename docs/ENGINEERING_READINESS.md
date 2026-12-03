@@ -2,7 +2,7 @@
 
 Status reviewed against the authorized CTF/lab and local multi-agent goal. **Present** means code exists; **partial** means a related control exists but the checklist behavior is not complete; **operational** means it requires deployment measurements; **missing** means the project vision still needs implementation.
 
-The local profile pins the existing Qwen3 and WhiteRabbitNeo GGUF files by absolute path and SHA256. Runtime calls now use llama-server through llama-swap. The packaged binaries and model-group behavior still require an end-to-end test on a supported NVIDIA GPU host.
+The local profile pins the existing Qwen3 and WhiteRabbitNeo GGUF files by relative filename and SHA256; an explicit configured `models_dir` wins over `CYBER_AGENT_MODELS_DIR`, with platformdirs user data as the fallback. Runtime calls use llama-server through llama-swap. The packaged binaries and model-group behavior still require an end-to-end test on supported hardware.
 
 ## Model and inference
 
@@ -10,7 +10,7 @@ The local profile pins the existing Qwen3 and WhiteRabbitNeo GGUF files by absol
 |---|---|---|
 | Router answers within 2–3 seconds | Operational | Router latency is recorded in `data/eval_logs.db`; no hardware-specific SLO is asserted or benchmarked. |
 | Full GPU offload, no CPU fallback | Partially working | Generated llama-server commands request `-ngl 99`; actual VRAM placement is not verified in this environment. |
-| Per-model context matched to role | Present, operationally unmeasured | Per-alias `model_contexts` sets router/fast to 4k, reasoner to 16k, and coder/general to 8k. Tune against available memory. |
+| Per-model context matched to role | Present, operationally unmeasured | Per-alias `model_contexts` sets orchestrator/fast/general/cleaner to 4k and reasoner/coder to 8k. Tune against available memory. |
 | llama-swap core/heavy groups evict under load | Implemented, unverified | Config generation and pinned binary setup exist; runtime eviction still needs a hardware test. |
 | Cold-swap time per heavy model | Operational | Needs target-host measurements; no resident model management or latency benchmark exists here. |
 

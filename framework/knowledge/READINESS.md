@@ -1,6 +1,6 @@
 # Pentest Archive to Leon RAG Readiness
 
-**Assessment date:** 2026-12-02
+**Assessment date:** 2026-12-03
 
 **Status:** Integrated, bounded pilot operational; broad retrieval readiness is not established.
 
@@ -34,7 +34,7 @@ Normalization excluded 501 records with an indivisible oversized block and 94 re
 
 ## Retrieval probe
 
-The live probe ran all 110 archive candidate questions through the configured Chroma and structured sources, at K=10. The expected reference fields were not independently reviewed and are incomplete relative to the 33,576-row slice: only 24/110 expected source references were found in the selected source slice. Against these candidate references, retrieval returned a matching cited source in 9/110 queries at K=5 (8.18%) and 15/110 at K=10 (13.64%). Restricted to the 24 questions whose candidate source was present, those figures were 9/24 (37.5%) and 15/24 (62.5%). Candidate MRR was 0.0509. Mean query latency was 37.4 ms and median 34.6 ms on this machine; this is a small, warm local probe, not a production performance benchmark. Citation commit pins were correct for all 1,090 citations emitted in the run.
+The current saved probe ran all 110 archive candidate questions through the configured Chroma and structured sources, at K=10. The expected reference fields were not independently reviewed and are incomplete relative to the 33,576-row slice: only 24/110 expected source references were found in the selected source slice. After source interleaving, retrieval returned a matching candidate reference in 12/110 queries at K=5 (10.91%) and 15/110 at K=10 (13.64%). Restricted to the 24 questions whose candidate source was present, those figures were 12/24 (50%) and 15/24 (62.5%). Candidate MRR was 0.0555. Mean query latency was 36.9 ms and median 32.8 ms on this machine; this is a small, warm local probe, not a production performance benchmark. Citation commit pins were correct for all 1,090 citations emitted in the run. These remain candidate-reference diagnostics, not judged relevance metrics.
 
 These figures show that the current candidate evaluator and selection do not demonstrate broad retrieval quality. They are not gold Recall@K or Precision@K. Precision is not calculated; answer faithfulness and context completeness have not been judged. The evaluation guide requires independent relevance review of at least 20 questions and a second reviewer, and specifies broader ranking, context and answer metrics. Hybrid/reranking changes are deferred until that review and a reproducible baseline identify a concrete retrieval failure pattern.
 
@@ -48,9 +48,8 @@ These figures show that the current candidate evaluator and selection do not dem
 
 ## Validation
 
-- Candidate evaluator, normalization, scoped retrieval, citation, structured catalog, bootstrap and refresh focused tests: **32 passed** in 2.16 seconds.
-- Full suite with `CYBER_AGENT_MODELS_DIR` unset to honor the explicit-directory precedence test: **225 passed, 6 skipped, 29 subtests passed** in 11.72 seconds.
-- With `CYBER_AGENT_MODELS_DIR` forced in the test process, one existing configuration test failed because the environment override took precedence over the explicit temporary model directory; this was an environment-dependent test setup conflict, not a RAG test failure. The precedence behavior was corrected on 2026-12-03.
+- Historical focused evaluator, normalization, scoped retrieval, citation, structured catalog, bootstrap and refresh tests (2026-12-02): **32 passed** in 2.16 seconds.
+- Current full suite on Windows CPython 3.12.10: with `CYBER_AGENT_MODELS_DIR` set, **242 tests run, 236 passed, 6 skipped, 36 subtests passed** in 10.006 seconds; with it unset, **242 tests run, 236 passed, 6 skipped, 36 subtests passed** in 9.970 seconds. The config resolver now gives explicit `models_dir` precedence in both states.
 - Live Chroma manifest count matched the actual collection count: **3,695**. Direct vector and structured lookup smoke checks returned source-cited results.
 
 ## Deferred work and reasons
