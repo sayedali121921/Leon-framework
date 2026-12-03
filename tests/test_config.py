@@ -109,9 +109,13 @@ class ConfigTests(unittest.TestCase):
             discovered = project / "models"
             discovered.mkdir()
             (discovered / "present.gguf").touch()
-            config = load_config(config_dir)
-
-        self.assertEqual(config.model_paths["orchestrator"], project / "explicit-models" / "router.gguf")
+            for env in ({}, {"CYBER_AGENT_MODELS_DIR": str(project / "discovered")}):
+                with patch.dict("os.environ", env, clear=True):
+                    config = load_config(config_dir)
+                self.assertEqual(
+                    config.model_paths["orchestrator"],
+                    project / "explicit-models" / "router.gguf",
+                )
 
     def test_uses_platformdirs_data_directory_for_cli_and_gui_default(self) -> None:
         with tempfile.TemporaryDirectory() as directory:

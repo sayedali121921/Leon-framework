@@ -39,7 +39,7 @@ def models_dir(
     default_root: Path | None = None,
     required_files: Sequence[str | os.PathLike[str]] = (),
 ) -> Path:
-    value = os.environ.get("CYBER_AGENT_MODELS_DIR") or configured
+    value = configured or os.environ.get("CYBER_AGENT_MODELS_DIR")
     if value is None:
         default = (default_root or app_data_dir()) / "models"
         candidates = []

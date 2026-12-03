@@ -1,5 +1,5 @@
-# Relative model filenames resolve under CYBER_AGENT_MODELS_DIR, or the
-# platformdirs user data directory's models/ folder by default.
+# Relative model filenames resolve under configured models_dir first, then
+# CYBER_AGENT_MODELS_DIR, or the platformdirs models/ folder by default.
 models:
   orchestrator:
     id: leon-qwen3-4b-instruct
