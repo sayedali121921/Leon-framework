@@ -483,7 +483,15 @@ class ApiInterfaceTests(unittest.TestCase):
                     time.sleep(0.01)
 
                 self.assertTrue(progressed.is_set())
-                self.assertEqual(submitter.get_task_record(task_id)["result"]["response"], "continued")
+                record = None
+                deadline = time.monotonic() + 2
+                while time.monotonic() < deadline:
+                    record = submitter.get_task_record(task_id)
+                    if record.get("result") is not None:
+                        break
+                    time.sleep(0.01)
+                self.assertIsNotNone(record["result"])
+                self.assertEqual(record["result"]["response"], "continued")
 
     def test_rejecting_checkpoint_stops_runner(self):
         with tempfile.TemporaryDirectory() as directory:
