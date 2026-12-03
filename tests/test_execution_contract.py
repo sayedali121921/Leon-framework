@@ -13,6 +13,11 @@ from framework.agents import create_role_agent
 from framework.api import create_app
 from framework.orchestrator import Orchestrator
 from framework.orchestrator import EventLogger, TaskStore
+from framework.orchestrator.investigation import (
+    create_investigation_plan,
+    finalize_investigation_report,
+    validate_investigation_plan,
+)
 from framework.orchestrator.task_state import TaskStateStore
 from framework.tools.execution import RegisteredToolExecutor, ToolExecutionError
 from framework.tools.live_dispatcher import LiveToolDispatcher
@@ -175,21 +180,35 @@ class TaskScopedExecutionTests(unittest.TestCase):
         class SequentialModel(ModelBackend):
             def __init__(self):
                 self.calls = 0
+                self.prompts = []
 
             def generate(self, prompt, system="", tools=None, keep_alive="5m"):
                 self.calls += 1
+                self.prompts.append(prompt)
                 if self.calls == 1:
                     return {"content": "", "tool_calls": [{"function": {
                         "name": "fixture_probe", "arguments": {"target": "192.168.10.9"},
                     }}]}
-                return {"content": "Fixture evidence reviewed."}
+                return {"content": "The fixture source supports no additional finding [archive-source:fixture-1]."}
+
+        class FixtureRAG:
+            def query(self, _text, k=5):
+                return ["Fixture reference [archive-source:fixture-1]."]
+
+            def snapshot_info(self):
+                return {"version": "fixture-v1", "collection": "fixture-docs"}
 
         logger = EventLogger(Path(self.tempdir.name) / "api-events.db")
         state_store = TaskStore(Path(self.tempdir.name) / "api-tasks.db")
         orchestrator = Orchestrator(logger=logger)
-        orchestrator.register_agent(create_role_agent("recon", SequentialModel(), logger=logger))
+        model = SequentialModel()
+        orchestrator.register_agent(create_role_agent(
+            "recon", model, logger=logger, rag=FixtureRAG(),
+        ))
         sandbox = Mock()
         sandbox.run_tool.return_value = subprocess.CompletedProcess([], 0, "fixture output", "")
+        verified_file = Path(self.tempdir.name) / "verified-fixture.txt"
+        verified_file.write_text("fixture", encoding="utf-8")
         with patch.dict("os.environ", {"CYBER_AGENT_ENABLE_LIVE_TOOLS": "1"}), \
                 patch("framework.tools.WSLSandboxRunner", return_value=sandbox), \
                 patch("framework.tools.load_tool_registry", return_value={self.tool.name: self.tool}):
@@ -201,6 +220,7 @@ class TaskScopedExecutionTests(unittest.TestCase):
                 response = client.post("/task", headers={"X-Token": "fixture"}, json={
                     "task": "Review the authorized fixture target", "target": "192.168.10.8/30",
                     "agent": "recon", "safe_mode": False,
+                    "verifications": [{"check": "file_exists", "parameters": {"path": str(verified_file)}}],
                 })
                 self.assertEqual(response.status_code, 202)
                 task_id = response.json()["task_id"]
@@ -222,6 +242,49 @@ class TaskScopedExecutionTests(unittest.TestCase):
         task_events = orchestrator.state.list_recent_task_state_events(task_id)
         self.assertTrue(any(event["kind"] == "tool_execution" for event in task_events))
         self.assertFalse(any(event["kind"] == "tool_execution_failed" for event in task_events))
+        plan_event = next(event for event in task_events if event["kind"] == "investigation_plan_created")
+        updated_event = next(event for event in task_events if event["kind"] == "investigation_plan_updated")
+        self.assertEqual(plan_event["detail"]["authorized_cidrs"], ["192.168.10.8/30"])
+        self.assertEqual(updated_event["detail"]["status"], "completed")
+        report = record["result"]["investigation_report"]
+        self.assertEqual(report["status"], "completed")
+        self.assertEqual(report["retrieval_provenance"][0]["cited_citations"], ["[archive-source:fixture-1]"])
+        self.assertEqual(report["verified_findings"][0]["classification"], "deterministically_verified")
+        self.assertEqual(report["tool_evidence"][0]["kind"], "tool_execution")
+        self.assertEqual(report["agent_assertions"][0]["classification"], "model_assertion")
+        self.assertIn("<tool_output", model.prompts[1])
+
+    def test_investigation_plan_rejects_forward_dependencies_and_preserves_parallelism(self):
+        plan = create_investigation_plan({
+            "task": "Review fixture evidence", "target": "fixture evidence",
+            "agents": ["recon", "vuln_triage"], "verifications": [], "tools": None,
+        }, {}, [])
+        self.assertEqual(plan["route_kind"], "parallel")
+        self.assertEqual([step["depends_on"] for step in plan["steps"]], [[], []])
+        sequential = create_investigation_plan({
+            "task": "Review fixture", "target": "fixture", "pipeline": "review",
+            "verifications": [],
+        }, {"review": ["recon", "vuln_triage", "report_writer"]}, [])
+        self.assertEqual(sequential["route_kind"], "pipeline")
+        self.assertEqual([step["depends_on"] for step in sequential["steps"]], [[], ["step_1"], ["step_2"]])
+        invalid = {**plan, "steps": [
+            {"id": "step_1", "agent": "recon", "depends_on": ["step_2"]},
+        ]}
+        with self.assertRaisesRegex(ValueError, "earlier steps"):
+            validate_investigation_plan(invalid)
+
+    def test_report_separates_assertions_from_unpassed_verification(self):
+        plan = create_investigation_plan({
+            "task": "Review fixture", "target": "fixture", "agent": "recon",
+            "verifications": [],
+        }, {}, [])
+        report = finalize_investigation_report(plan, {
+            "agent": "recon", "status": "ok", "response": "Possible issue, not confirmed.",
+            "verification_results": [{"check": "port_open", "passed": False}],
+        }, [])
+        self.assertEqual(report["agent_assertions"][0]["classification"], "model_assertion")
+        self.assertEqual(report["verified_findings"], [])
+        self.assertEqual(report["checks_not_passed"][0]["classification"], "not_verified")
 
 
 if __name__ == "__main__":

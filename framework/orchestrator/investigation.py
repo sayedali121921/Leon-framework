@@ -1,0 +1,172 @@
+"""Bounded plan and evidence report helpers for the existing task pipeline."""
+
+from __future__ import annotations
+
+from collections.abc import Mapping, Sequence
+import uuid
+from typing import Any
+
+
+MAX_INVESTIGATION_STEPS = 24
+
+
+def create_investigation_plan(
+    request: Mapping[str, Any],
+    pipelines: Mapping[str, Sequence[str]],
+    authorized_cidrs: Sequence[str],
+) -> dict[str, Any]:
+    """Build and validate an auditable plan from the operator's chosen route."""
+    if request.get("pipeline"):
+        stage_names = list(pipelines[request["pipeline"]])
+        route_kind = "pipeline"
+        sequential = True
+    elif request.get("agents"):
+        stage_names = list(request["agents"])
+        route_kind = "parallel"
+        sequential = False
+    elif request.get("agent"):
+        stage_names = [request["agent"]]
+        route_kind = "agent"
+        sequential = False
+    else:
+        stage_names = ["automatic_route"]
+        route_kind = "automatic_route"
+        sequential = False
+
+    if not stage_names or len(stage_names) > MAX_INVESTIGATION_STEPS:
+        raise ValueError("investigation plan must contain between 1 and 24 steps")
+    if len(stage_names) != len(set(stage_names)):
+        raise ValueError("investigation plan cannot contain duplicate agents")
+
+    steps = []
+    for index, agent in enumerate(stage_names):
+        steps.append({
+            "id": f"step_{index + 1}",
+            "agent": agent,
+            "depends_on": [f"step_{index}"] if sequential and index else [],
+            "acceptance_criteria": [
+                "agent_result_status_is_ok",
+                "retrieved_citations_resolve_when_retrieval_is_used",
+            ],
+            "status": "planned",
+        })
+    plan = {
+        "plan_id": str(uuid.uuid4()),
+        "objective": str(request["task"]),
+        "target": str(request["target"]),
+        "authorized_cidrs": sorted(set(authorized_cidrs)),
+        "route_kind": route_kind,
+        "selected_tools": list(request.get("tools") or []),
+        "verifications": [item.model_dump() if hasattr(item, "model_dump") else dict(item)
+                          for item in request.get("verifications", [])],
+        "steps": steps,
+        "status": "planned",
+    }
+    validate_investigation_plan(plan)
+    return plan
+
+
+def validate_investigation_plan(plan: Mapping[str, Any]) -> None:
+    """Reject unbounded plans, duplicate identifiers, and forward dependencies."""
+    steps = plan.get("steps")
+    if not isinstance(steps, list) or not 1 <= len(steps) <= MAX_INVESTIGATION_STEPS:
+        raise ValueError("investigation plan step count is outside the configured limit")
+    seen: set[str] = set()
+    for step in steps:
+        if not isinstance(step, Mapping) or not isinstance(step.get("id"), str):
+            raise ValueError("investigation plan contains an invalid step")
+        step_id = step["id"]
+        dependencies = step.get("depends_on")
+        if step_id in seen or not isinstance(dependencies, list):
+            raise ValueError("investigation plan step identifiers or dependencies are invalid")
+        if any(dependency not in seen for dependency in dependencies):
+            raise ValueError("investigation plan dependencies must point to earlier steps")
+        seen.add(step_id)
+
+
+def finalize_investigation_report(
+    plan: Mapping[str, Any],
+    result: Mapping[str, Any],
+    task_events: Sequence[Mapping[str, Any]],
+) -> dict[str, Any]:
+    """Attach outcomes while separating model assertions from checked facts."""
+    stages = result.get("steps")
+    if not isinstance(stages, list):
+        stages = [result]
+    final_steps = []
+    assertions = []
+    citation_records = []
+    for index, stage in enumerate(stages):
+        if not isinstance(stage, Mapping):
+            continue
+        stage_name = str(stage.get("agent") or plan["steps"][min(index, len(plan["steps"]) - 1)]["agent"])
+        citation_validation = stage.get("citation_validation")
+        final_steps.append({
+            "id": f"step_{index + 1}",
+            "agent": stage_name,
+            "status": stage.get("status", "unknown"),
+            "review_required": bool(stage.get("review_required")),
+            "failure_class": stage.get("failure_class"),
+            "rag_snapshot": stage.get("rag_snapshot"),
+            "citation_validation": citation_validation,
+        })
+        response = stage.get("response")
+        if isinstance(response, str) and response:
+            assertions.append({
+                "agent": stage_name,
+                "classification": "model_assertion",
+                "text": response,
+                "semantic_findings": stage.get("semantic_findings", []),
+            })
+        if isinstance(citation_validation, Mapping):
+            citation_records.append({
+                "agent": stage_name,
+                "status": citation_validation.get("status"),
+                "retrieved_citations": citation_validation.get("retrieved_citations", []),
+                "cited_citations": citation_validation.get("cited_citations", []),
+                "unknown_citations": citation_validation.get("unknown_citations", []),
+            })
+
+    tool_evidence = []
+    for event in task_events:
+        if event.get("kind") not in {"tool_execution", "tool_execution_failed", "tool_parsing_succeeded", "tool_parsing_failed"}:
+            continue
+        detail = event.get("detail") if isinstance(event.get("detail"), Mapping) else {}
+        tool_evidence.append({
+            "event_id": event.get("event_id"),
+            "kind": event.get("kind"),
+            "tool": detail.get("tool"),
+            "returncode": detail.get("returncode"),
+            "timed_out": detail.get("timed_out", False),
+            "parser": detail.get("parser"),
+            "reason": detail.get("reason"),
+        })
+
+    checks = result.get("verification_results", [])
+    verified_findings = [
+        {"classification": "deterministically_verified", **dict(check)}
+        for check in checks if isinstance(check, Mapping) and check.get("passed") is True
+    ]
+    failed_checks = [
+        {"classification": "not_verified", **dict(check)}
+        for check in checks if isinstance(check, Mapping) and check.get("passed") is not True
+    ]
+    status = "review_required" if result.get("status") == "error" or result.get("review_required") else "completed"
+    return {
+        "plan_id": plan["plan_id"],
+        "objective": plan["objective"],
+        "target": plan["target"],
+        "authorized_cidrs": list(plan["authorized_cidrs"]),
+        "route_kind": plan["route_kind"],
+        "status": status,
+        "steps": final_steps,
+        "tool_evidence": tool_evidence,
+        "agent_assertions": assertions,
+        "retrieval_provenance": citation_records,
+        "verified_findings": verified_findings,
+        "checks_not_passed": failed_checks,
+        "limitations": [
+            "Citation validation confirms retrieved-record membership, not whether a source entails each claim.",
+            "Agent assertions are not verified findings unless a deterministic check is recorded.",
+        ],
+    }

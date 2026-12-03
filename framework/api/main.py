@@ -16,8 +16,15 @@ from typing import Any, Literal
 
 from framework.api.approval import ApprovalGate, ApprovalUnavailable, TaskRejected
 from framework.orchestrator import Orchestrator, TaskStore, UnknownAgent
+from framework.orchestrator.investigation import (
+    create_investigation_plan,
+    finalize_investigation_report,
+)
 from framework.orchestrator.verifier import DeterministicVerifier
-from framework.tools.scope import TargetScope, TargetScopeError, load_target_scope, task_target_scope
+from framework.tools.scope import (
+    TargetScope, TargetScopeError, current_task_target_scope,
+    load_target_scope, task_target_scope,
+)
 
 
 class SlidingWindowRateLimiter:
@@ -301,6 +308,23 @@ def create_app(
     def execute_task_in_scope(task_id: str, request: TaskRequest) -> None:
         task_store.update(task_id, "running")
         publish(task_id, "task_started", {"target": request.target}, "Task started.")
+        plan = create_investigation_plan(
+            request.model_dump(), configured_pipelines,
+            current_task_target_scope(active_verification_scope).allowed_cidrs,
+        )
+        if orchestrator.state:
+            orchestrator.state.append_task_state_event(task_id, "investigation_plan_created", plan)
+
+        def record_plan_status(
+            status: str, reason: str | None = None, steps: list[dict[str, Any]] | None = None,
+        ) -> None:
+            if not orchestrator.state:
+                return
+            orchestrator.state.append_task_state_event(task_id, "investigation_plan_updated", {
+                "plan_id": plan["plan_id"], "status": status, "reason": reason,
+                "steps": steps or [],
+            })
+
         try:
             result = runner(request.model_dump(), task_id, approval_gate.checkpoint)
             verification_results = []
@@ -346,6 +370,12 @@ def create_app(
                     result["review_required"] = True
             else:
                 result["verification_status"] = "not_requested"
+            report = finalize_investigation_report(
+                plan, result,
+                orchestrator.state.list_recent_task_state_events(task_id) if orchestrator.state else [],
+            )
+            result["investigation_report"] = report
+            record_plan_status(report["status"], steps=report["steps"])
             review_required = bool(result.get("review_required"))
             failed = result.get("status") == "error" or review_required
             if review_required and result.get("status") != "error":
@@ -355,19 +385,23 @@ def create_app(
             task_store.update(task_id, status, result)
             publish(task_id, "task_completed", {"status": status}, "Task finished." if not failed else "Task finished with an error.")
         except TaskRejected:
+            record_plan_status("rejected", "human approval was rejected")
             task_store.update(task_id, "rejected", {"status": "rejected", "error": "human approval was rejected"})
             publish(task_id, "task_rejected", {}, "Task stopped because approval was rejected.")
         except TimeoutError:
+            record_plan_status("timed_out", "approval timed out")
             try:
                 task_store.update(task_id, "timed_out", {"status": "timed_out", "error": "approval timed out"})
             except ValueError:
                 pass
             publish(task_id, "task_timed_out", {}, "Task stopped because approval timed out.")
         except UnknownAgent:
+            record_plan_status("failed", "unknown agent")
             result = {"status": "error", "response": "", "error": "unknown_agent"}
             task_store.update(task_id, "error", result)
             publish(task_id, "task_error", {"error": "unknown_agent"}, "The selected agent is unavailable.")
         except Exception as exc:
+            record_plan_status("failed", type(exc).__name__)
             logger = getattr(orchestrator, "logger", None)
             if logger:
                 logger.log("api", "error", {"error_type": type(exc).__name__}, task_id=task_id)
