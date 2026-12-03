@@ -12,7 +12,7 @@ from urllib.error import HTTPError, URLError
 from urllib.parse import urlsplit
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 
-from framework.tools.scope import TargetScope, load_target_scope
+from framework.tools.scope import TargetScope, current_task_target_scope, load_target_scope
 from .task_state import TaskStateStore
 
 
@@ -50,12 +50,13 @@ class DeterministicVerifier:
         **parameters: Any,
     ) -> VerificationResult:
         """Ignore the model's claim and return the result of the requested real check."""
+        target_scope = current_task_target_scope(self.target_scope)
         if check == "port_open":
             try:
                 ipaddress.ip_address(parameters["host"])
             except ValueError as exc:
                 raise ValueError("port-open verification requires an IP address") from exc
-            self.target_scope.validate_target(parameters["host"])
+            target_scope.validate_target(parameters["host"])
             result = self.verify_port_is_open(parameters["host"], parameters["port"], parameters.get("timeout", 2.0))
         elif check == "file_exists":
             result = self.verify_file_exists(parameters["path"])
@@ -67,7 +68,7 @@ class DeterministicVerifier:
                 ipaddress.ip_address(host)
             except ValueError as exc:
                 raise ValueError("HTTP verification URL must have an IP-literal host") from exc
-            self.target_scope.validate_target(host)
+            target_scope.validate_target(host)
             result = self.verify_http_status(parameters["url"], parameters["expected_status"], parameters.get("timeout", 4.0))
         elif check == "flag_format":
             result = self.verify_flag_format(parameters["value"], parameters["pattern"])

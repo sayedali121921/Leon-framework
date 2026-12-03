@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import ipaddress
 import os
+from contextvars import ContextVar, Token
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
@@ -63,6 +65,55 @@ class TargetScope(BaseModel):
             elif target.version == network.version and target in network:
                 return
         raise TargetScopeError(f"target {value!r} is outside the configured CIDR allowlist")
+
+    def for_task_target(self, value: str) -> "TargetScope":
+        """Return a fail-closed scope limited to the task's explicit IP/CIDR target.
+
+        Descriptive targets such as ``local evidence`` grant no network access.
+        A literal target outside the operator allowlist is rejected instead of
+        being silently clipped or promoted to the machine-wide scope.
+        """
+        try:
+            try:
+                requested = ipaddress.ip_address(value)
+                requested_network = ipaddress.ip_network(
+                    f"{requested}/{requested.max_prefixlen}", strict=True,
+                )
+            except ValueError:
+                requested_network = ipaddress.ip_network(value, strict=True)
+        except ValueError:
+            return TargetScope()
+
+        if not self.allowed_cidrs:
+            raise TargetScopeError("no target CIDRs are configured; live network execution is disabled")
+        for configured in self.allowed_cidrs:
+            operator_network = ipaddress.ip_network(configured, strict=True)
+            if (
+                requested_network.version == operator_network.version
+                and requested_network.subnet_of(operator_network)
+            ):
+                return TargetScope(allowed_cidrs=[str(requested_network)])
+        raise TargetScopeError(
+            f"task target {value!r} is outside the configured CIDR allowlist"
+        )
+
+
+_TASK_TARGET_SCOPE: ContextVar[TargetScope | None] = ContextVar("leon_task_target_scope", default=None)
+
+
+@contextmanager
+def task_target_scope(scope: TargetScope):
+    """Apply a task-local scope for tool dispatch and deterministic verification."""
+    token: Token[TargetScope | None] = _TASK_TARGET_SCOPE.set(scope)
+    try:
+        yield
+    finally:
+        _TASK_TARGET_SCOPE.reset(token)
+
+
+def current_task_target_scope(default: TargetScope) -> TargetScope:
+    """Get the active task scope, falling back to the configured operator scope."""
+    return _TASK_TARGET_SCOPE.get() or default
 
 
 DEFAULT_TARGET_SCOPE_PATH = Path(__file__).with_name("target_scope.yaml")

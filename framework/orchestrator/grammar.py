@@ -22,6 +22,11 @@ def schema_to_gbnf(schema: dict[str, Any]) -> str:
     """Convert the JSON Schema subset used by Leon responses into valid GBNF."""
     rules: list[str] = []
     def build_grammar_rule(node: dict[str, Any]) -> str:
+        if "oneOf" in node:
+            choices = node["oneOf"]
+            if not isinstance(choices, list) or not choices:
+                raise ValueError("schema oneOf must be a non-empty list")
+            return "(" + " | ".join(build_grammar_rule(choice) for choice in choices) + ")"
         kind = node.get("type")
         if "enum" in node:
             values = node["enum"]

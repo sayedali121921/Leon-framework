@@ -16,12 +16,38 @@ class LiveToolDispatcher:
         self,
         executor: RegisteredToolExecutor,
         registry: Mapping[str, RegisteredTool],
+        fallback_dispatcher: Any | None = None,
     ) -> None:
         self.executor = executor
         self.registry = dict(registry)
-        # RoleAgent only enforces sandbox type matching when it owns a parser
-        # sandbox. This dispatcher delegates isolation to RegisteredToolExecutor.
-        self.sandbox = None
+        self.fallback_dispatcher = fallback_dispatcher
+        self.sandbox = getattr(fallback_dispatcher, "sandbox", None)
+
+    @staticmethod
+    def model_tool_registry(registry: Mapping[str, RegisteredTool]) -> dict[str, dict[str, Any]]:
+        """Build strict function schemas from registered argument templates."""
+        result: dict[str, dict[str, Any]] = {}
+        for name, tool in registry.items():
+            placeholders = [item[1:-1] for item in tool.argument_template if item.startswith("{") and item.endswith("}")]
+            properties = {
+                key: {"type": "string", "description": f"{key} value for the registered {name} invocation"}
+                for key in placeholders
+            }
+            approval = " Human approval is required before execution." if tool.requires_approval else ""
+            result[name] = {"definition": {
+                "type": "function",
+                "function": {
+                    "name": name,
+                    "description": f"Run registered {tool.risk_level} tool {name} within the configured target scope.{approval}",
+                    "parameters": {
+                        "type": "object",
+                        "properties": properties,
+                        "required": placeholders,
+                        "additionalProperties": False,
+                    },
+                },
+            }}
+        return result
 
     def invoke(
         self,
@@ -33,6 +59,8 @@ class LiveToolDispatcher:
     ) -> dict[str, Any]:
         tool = self.registry.get(tool_name)
         if tool is None:
+            if self.fallback_dispatcher is not None:
+                return self.fallback_dispatcher.invoke(tool_name, payload, allowed_tools, task_id=task_id)
             raise ToolExecutionError(f"live tool {tool_name!r} is not registered")
         if tool_name not in set(allowed_tools):
             raise ToolExecutionError(f"live tool {tool_name!r} is not an allowed capability")
@@ -57,4 +85,44 @@ class LiveToolDispatcher:
                 arguments.append(value)
             else:
                 arguments.append(item)
-        return self.executor.execute(task_id, tool_name, arguments)
+        result = self.executor.execute(task_id, tool_name, arguments)
+        if result.get("timed_out") or result.get("returncode") != 0:
+            reason = "timeout" if result.get("timed_out") else "nonzero_exit"
+            self.executor.state_store.append_task_state_event(task_id, "tool_execution_failed", {
+                "tool": tool_name,
+                "reason": reason,
+                "returncode": result.get("returncode"),
+                "timed_out": bool(result.get("timed_out")),
+            })
+            raise ToolExecutionError(
+                f"registered tool {tool_name!r} {reason.replace('_', ' ')}; its output is not analysis evidence"
+            )
+        if tool.output_parser and not result.get("timed_out") and result.get("returncode") == 0:
+            from .registry import OUTPUT_PARSERS
+
+            try:
+                result["parsed_output"] = OUTPUT_PARSERS[tool.output_parser](result.get("stdout", ""))
+            except Exception as exc:
+                self.executor.state_store.append_task_state_event(task_id, "tool_parsing_failed", {
+                    "tool": tool_name,
+                    "parser": tool.output_parser,
+                    "error_type": type(exc).__name__,
+                })
+                raise ToolExecutionError(
+                    f"registered output parser {tool.output_parser!r} rejected {tool_name!r} output: {exc}"
+                ) from exc
+            self.executor.state_store.append_task_state_event(task_id, "tool_parsing_succeeded", {
+                "tool": tool_name,
+                "parser": tool.output_parser,
+            })
+        # Keep full stdout/stderr in RegisteredToolExecutor's durable event, but
+        # pass concise evidence to the model so tool chatter does not crowd out
+        # its next decision within the configured context window.
+        model_result = dict(result)
+        if "parsed_output" in model_result:
+            model_result["stdout"] = ""
+            model_result["stderr"] = ""
+        else:
+            model_result["stdout"] = str(model_result.get("stdout", ""))[:1800]
+            model_result["stderr"] = str(model_result.get("stderr", ""))[:1200]
+        return model_result

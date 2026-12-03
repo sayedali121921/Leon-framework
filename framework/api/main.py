@@ -17,7 +17,7 @@ from typing import Any, Literal
 from framework.api.approval import ApprovalGate, ApprovalUnavailable, TaskRejected
 from framework.orchestrator import Orchestrator, TaskStore, UnknownAgent
 from framework.orchestrator.verifier import DeterministicVerifier
-from framework.tools.scope import TargetScope, TargetScopeError, load_target_scope
+from framework.tools.scope import TargetScope, TargetScopeError, load_target_scope, task_target_scope
 
 
 class SlidingWindowRateLimiter:
@@ -216,6 +216,42 @@ def create_app(
 
     approval_gate = ApprovalGate(task_store, publish)
     app.state.approval_gate = approval_gate
+    app.state.live_tools_enabled = os.environ.get("CYBER_AGENT_ENABLE_LIVE_TOOLS") == "1"
+    if app.state.live_tools_enabled:
+        if orchestrator.state is None:
+            raise RuntimeError("live tools require a durable orchestrator task-state store")
+        if not active_verification_scope.allowed_cidrs:
+            raise RuntimeError("live tools require a non-empty target-scope allowlist")
+        from framework.tools import LiveToolDispatcher, RegisteredToolExecutor, WSLSandboxRunner, load_tool_registry
+
+        live_registry = load_tool_registry()
+        live_sandbox = WSLSandboxRunner()
+        live_executor = RegisteredToolExecutor(
+            live_registry,
+            orchestrator.state,
+            execution_enabled=True,
+            sandbox_runner=live_sandbox,
+            target_scope=active_verification_scope,
+            approval_gate=approval_gate,
+        )
+        live_dispatcher = LiveToolDispatcher(
+            live_executor,
+            live_registry,
+            fallback_dispatcher=next(iter(orchestrator.agents.values())).tool_dispatcher if orchestrator.agents else None,
+        )
+        live_schemas = live_dispatcher.model_tool_registry(live_registry)
+        recon = orchestrator.agents.get("recon")
+        if recon is None:
+            raise RuntimeError("live tools require a configured recon agent")
+        recon.allowed_tools = tuple(dict.fromkeys((*recon.allowed_tools, *live_registry)))
+        recon.tool_registry.update(live_schemas)
+        recon.tool_dispatcher = live_dispatcher
+        recon.role_prompt += (
+            " Live-task mode is enabled: inspect the stated target using one registered tool call at a time, "
+            "read each result before choosing a next action, and stop for human approval when the tool requests it. "
+            "Never invent credentials, flags, or results. Do not broaden the stated scope."
+        )
+        app.state.live_tool_registry = live_registry
 
     if limiter:
         @app.middleware("http")
@@ -262,7 +298,7 @@ def create_app(
 
     runner = task_runner or default_runner
 
-    def execute_task(task_id: str, request: TaskRequest) -> None:
+    def execute_task_in_scope(task_id: str, request: TaskRequest) -> None:
         task_store.update(task_id, "running")
         publish(task_id, "task_started", {"target": request.target}, "Task started.")
         try:
@@ -338,6 +374,16 @@ def create_app(
             result = {"status": "error", "response": "", "error": "internal processing error"}
             task_store.update(task_id, "error", result)
             publish(task_id, "task_error", {"error_type": type(exc).__name__}, "The task failed. Open advanced details for the recorded error.")
+
+    def execute_task(task_id: str, request: TaskRequest) -> None:
+        try:
+            scope = active_verification_scope.for_task_target(request.target)
+        except TargetScopeError:
+            # Keep analysis tasks usable for supplied evidence while granting
+            # them no network access when their target exceeds operator scope.
+            scope = TargetScope()
+        with task_target_scope(scope):
+            execute_task_in_scope(task_id, request)
 
     async def task_worker() -> None:
         while not app.state.task_shutdown.is_set():
@@ -423,6 +469,11 @@ def create_app(
 
     @app.post("/task", status_code=202)
     async def submit_task(request: TaskRequest, _: None = Depends(verify_token)) -> dict[str, Any]:
+        if app.state.live_tools_enabled and not request.safe_mode:
+            try:
+                active_verification_scope.for_task_target(request.target)
+            except TargetScopeError as exc:
+                raise HTTPException(status_code=403, detail=str(exc)) from None
         if sum(bool(value) for value in (request.agent, request.pipeline, request.agents)) > 1:
             raise HTTPException(status_code=422, detail="agent, pipeline, and parallel agents are mutually exclusive")
         if request.tools is not None and not (request.agent or request.pipeline):

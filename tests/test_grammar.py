@@ -126,7 +126,7 @@ class LlamaGrammarTests(unittest.TestCase):
             def generate_structured(self, prompt, system, schema, **kwargs):
                 self.schema = schema
                 return {"content": json.dumps({
-                    "response": "", "tool_calls": [{"tool": "parse_log", "arguments": json.dumps({"path": "events.log"})}],
+                    "response": "", "tool_calls": [{"tool": "parse_log", "arguments": {"path": "events.log"}}],
                 })}
 
             def generate(self, *args, **kwargs):
@@ -137,6 +137,7 @@ class LlamaGrammarTests(unittest.TestCase):
         parsed = agent._generate_constrained("inspect", "system", ("parse_log",))
         self.assertEqual(parsed["tool_calls"][0]["function"]["arguments"], {"path": "events.log"})
         self.assertIn("tool_calls", backend.schema["properties"])
+        self.assertIn("oneOf", backend.schema["properties"]["tool_calls"]["items"])
 
 
 if __name__ == "__main__":

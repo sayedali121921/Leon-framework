@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 from concurrent.futures import ThreadPoolExecutor
+from contextvars import copy_context
 import json
 import threading
 from time import perf_counter
@@ -128,6 +129,14 @@ class Orchestrator:
             raise UnknownAgent(agent_name)
         started = perf_counter()
         result: dict[str, Any] = {}
+        root_agent = self.agents[agent_name]
+        configured_root_capabilities = set(getattr(root_agent, "allowed_tools", ()))
+        root_capabilities = set(configured_root_capabilities if allowed_tools is None else allowed_tools)
+        if not root_capabilities.issubset(configured_root_capabilities):
+            raise ValueError("selected tools must be granted to the requested agent")
+        if disable_tools:
+            root_capabilities.clear()
+        execution_failures: list[dict[str, Any]] = []
         chain = (agent_name, *self.fallback_chains.get(agent_name, ()))
         tracking_id = f"{task_id or 'anonymous'}:{threading.get_ident()}"
         for index, candidate in enumerate(chain):
@@ -178,7 +187,9 @@ class Orchestrator:
                 result = self.agents[candidate].run(
                     current_task,
                     task_id=task_id,
-                    allowed_tools=[] if disable_tools else allowed_tools if candidate == agent_name else None,
+                    allowed_tools=sorted(root_capabilities.intersection(
+                        getattr(self.agents[candidate], "allowed_tools", ()),
+                    )),
                 )
             finally:
                 self._clear_active(tracking_id)
@@ -201,7 +212,16 @@ class Orchestrator:
                 if index:
                     result["fallback_from"] = agent_name
                     result["fallback_agent"] = candidate
+                if execution_failures:
+                    result["review_required"] = True
+                    result["prior_execution_failure"] = execution_failures
+                    result["failure_class"] = "tool_execution_failed"
                 break
+            if result.get("failure_class") == "tool_execution_failed":
+                execution_failures.append({
+                    "agent": candidate,
+                    "error": result.get("error"),
+                })
             if index == len(chain) - 1:
                 result["review_required"] = True
                 result["failure_class"] = "fallback_chain_exhausted"
@@ -268,7 +288,12 @@ class Orchestrator:
         if unknown:
             raise UnknownAgent(", ".join(sorted(unknown)))
         with ThreadPoolExecutor(max_workers=min(4, len(agent_names))) as executor:
-            futures = [executor.submit(self.dispatch_task, task, name, task_id, None, disable_tools) for name in agent_names]
+            futures = [
+                executor.submit(
+                    copy_context().run, self.dispatch_task, task, name, task_id, None, disable_tools,
+                )
+                for name in agent_names
+            ]
             results = [future.result() for future in futures]
         self._log(
             "ok" if all(result.get("status") == "ok" for result in results) else "error",

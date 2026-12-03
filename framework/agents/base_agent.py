@@ -112,6 +112,7 @@ TOOL_DEFINITIONS: dict[str, dict[str, Any]] = {
 
 MAX_PROMPT_CHARS = 18_000
 MAX_RAG_CACHE_ENTRIES = 128
+MAX_TOOL_ROUNDS = 4
 RAG_TRUNCATION_MARKER = "\n[Retrieved chunk truncated.]"
 
 
@@ -216,17 +217,61 @@ class RoleAgent:
                 raw = self._generate_constrained(prompt, system, selected_tools)
             else:
                 raw = self.model.generate(prompt, system=system, tools=self._tool_definitions(selected_tools))
-            model_tool_context = self._execute_tool_requests(
-                self._tool_requests_from_model(raw), selected_tools,
-                task_id=task_id, seen_calls=seen_tool_calls,
-            )
-            if model_tool_context:
-                second_prompt = self._build_bounded_prompt(prompt, "Sandboxed tool results:\n" + model_tool_context)
-                prompt_digest = hashlib.sha256(f"{system}\0{second_prompt}".encode("utf-8")).hexdigest()
+            accumulated_tool_context = tool_context
+            for round_number in range(MAX_TOOL_ROUNDS):
+                requests = self._tool_requests_from_model(raw)
+                if not requests:
+                    break
+                if len(requests) != 1:
+                    raise ValueError("one tool call is allowed per model decision so results can inform the next action")
+                try:
+                    result_context = self._execute_tool_requests(
+                        requests, selected_tools, task_id=task_id, seen_calls=seen_tool_calls,
+                    )
+                except ValueError as exc:
+                    if "repeated identical tool call blocked" not in str(exc):
+                        raise
+                    # A model may repeat a completed call instead of reasoning
+                    # over its result. Keep the first execution and ask for a
+                    # final interpretation with tools disabled; do not turn the
+                    # duplicate into a whole-agent failure or run it again.
+                    duplicate_notice = (
+                        "A repeated identical tool request was blocked. The earlier tool result above is the only "
+                        "execution; continue from it and do not claim the repeated call ran."
+                    )
+                    next_prompt = self._build_bounded_prompt(
+                        task,
+                        (context + "\n\nSandboxed tool results:\n" + accumulated_tool_context
+                         + "\n\nExecution control:\n" + duplicate_notice).strip(),
+                    )
+                    prompt_digest = hashlib.sha256(f"{system}\0{next_prompt}".encode("utf-8")).hexdigest()
+                    if getattr(self.model, "supports_grammar", False):
+                        raw = self._generate_constrained(next_prompt, system, ())
+                    else:
+                        raw = self.model.generate(next_prompt, system=system, tools=[])
+                    break
+                if not result_context:
+                    break
+                accumulated_tool_context += "\n" + result_context
+                if requests[0].get("tool") not in selected_tools:
+                    denied_prompt = self._build_bounded_prompt(
+                        task,
+                        (context + "\n\nTool request result:\n" + accumulated_tool_context).strip(),
+                    )
+                    prompt_digest = hashlib.sha256(f"{system}\0{denied_prompt}".encode("utf-8")).hexdigest()
+                    raw = self.model.generate(denied_prompt, system=system, tools=[])
+                    break
+                next_prompt = self._build_bounded_prompt(
+                    task,
+                    (context + "\n\nSandboxed tool results:\n" + accumulated_tool_context).strip(),
+                )
+                prompt_digest = hashlib.sha256(f"{system}\0{next_prompt}".encode("utf-8")).hexdigest()
                 if getattr(self.model, "supports_grammar", False):
-                    raw = self._generate_constrained(second_prompt, system, ())
+                    raw = self._generate_constrained(next_prompt, system, selected_tools)
                 else:
-                    raw = self.model.generate(second_prompt, system=system, tools=[])
+                    raw = self.model.generate(next_prompt, system=system, tools=self._tool_definitions(selected_tools))
+                if round_number == MAX_TOOL_ROUNDS - 1 and self._tool_requests_from_model(raw):
+                    raise ValueError("agent reached the live-tool decision limit")
             response = raw.get("content", raw)
             if not isinstance(response, str):
                 response = str(response)
@@ -308,20 +353,34 @@ class RoleAgent:
         properties: dict[str, Any] = {"response": {"type": "string"}}
         required = ["response"]
         if allowed_tools:
-            properties["tool_calls"] = {
-                "type": "array",
-                "items": {
+            definitions = self._tool_definitions(allowed_tools)
+            variants = []
+            for definition in definitions:
+                function = definition["function"]
+                parameters = dict(function["parameters"])
+                parameter_properties = dict(parameters.get("properties", {}))
+                parameters["properties"] = parameter_properties
+                parameters["required"] = list(parameter_properties)
+                parameters["additionalProperties"] = False
+                variants.append({
                     "type": "object",
                     "properties": {
-                        "tool": {"type": "string", "enum": list(allowed_tools)},
-                        "arguments": {"type": "string"},
+                        "tool": {"type": "string", "enum": [function["name"]]},
+                        "arguments": parameters,
                     },
                     "required": ["tool", "arguments"],
                     "additionalProperties": False,
-                },
+                })
+            properties["tool_calls"] = {
+                "type": "array",
+                "items": {"oneOf": variants},
             }
             required.append("tool_calls")
         schema = {"type": "object", "properties": properties, "required": required, "additionalProperties": False}
+        if allowed_tools:
+            prompt += "\n\nAvailable tools and exact argument schemas:\n" + json.dumps(
+                definitions, ensure_ascii=False, sort_keys=True,
+            )
         call_options: dict[str, Any] = {"options": {"temperature": 0}}
         if getattr(self.model, "supports_grammar", False):
             call_options.update({"grammar_name": self.name, "grammar_file": self.grammar_file})
@@ -333,11 +392,9 @@ class RoleAgent:
             raise ValueError("grammar-constrained agent response did not match its schema")
         calls = []
         for item in content.get("tool_calls", []):
-            if not isinstance(item, dict) or item.get("tool") not in allowed_tools or not isinstance(item.get("arguments"), str):
+            if not isinstance(item, dict) or item.get("tool") not in allowed_tools or not isinstance(item.get("arguments"), dict):
                 raise ValueError("grammar-constrained tool request did not match its schema")
-            arguments = json.loads(item["arguments"])
-            if not isinstance(arguments, dict):
-                raise ValueError("tool arguments must be a JSON object")
+            arguments = item["arguments"]
             calls.append({"function": {"name": item["tool"], "arguments": arguments}})
         return {"content": content["response"], "tool_calls": calls}
 
@@ -469,6 +526,8 @@ class RoleAgent:
             return "model_unavailable_or_invalid_response"
         if isinstance(error, TimeoutError):
             return "timeout"
+        if "toolexecutionerror" in type(error).__name__.casefold():
+            return "tool_execution_failed"
         if isinstance(error, ValueError):
             return "verification_or_input"
         if isinstance(error, OSError):

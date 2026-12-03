@@ -29,6 +29,37 @@ class ToolCallingBackend(ModelBackend):
 
 
 class ModelToolCallTests(unittest.TestCase):
+    def test_model_can_choose_a_followup_tool_after_reading_the_first_result(self) -> None:
+        class SequentialBackend(ModelBackend):
+            def __init__(self):
+                self.calls = []
+
+            def generate(self, prompt, system="", tools=None, keep_alive="5m"):
+                self.calls.append(prompt)
+                if len(self.calls) == 1:
+                    return {"content": "", "tool_calls": [{"function": {"name": "parse_nmap", "arguments": {"xml": NMAP_XML}}}]}
+                if len(self.calls) == 2:
+                    return {"content": "", "tool_calls": [{"function": {"name": "parse_log", "arguments": {"path": "evidence.log"}}}]}
+                return {"content": "Both evidence sources reviewed"}
+
+        backend = SequentialBackend()
+        dispatcher = ToolDispatcher(PythonFallbackSandbox())
+        agent = create_role_agent(
+            "recon", backend, allowed_tools=("parse_nmap", "parse_log"),
+            sandbox=PythonFallbackSandbox(), tool_dispatcher=dispatcher,
+        )
+        with patch.object(dispatcher, "invoke", side_effect=[
+            {"parser": "python", "host_count": 1, "hosts": [{"address": "10.0.0.7", "status": "up", "ports": []}]},
+            {"parser": "python", "line_count": 1, "matches": []},
+        ]) as invoke:
+            result = agent.run("review the authorized evidence", task_id="sequential-tools")
+
+        self.assertEqual(result["status"], "ok")
+        self.assertEqual(result["response"], "Both evidence sources reviewed")
+        self.assertEqual(invoke.call_count, 2)
+        self.assertIn("<tool_output", backend.calls[1])
+        self.assertIn("<tool_output", backend.calls[2])
+
     def test_agent_executes_only_declared_model_tool_calls_in_the_sandbox(self) -> None:
         backend = ToolCallingBackend()
         with tempfile.TemporaryDirectory() as directory:

@@ -16,7 +16,7 @@ if TYPE_CHECKING:
     from framework.orchestrator.task_state import TaskStateStore
 
 from .registry import RegisteredTool
-from .scope import TargetScope, TargetScopeError, load_target_scope
+from .scope import TargetScope, TargetScopeError, current_task_target_scope, load_target_scope
 
 if TYPE_CHECKING:
     from .wsl_sandbox import WSLSandboxRunner
@@ -63,6 +63,7 @@ class RegisteredToolExecutor:
         *,
         cwd: str | Path | None = None,
     ) -> dict[str, Any]:
+        target_scope = current_task_target_scope(self.target_scope)
         tool = self.registry.get(tool_name)
         if tool is None:
             self.state_store.append_task_state_event(task_id, "tool_execution_rejected", {
@@ -90,7 +91,7 @@ class RegisteredToolExecutor:
             self._reject(task_id, tool_name, "argument_validation_failed")
             raise ToolExecutionError(f"arguments for registered tool {tool_name!r} were rejected: {exc}") from exc
         try:
-            self.target_scope.validate_tool_arguments(tool, arguments)
+            target_scope.validate_tool_arguments(tool, arguments)
         except TargetScopeError as exc:
             self._reject(task_id, tool_name, "target_out_of_scope")
             raise ToolExecutionError(f"target scope rejected tool {tool_name!r}: {exc}") from exc
@@ -133,7 +134,7 @@ class RegisteredToolExecutor:
                     tool_name=tool.name,
                     arguments=arguments,
                     timeout_seconds=tool.timeout_seconds,
-                    allowed_cidrs=self.target_scope.allowed_cidrs,
+                    allowed_cidrs=target_scope.allowed_cidrs,
                     **({"binary_path": tool.binary_path} if tool.execution_backend == "wsl" else {}),
                 )
             else:
