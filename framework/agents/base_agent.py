@@ -180,6 +180,7 @@ class RoleAgent:
         tool_requests: Sequence[dict[str, Any]] | None = None,
         task_id: str | None = None,
         allowed_tools: Sequence[str] | None = None,
+        retrieval_query: str | None = None,
     ) -> dict[str, Any]:
         """Generate a response; failures are explicit, structured results."""
         # Resolve at call time to avoid the API/orchestrator import cycle.
@@ -190,17 +191,28 @@ class RoleAgent:
         retrieved_documents: list[str] = []
         rag_snapshot: dict[str, object] | None = None
         prompt_digest: str | None = None
-        model_name = str(getattr(self.model, "model_name", type(self.model).__name__))
         selected_tools = self.allowed_tools if allowed_tools is None else tuple(allowed_tools)
-        seen_tool_calls: set[str] = set()
         if not set(selected_tools).issubset(self.allowed_tools):
             raise ValueError("selected tools must be granted to this agent in configuration")
+        defer_retrieval = self.name == "recon" and "nmap" in selected_tools and not retrieval_query
+        active_retrieval_query = retrieval_query if retrieval_query and retrieval_query.strip() else task
+        retrieval_query_source = (
+            "prior_tool_evidence" if retrieval_query and retrieval_query.strip()
+            else "deferred_until_scan_evidence" if defer_retrieval
+            else "task" if self.rag else "not_configured"
+        )
+        retrieval_query_digest = (
+            hashlib.sha256(active_retrieval_query.encode("utf-8")).hexdigest()
+            if self.rag and not defer_retrieval else None
+        )
+        model_name = str(getattr(self.model, "model_name", type(self.model).__name__))
+        seen_tool_calls: set[str] = set()
         try:
-            if self.rag:
+            if self.rag and not defer_retrieval:
                 snapshot_info = getattr(self.rag, "snapshot_info", None)
                 rag_snapshot = snapshot_info() if callable(snapshot_info) else None
-                retrieval_query = re.sub(r"\s+", " ", re.sub(r"<[^>]*>", " ", task)).strip()[:2_000]
-                retrieved_documents, _cache_hit = self._retrieve_rag_documents(retrieval_query)
+                query_text = re.sub(r"\s+", " ", re.sub(r"<[^>]*>", " ", active_retrieval_query)).strip()[:2_000]
+                retrieved_documents, _cache_hit = self._retrieve_rag_documents(query_text)
                 context = "\n\nRelevant local snapshot context:\n" + "\n---\n".join(retrieved_documents)
             tool_context = self._execute_tool_requests(tool_requests or [], selected_tools, task_id=task_id, seen_calls=seen_tool_calls)
             if tool_context:
@@ -283,6 +295,8 @@ class RoleAgent:
                 response=response, status="ok", started=started, task_id=task_id,
                 rag_snapshot=rag_snapshot, prompt_digest=prompt_digest, model_name=model_name,
                 semantic_findings=semantic_findings, citation_validation=citation_validation,
+                retrieval_query_source=retrieval_query_source,
+                retrieval_query_sha256=retrieval_query_digest,
             )
             if citation_validation:
                 if citation_validation["status"] in {"missing", "invalid"}:
@@ -296,6 +310,8 @@ class RoleAgent:
                 response="", status="error", started=started, error=str(exc),
                 failure_class=self._classify_failure(exc), task_id=task_id,
                 rag_snapshot=rag_snapshot, prompt_digest=prompt_digest, model_name=model_name,
+                retrieval_query_source=retrieval_query_source,
+                retrieval_query_sha256=retrieval_query_digest,
             )
 
     @staticmethod
@@ -578,6 +594,8 @@ class RoleAgent:
         model_name: str | None = None,
         semantic_findings: list[dict[str, str]] | None = None,
         citation_validation: dict[str, Any] | None = None,
+        retrieval_query_source: str | None = None,
+        retrieval_query_sha256: str | None = None,
     ) -> dict[str, Any]:
         latency_ms = round((perf_counter() - started) * 1000)
         result: dict[str, Any] = {
@@ -599,6 +617,10 @@ class RoleAgent:
             result["citation_validation"] = citation_validation
             if citation_validation["status"] in {"missing", "invalid"}:
                 result["review_required"] = True
+        if retrieval_query_source:
+            result["retrieval_query_source"] = retrieval_query_source
+        if retrieval_query_sha256:
+            result["retrieval_query_sha256"] = retrieval_query_sha256
         if self.logger:
             self.logger.log(
                 f"agent:{self.name}",
@@ -609,6 +631,8 @@ class RoleAgent:
                     "model": model_name, "prompt_sha256": prompt_digest,
                     "response": response, "semantic_findings": semantic_findings or [],
                     "citation_validation": citation_validation,
+                    "retrieval_query_source": retrieval_query_source,
+                    "retrieval_query_sha256": retrieval_query_sha256,
                 },
                 latency_ms,
                 task_id,

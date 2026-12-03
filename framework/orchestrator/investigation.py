@@ -108,6 +108,8 @@ def finalize_investigation_report(
             "review_required": bool(stage.get("review_required")),
             "failure_class": stage.get("failure_class"),
             "rag_snapshot": stage.get("rag_snapshot"),
+            "retrieval_query_source": stage.get("retrieval_query_source"),
+            "retrieval_query_sha256": stage.get("retrieval_query_sha256"),
             "citation_validation": citation_validation,
         })
         response = stage.get("response")

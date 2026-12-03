@@ -76,6 +76,50 @@ def _render_state_events(events: list[dict[str, Any]]) -> str:
     return "\n".join(lines)
 
 
+def _nmap_evidence_retrieval_query(events: list[dict[str, Any]]) -> str | None:
+    """Build a narrow follow-up query from normalized Nmap facts, not model prose."""
+    for event in reversed(events):
+        if event.get("event_type") != "command_result":
+            continue
+        metadata = event.get("metadata")
+        if isinstance(metadata, dict) and metadata.get("tool") != "nmap":
+            return None
+        try:
+            result = json.loads(str(event.get("content", "")))
+        except (TypeError, json.JSONDecodeError):
+            return None
+        if not isinstance(result, dict) or result.get("timed_out") or result.get("returncode") != 0:
+            return None
+        parsed = result.get("parsed_output")
+        hosts = parsed.get("hosts") if isinstance(parsed, dict) else None
+        if not isinstance(hosts, list):
+            continue
+        facts: list[str] = []
+        for host in hosts:
+            if not isinstance(host, dict):
+                continue
+            ports = host.get("ports", [])
+            if not isinstance(ports, list):
+                continue
+            for port in ports:
+                if not isinstance(port, dict) or str(port.get("state", "")).casefold() != "open":
+                    continue
+                product = str(port.get("product", "")).strip()
+                version = str(port.get("version", "")).strip()
+                service = str(port.get("service", "")).strip()
+                identity = " ".join(value for value in (product, version) if value)
+                if not identity:
+                    identity = service
+                if identity and identity not in facts:
+                    facts.append(identity)
+        if facts:
+            return " ".join(facts)[:500]
+        # A latest successful scan with no open, identified service is meaningful;
+        # do not fall back to an older scan's evidence.
+        return None
+    return None
+
+
 class Orchestrator:
     """RoleAgent registry plus human-selected dispatch_task and sequential pipelines."""
 
@@ -142,6 +186,7 @@ class Orchestrator:
         for index, candidate in enumerate(chain):
             if candidate not in self.agents:
                 continue
+            evidence_query = None
             if task_id and self.state:
                 step_number = self.state.reserve_step(task_id, candidate, self.max_steps_per_task)
             else:
@@ -168,6 +213,7 @@ class Orchestrator:
                 })
                 # Read the durable shared history immediately before the agent acts.
                 prior_state = _bounded_handoff_events(self.state.get_agent_context(task_id))
+                evidence_query = _nmap_evidence_retrieval_query(prior_state)
                 if prior_state:
                     prior_state_text = _render_state_events(prior_state)
                     prior_state_text = prior_state_text.replace("--- BEGIN UNTRUSTED DATA ---", "[escaped state boundary]")
@@ -184,13 +230,15 @@ class Orchestrator:
                 current_task = f"An earlier configured agent failed. Provide an independent review.\n\nTask:\n{task}"
             self._set_active(tracking_id, task_id, candidate, step_number)
             try:
-                result = self.agents[candidate].run(
-                    current_task,
-                    task_id=task_id,
-                    allowed_tools=sorted(root_capabilities.intersection(
+                run_options = {
+                    "task_id": task_id,
+                    "allowed_tools": sorted(root_capabilities.intersection(
                         getattr(self.agents[candidate], "allowed_tools", ()),
                     )),
-                )
+                }
+                if evidence_query and isinstance(self.agents[candidate], RoleAgent):
+                    run_options["retrieval_query"] = evidence_query
+                result = self.agents[candidate].run(current_task, **run_options)
             finally:
                 self._clear_active(tracking_id)
             if task_id and self.state:
