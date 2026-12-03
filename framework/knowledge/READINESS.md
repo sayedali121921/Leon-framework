@@ -55,7 +55,7 @@ After moving natural-language fields out of insertion-order exact lookup and int
 
 - Historical focused evaluator, normalization, scoped retrieval, citation, structured catalog, bootstrap and refresh tests (2026-12-02): **32 passed** in 2.16 seconds.
 - Earlier full suite before retrieval-query changes: with `CYBER_AGENT_MODELS_DIR` set, **242 tests run, 236 passed, 6 skipped, 36 subtests passed** in 10.270 seconds; with it unset, **242 tests run, 236 passed, 6 skipped, 36 subtests passed** in 10.143 seconds. The config resolver gives explicit `models_dir` precedence in both states.
-- Latest Windows CPython 3.12.10 run after the retrieval-query changes: `python -m unittest discover -s tests -q` — **249 tests run, 243 passed, 6 skipped**. `python -m pip check`, `python -m compileall -q framework ui tests`, and `git diff --check` succeeded.
+- Latest Windows CPython 3.12.10 run after the retrieval-query and citation fixture checks: `python -m unittest discover -s tests -q` — **250 tests run, 244 passed, 6 skipped**. The fixture covers normalized scan facts, query-source auditing, retrieved citation resolution, and review status; it does not establish semantic entailment. `python -m pip check`, `python -m compileall -q framework ui tests`, and `git diff --check` succeeded.
 - Live Chroma manifest count matched the actual collection count: **3,695**. Direct vector and structured lookup smoke checks returned source-cited results.
 
 ## Deferred work and reasons

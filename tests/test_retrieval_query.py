@@ -19,6 +19,16 @@ class CaptureRAG(InMemoryRAG):
         return []
 
 
+class FixtureEvidenceRAG(CaptureRAG):
+    def __init__(self, document: str) -> None:
+        super().__init__()
+        self.documents = [document]
+
+    def query(self, text: str, k: int = 5) -> list[str]:
+        self.queries.append(text)
+        return self.documents[:k]
+
+
 class RetrievalQueryTests(unittest.TestCase):
     @staticmethod
     def _scan_event(*, product: str = "Apache httpd", version: str = "2.4.49", state: str = "open"):
@@ -111,6 +121,29 @@ class RetrievalQueryTests(unittest.TestCase):
         self.assertEqual(rag.queries, [])
         self.assertEqual(result["retrieval_query_source"], "deferred_until_scan_evidence")
         self.assertNotIn("citation_validation", result)
+
+    def test_scan_fact_query_resolves_exact_citation_from_retrieved_record(self) -> None:
+        citation = "[archive-source:ApacheDocs:apache/httpd.md#apache-httpd-24@0123456789abcdef0123456789abcdef01234567]"
+        rag = FixtureEvidenceRAG(f"Source citation: {citation}\nEvidence: Apache HTTP Server reference.")
+        backend = StaticBackend(f"Apache HTTP Server reference supports this context. {citation}")
+        with tempfile.TemporaryDirectory() as directory:
+            logger = EventLogger(Path(directory) / "events.db")
+            orchestrator = Orchestrator(logger=logger)
+            orchestrator.register_agent(create_role_agent("general", backend, rag=rag, logger=logger))
+            scan = self._scan_event(version="")
+            orchestrator.state.log_event(
+                "citation-query", "nmap", "command_result", scan["content"], scan["metadata"],
+            )
+
+            result = orchestrator.dispatch_task(
+                "Investigate the normalized service observation.",
+                "general",
+                task_id="citation-query",
+            )
+
+        self.assertEqual(rag.queries, ["Apache httpd"])
+        self.assertEqual(result["citation_validation"]["status"], "valid")
+        self.assertNotIn("review_required", result)
 
 
 if __name__ == "__main__":
