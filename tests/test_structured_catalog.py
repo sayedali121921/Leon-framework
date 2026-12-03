@@ -27,6 +27,26 @@ class StructuredJSONLRAGTests(unittest.TestCase):
             self.assertIn("[archive-source:cvelistV5", results[0])
             self.assertEqual(rag.snapshot_info()["record_count"], 2)
 
+    def test_natural_language_terms_use_bm25_instead_of_metadata_insertion_order(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            path = self._write_records(Path(directory), [
+                {
+                    "id": "generic-first",
+                    "document": "Apache general reference",
+                    "metadata": {"source_record_id": "generic-first", "title": "Apache overview"},
+                },
+                {
+                    "id": "specific-second",
+                    "document": "Apache httpd version details. Apache httpd configuration and release notes.",
+                    "metadata": {"source_record_id": "specific-second", "title": "Apache httpd version"},
+                },
+            ])
+            rag = StructuredJSONLRAG(path)
+
+            results = rag.query("Apache httpd version", k=1)
+
+            self.assertEqual(results, ["Apache httpd version details. Apache httpd configuration and release notes."])
+
     def test_empty_query_returns_no_results_and_nonpositive_k_is_rejected(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             path = self._write_records(Path(directory), [{"id": "one", "document": "wordlist passwords", "metadata": {}}])

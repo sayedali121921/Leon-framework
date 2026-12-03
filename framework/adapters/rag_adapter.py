@@ -317,10 +317,11 @@ class StructuredJSONLRAG(RAGSource):
     """
 
     _TERMS = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.:/-]{1,}")
-    _INDEX_FIELDS = (
-        "source_record_id", "source_chunk_id", "source_document_id", "document_title",
-        "title", "template_id", "edb_id", "cve_id", "cve_ids", "source_path",
-        "source_relative_path", "topic", "tags", "severity", "platform",
+    # Only stable identifiers and paths use insertion-order exact lookup. Natural
+    # language fields belong to FTS so their relevance is ranked by BM25.
+    _EXACT_FIELDS = (
+        "source_record_id", "source_chunk_id", "source_document_id", "canonical_source_id",
+        "template_id", "edb_id", "cve_id", "cve_ids", "source_path", "source_relative_path",
     )
 
     def __init__(self, jsonl_path: str | Path) -> None:
@@ -355,7 +356,7 @@ class StructuredJSONLRAG(RAGSource):
                 record_id = record["id"]
                 self._db.execute("INSERT INTO records(row_id, record_id, document) VALUES (?, ?, ?)", (self._count, record_id, doc))
                 self._db.execute("INSERT INTO record_search(rowid, document) VALUES (?, ?)", (self._count, doc))
-                for field in self._INDEX_FIELDS:
+                for field in self._EXACT_FIELDS:
                     value = metadata.get(field)
                     if value is None:
                         continue
