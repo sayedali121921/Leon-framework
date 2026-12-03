@@ -113,8 +113,8 @@ class ConfigTests(unittest.TestCase):
                 with patch.dict("os.environ", env, clear=True):
                     config = load_config(config_dir)
                 self.assertEqual(
-                    config.model_paths["orchestrator"],
-                    project / "explicit-models" / "router.gguf",
+                    config.model_paths["orchestrator"].resolve(),
+                    (project / "explicit-models" / "router.gguf").resolve(),
                 )
 
     def test_uses_platformdirs_data_directory_for_cli_and_gui_default(self) -> None:
