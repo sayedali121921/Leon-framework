@@ -49,7 +49,7 @@ These figures show that the current candidate evaluator and selection do not dem
 ## Validation
 
 - Historical focused evaluator, normalization, scoped retrieval, citation, structured catalog, bootstrap and refresh tests (2026-12-02): **32 passed** in 2.16 seconds.
-- Current full suite on Windows CPython 3.12.10: with `CYBER_AGENT_MODELS_DIR` set, **242 tests run, 236 passed, 6 skipped, 36 subtests passed** in 10.006 seconds; with it unset, **242 tests run, 236 passed, 6 skipped, 36 subtests passed** in 9.970 seconds. The config resolver now gives explicit `models_dir` precedence in both states.
+- Current full suite on Windows CPython 3.12.10: with `CYBER_AGENT_MODELS_DIR` set, **242 tests run, 236 passed, 6 skipped, 36 subtests passed** in 10.270 seconds; with it unset, **242 tests run, 236 passed, 6 skipped, 36 subtests passed** in 10.143 seconds. The config resolver now gives explicit `models_dir` precedence in both states.
 - Live Chroma manifest count matched the actual collection count: **3,695**. Direct vector and structured lookup smoke checks returned source-cited results.
 
 ## Deferred work and reasons
