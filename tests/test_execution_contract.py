@@ -281,10 +281,14 @@ class TaskScopedExecutionTests(unittest.TestCase):
         report = finalize_investigation_report(plan, {
             "agent": "recon", "status": "ok", "response": "Possible issue, not confirmed.",
             "verification_results": [{"check": "port_open", "passed": False}],
-        }, [])
+        }, [{
+            "event_id": "tool-event", "kind": "tool_execution_error",
+            "detail": {"tool": "fixture_probe", "error": "FileNotFoundError: missing"},
+        }])
         self.assertEqual(report["agent_assertions"][0]["classification"], "model_assertion")
         self.assertEqual(report["verified_findings"], [])
         self.assertEqual(report["checks_not_passed"][0]["classification"], "not_verified")
+        self.assertEqual(report["tool_evidence"][0]["error_type"], "FileNotFoundError")
 
 
 if __name__ == "__main__":

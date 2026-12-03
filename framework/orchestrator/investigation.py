@@ -129,7 +129,12 @@ def finalize_investigation_report(
 
     tool_evidence = []
     for event in task_events:
-        if event.get("kind") not in {"tool_execution", "tool_execution_failed", "tool_parsing_succeeded", "tool_parsing_failed"}:
+        if event.get("kind") not in {
+            "tool_execution", "tool_execution_failed", "tool_execution_error",
+            "tool_execution_rejected", "tool_approval_requested", "tool_approval_granted",
+            "tool_approval_rejected", "tool_approval_failed", "tool_parsing_succeeded",
+            "tool_parsing_failed",
+        }:
             continue
         detail = event.get("detail") if isinstance(event.get("detail"), Mapping) else {}
         tool_evidence.append({
@@ -140,6 +145,7 @@ def finalize_investigation_report(
             "timed_out": detail.get("timed_out", False),
             "parser": detail.get("parser"),
             "reason": detail.get("reason"),
+            "error_type": str(detail.get("error", "")).split(":", 1)[0] or None,
         })
 
     checks = result.get("verification_results", [])
