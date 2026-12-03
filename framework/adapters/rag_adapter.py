@@ -7,6 +7,7 @@ import os
 import re
 import sqlite3
 import hashlib
+import threading
 from abc import ABC, abstractmethod
 from pathlib import Path
 from collections.abc import Mapping
@@ -328,7 +329,10 @@ class StructuredJSONLRAG(RAGSource):
         self.path = Path(jsonl_path)
         if not self.path.is_file():
             raise RAGError(f"structured RAG catalog does not exist: {self.path}")
-        self._db = sqlite3.connect(":memory:")
+        # The API constructs agents during startup, then serves retrieval from
+        # worker threads. Share this immutable in-memory index safely there.
+        self._db = sqlite3.connect(":memory:", check_same_thread=False)
+        self._query_lock = threading.Lock()
         try:
             self._db.execute("CREATE TABLE records (row_id INTEGER PRIMARY KEY, record_id TEXT NOT NULL, document TEXT NOT NULL)")
             self._db.execute("CREATE VIRTUAL TABLE record_search USING fts5(document, tokenize='unicode61 remove_diacritics 2')")
@@ -390,12 +394,13 @@ class StructuredJSONLRAG(RAGSource):
         if not terms:
             return selected
         match = " OR ".join('"' + term.replace('"', '""') + '"' for term in terms[:24])
-        rows = self._db.execute(
-            "SELECT records.record_id, records.document FROM record_search "
-            "JOIN records ON records.row_id = record_search.rowid "
-            "WHERE record_search MATCH ? ORDER BY bm25(record_search) LIMIT ?",
-            (match, max(k * 5, 20)),
-        ).fetchall()
+        with self._query_lock:
+            rows = self._db.execute(
+                "SELECT records.record_id, records.document FROM record_search "
+                "JOIN records ON records.row_id = record_search.rowid "
+                "WHERE record_search MATCH ? ORDER BY bm25(record_search) LIMIT ?",
+                (match, max(k * 5, 20)),
+            ).fetchall()
         for record_id, document in rows:
             if record_id not in seen:
                 seen.add(record_id)

@@ -120,3 +120,11 @@ The supported Windows CPython 3.12 command `python -m unittest discover -s tests
 The saved API trace was replayed from its normalized Nmap result through the current `vuln_triage` and `report_writer` agents. The replay reused the current local CVE and structured-catalog snapshots, derived the query `Apache httpd` from open-service facts, and ran with tool execution disabled and a scripted model backend. Both stages returned successfully and each exact citation resolved to a record retrieved in that stage. The two prior port-open verification results were carried forward from the saved trace, not repeated.
 
 The replay audit is in `agent_workspace/handoff/rag_trace_replay_audit.sqlite`; its event hash chain verified. The structured replay artifact is `agent_workspace/handoff/rag_trace_replay_2026-12-03.json`. This confirms pipeline/RAG/citation wiring against current snapshots. It does not evaluate a live model, prove citation entailment or CVE applicability, retest the target, or demonstrate an accepted CTF investigation.
+
+## Fresh authorized scan retest - 2026-12-03
+
+A new API task ran one registered Nmap call against `192.168.56.105/32` with the temporary allowlist restricted to that exact CIDR and the task grant restricted to Nmap. XML parsing succeeded, but all five selected ports (22, 80, 443, 8080, 31337) were filtered. No service or version was confirmed. The model requested an identical second scan; the watchdog blocked it. The recon response also included an archive citation despite retrieval being deferred, so that text was not treated as verified evidence.
+
+The task failed with `sqlite3.ProgrammingError` as `vuln_triage` began; consequently no final report or deterministic port checks were produced. A local worker-thread reproduction confirmed that `StructuredJSONLRAG`'s in-memory SQLite connection was bound to the API startup thread. The adapter now permits cross-thread queries and serializes FTS access, with regression coverage in `tests/test_structured_catalog.py`. Focused tests passed (5); the full suite passed (251 run, 6 skipped).
+
+The audit chain verified. The captured trace is retained in the ignored local handoff workspace. This retest did not demonstrate a complete CTF investigation or verify any vulnerability. No second scan was made.

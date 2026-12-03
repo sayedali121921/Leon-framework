@@ -1,5 +1,6 @@
 import json
 import tempfile
+from concurrent.futures import ThreadPoolExecutor
 import unittest
 from pathlib import Path
 
@@ -54,6 +55,18 @@ class StructuredJSONLRAGTests(unittest.TestCase):
             self.assertEqual(rag.query("  "), [])
             with self.assertRaises(ValueError):
                 rag.query("passwords", k=0)
+
+    def test_query_works_from_api_worker_thread(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            path = self._write_records(Path(directory), [
+                {"id": "apache", "document": "Apache httpd release reference", "metadata": {}},
+            ])
+            rag = StructuredJSONLRAG(path)
+
+            with ThreadPoolExecutor(max_workers=1) as pool:
+                results = pool.submit(rag.query, "Apache httpd", 1).result(timeout=5)
+
+            self.assertEqual(results, ["Apache httpd release reference"])
 
     def test_invalid_contract_is_rejected(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
