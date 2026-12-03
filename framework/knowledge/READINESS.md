@@ -69,3 +69,9 @@ After moving natural-language fields out of insertion-order exact lookup and int
 ## Operational reproduction
 
 Normalize the checked-in slice with the same local Nomic GGUF using the command in `README.md`, refresh `pentest_docs` with the version shown above, then run `python -m framework.knowledge.evaluate_candidates`. The Chroma data is user-local under the configured application data directory and is not committed. The checked-in JSONL and reports allow the snapshot to be reconstructed without modifying the external archives.
+
+## Saved scan observation replay - 2026-12-03
+
+The saved API trace was replayed from its normalized Nmap result through the current `vuln_triage` and `report_writer` agents. The replay reused the current local CVE and structured-catalog snapshots, derived the query `Apache httpd` from open-service facts, and ran with tool execution disabled and a scripted model backend. Both stages returned successfully and each exact citation resolved to a record retrieved in that stage. The two prior port-open verification results were carried forward from the saved trace, not repeated.
+
+The replay audit is in `agent_workspace/handoff/rag_trace_replay_audit.sqlite`; its event hash chain verified. The structured replay artifact is `agent_workspace/handoff/rag_trace_replay_2026-12-03.json`. This confirms pipeline/RAG/citation wiring against current snapshots. It does not evaluate a live model, prove citation entailment or CVE applicability, retest the target, or demonstrate an accepted CTF investigation.
