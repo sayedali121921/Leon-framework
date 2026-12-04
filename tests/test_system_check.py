@@ -67,10 +67,12 @@ class SystemCheckTests(unittest.TestCase):
             "",
         )
         with patch("framework.system_check.shutil.which", return_value=None), \
-                patch("framework.system_check.subprocess.run", return_value=result):
+                patch("framework.system_check.subprocess.run", return_value=result), \
+                patch("framework.onboarding.detect_gpu_and_vram", return_value=(8.0, "Radeon RX 580 Series", "Windows registry")):
             gpu = detect_gpu_hardware()
         self.assertEqual(gpu.vendor, "amd")
         self.assertEqual(gpu.name, "Radeon RX 580 Series")
+        self.assertEqual(gpu.vram_gb, 8.0)
         self.assertEqual(select_llama_server_variant(gpu, vulkan_available=True), "vulkan")
         self.assertEqual(select_llama_server_variant(gpu, vulkan_available=False), "cpu")
 

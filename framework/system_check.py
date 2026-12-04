@@ -154,7 +154,22 @@ def detect_gpu_hardware() -> GPUDevice:
         # Prefer a discrete AMD adapter when Windows also reports an Intel iGPU.
         vendor = next((kind for kind in ("amd", "intel", "other", "nvidia") if any(row[0] == kind for row in classified)), "unknown")
         names = [name for kind, name in classified if kind == vendor]
-        return GPUDevice(vendor, "; ".join(names), None)
+        name = "; ".join(names)
+        vram_gb = None
+        try:
+            # Hardware identity and memory capacity come from different Windows
+            # APIs. WMI reports the AMD adapter reliably but leaves its VRAM
+            # unknown; reuse the registry-backed detector used by live status.
+            from framework.onboarding import detect_gpu_and_vram
+
+            detected_vram_gb, detected_name, _source = detect_gpu_and_vram()
+            if detected_vram_gb > 0 and (
+                not detected_name or detected_name.casefold() in name.casefold()
+            ):
+                vram_gb = detected_vram_gb
+        except (ImportError, OSError, TypeError, ValueError):
+            pass
+        return GPUDevice(vendor, name, vram_gb)
     except (OSError, subprocess.SubprocessError, ValueError, TypeError):
         return GPUDevice("unknown", None, None)
 
