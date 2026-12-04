@@ -372,7 +372,9 @@ class ApiInterfaceTests(unittest.TestCase):
                 missing = client.get("/assets/unknown.js")
             self.assertEqual(page.status_code, 200)
             self.assertIn("FIRST RUN", page.text)
+            self.assertIn("tool-capability", page.text)
             self.assertEqual(script.status_code, 200)
+            self.assertIn("live_tools_enabled", script.text)
             self.assertIn("setupCheckUpdate", script.text)
             self.assertIn("check.status === 'checking'", script.text)
             self.assertIn("list.querySelectorAll('p')", script.text)
@@ -409,6 +411,37 @@ class ApiInterfaceTests(unittest.TestCase):
             self.assertTrue(logs["events"])
             self.assertIsInstance(event["message"], str)
             self.assertIn("raw", event)
+
+    def test_web_preset_uses_scan_pipeline_and_reports_live_tool_gate(self):
+        with tempfile.TemporaryDirectory() as directory:
+            received = []
+
+            def runner(request, _task_id, _checkpoint):
+                received.append(request)
+                return {"status": "ok", "agent": "report_writer", "response": "Local fixture report."}
+
+            root = Path(directory)
+            orchestrator = Orchestrator(logger=EventLogger(root / "events.db"))
+            store = TaskStore(root / "tasks.db")
+            app = create_app(
+                orchestrator, store, expected_token="test-token", task_runner=runner,
+                pipelines={"scan_triage_report": ("recon", "vuln_triage", "report_writer")},
+            )
+            with TestClient(app) as client:
+                submitted = client.post("/task", headers={"X-Token": "test-token"}, json={
+                    "task": "Review the web service", "target": "app.lab.local", "preset": "web",
+                })
+                self.assertEqual(submitted.status_code, 202)
+                task_id = submitted.json()["task_id"]
+                deadline = time.monotonic() + 2
+                while time.monotonic() < deadline and store.get_task(task_id)["status"] not in {"completed", "error"}:
+                    time.sleep(0.01)
+                task_result = store.get_task(task_id)["result"]
+                status = client.get("/status", headers={"X-Token": "test-token"}).json()
+
+        self.assertEqual(received[0]["pipeline"], "scan_triage_report")
+        self.assertEqual(task_result["investigation_report"]["route_kind"], "pipeline")
+        self.assertFalse(status["live_tools_enabled"])
 
     def test_checkpoint_holds_runner_until_approval_and_blocks_unsafe_auto_approval(self):
         with tempfile.TemporaryDirectory() as directory:

@@ -74,6 +74,7 @@ function setGpu(name, used, total, source) {
 async function refreshStatus() {
   try {
     const status=await api('/status'); $('connection').textContent='Connected';
+    $('tool-capability').textContent=state.safe?'Tools off for this task while Safe Mode is on.':status.live_tools_enabled?'Live tools enabled for allowlisted targets.':'Live tools disabled in server settings.';
     if(status.degraded_embeddings){state.degraded=true;$('degraded-banner').classList.remove('hidden');}
     $('active-agent').textContent=status.active_agent||'Idle';
     const resources=status.resources||{};setMeter('ram',resources.ram_used_gb,resources.ram_total_gb);setGpu(resources.gpu_name,resources.vram_used_gb,resources.vram_total_gb,resources.vram_source);

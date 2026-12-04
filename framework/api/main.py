@@ -308,8 +308,15 @@ def create_app(
     def execute_task_in_scope(task_id: str, request: TaskRequest) -> None:
         task_store.update(task_id, "running")
         publish(task_id, "task_started", {"target": request.target}, "Task started.")
+        request_data = request.model_dump()
+        if (
+            request_data.get("preset") == "web"
+            and not any(request_data.get(key) for key in ("agent", "pipeline", "agents"))
+            and "scan_triage_report" in configured_pipelines
+        ):
+            request_data["pipeline"] = "scan_triage_report"
         plan = create_investigation_plan(
-            request.model_dump(), configured_pipelines,
+            request_data, configured_pipelines,
             current_task_target_scope(active_verification_scope).allowed_cidrs,
         )
         if orchestrator.state:
@@ -326,7 +333,7 @@ def create_app(
             })
 
         try:
-            result = runner(request.model_dump(), task_id, approval_gate.checkpoint)
+            result = runner(request_data, task_id, approval_gate.checkpoint)
             verification_results = []
             for check in request.verifications:
                 try:
@@ -612,6 +619,7 @@ def create_app(
             "agents": sorted(orchestrator.agents),
             "agent_tools": {name: list(agent.allowed_tools) for name, agent in sorted(orchestrator.agents.items())},
             "pipelines": sorted(configured_pipelines),
+            "live_tools_enabled": app.state.live_tools_enabled,
             "degraded_embeddings": os.environ.get("CYBER_AGENT_EMBEDDING_MODE") == "hash",
         }
 
