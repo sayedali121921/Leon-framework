@@ -136,6 +136,45 @@ class WSLSandboxRunnerTests(unittest.TestCase):
             )
         process_runner.assert_not_called()
 
+    def test_registered_tool_uses_its_configured_distro(self):
+        response = {
+            "returncode": 0,
+            "stdout_b64": "",
+            "stderr_b64": "",
+            "timed_out": False,
+        }
+        process_runner = Mock(return_value=subprocess.CompletedProcess(
+            [], 0, json.dumps(response), "",
+        ))
+        runner = WSLSandboxRunner(process_runner=process_runner)
+
+        with patch("framework.tools.wsl_sandbox.shutil.which", return_value="wsl.exe"):
+            runner.run_tool(
+                task_id="task-distro",
+                tool_name="nmap",
+                arguments=["--version"],
+                timeout_seconds=10,
+                allowed_cidrs=[],
+                distro="kali-tools",
+            )
+
+        self.assertEqual(process_runner.call_args.args[0][2], "kali-tools")
+
+    def test_rejects_invalid_per_tool_distro_before_starting_wsl(self):
+        process_runner = Mock()
+        runner = WSLSandboxRunner(process_runner=process_runner)
+        with patch("framework.tools.wsl_sandbox.shutil.which", return_value="wsl.exe"):
+            with self.assertRaisesRegex(ValueError, "single non-option value"):
+                runner.run_tool(
+                    task_id="task-distro",
+                    tool_name="nmap",
+                    arguments=["--version"],
+                    timeout_seconds=10,
+                    allowed_cidrs=[],
+                    distro="--import evil",
+                )
+        process_runner.assert_not_called()
+
 
 @unittest.skipUnless(
     os.environ.get("LEON_WSL_SANDBOX_INTEGRATION") == "1",
