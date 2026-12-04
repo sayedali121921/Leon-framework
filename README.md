@@ -192,12 +192,12 @@ Expected output is task-specific. A submission prints `Task submitted: <id>`; wi
 
 ## Safety features
 
-- **Tool allowlist:** supplied-file parsers are separate from the opt-in registered-tool path. The registry contains fixed Nmap, Gobuster, Nikto, and Hydra command templates; arbitrary shell commands are not exposed. Windows registered-tool execution is routed through the Kali WSL adapter. WSL readiness and resource quotas remain operational gaps.
+- **Tool allowlist:** supplied-file parsers are separate from the opt-in registered-tool path. The registry contains fixed Nmap, Gobuster, Nikto, and Hydra command templates; arbitrary shell commands are not exposed. Registered live-tool execution currently requires Windows with the provisioned Kali WSL sandbox; startup fails clearly on other operating systems.
 - **Target scope:** the configured operator IP/CIDR allowlist is narrowed by each task's IP/CIDR target. Descriptive targets grant no network scope, and the executor rejects hostnames. This is enforced at execution time, not only validated as input.
 - **Human approval:** API checkpoint endpoints and GUI/TUI/CLI actions can approve or reject a task waiting at a checkpoint. Exploitation-class registered tools require approval; rejection is terminal. The GUI/TUI show a decision dialog; CLI uses `agentctl approve TASK_ID` or `agentctl reject TASK_ID`.
 - **Safe Mode:** API requests default to Safe Mode, which withholds tool schemas. GUI and TUI start with Safe Mode on; the CLI only exposes configured tools when passed `--allow-tools`. Disabling Safe Mode does not bypass tool grants, target scope, or approval requirements.
 - **Untrusted content and verification:** supplied files, tool output, and retrieved text are treated as untrusted. Code checks parser output structure; it cannot verify behavior of a remote target.
-- **Execution isolation:** parser subprocesses have bounded paths/timeouts and run under the service user's account. Registered live tools use the Kali WSL adapter with fail-closed egress controls, but CPU, memory, process-count, and output-size quotas are not enforced. See [the threat model](docs/THREAT_MODEL.md).
+- **Execution isolation:** parser subprocesses have bounded paths/timeouts and run under the service user's account. Registered live tools use the Kali WSL adapter with fail-closed egress controls and a 1 MiB combined stdout/stderr cap per invocation. CPU, memory, and process-count quotas are not enforced. See [the threat model](docs/THREAT_MODEL.md).
 - **API exposure:** API tokens are required; the default bind is loopback and configuration rejects public/wildcard addresses. For TUI over SSH, use a specific trusted private/VPN interface and protect the static token. Do not expose the API publicly.
 
 ## Configuration and local data
