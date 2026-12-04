@@ -45,6 +45,31 @@ class TaskStoreTests(unittest.TestCase):
         )
         self.assertTrue(all(record["request"] == request for record in recovered))
 
+    def test_lists_only_active_tasks_without_a_recent_history_limit(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "tasks.db"
+            store = TaskStore(path)
+            store.create("long-running", {"target": "lab.local"})
+            store.update("long-running", "running")
+            with closing(sqlite3.connect(path)) as connection, connection:
+                connection.execute(
+                    "UPDATE tasks SET created_at = ? WHERE task_id = ?",
+                    ("2025-01-01T00:00:00+00:00", "long-running"),
+                )
+                connection.executemany(
+                    "INSERT INTO tasks(task_id, created_at, updated_at, status, request_json) "
+                    "VALUES (?, ?, ?, 'completed', ?)",
+                    [
+                        (f"done-{index:04d}", "2026-01-01T00:00:00+00:00",
+                         "2026-01-01T00:00:00+00:00", "{}")
+                        for index in range(1001)
+                    ],
+                )
+            self.assertNotIn("long-running", [item["task_id"] for item in store.list_tasks(limit=1000)])
+            active = store.list_active_tasks()
+        self.assertEqual([item["task_id"] for item in active], ["long-running"])
+        self.assertEqual(active[0]["request"], {"target": "lab.local"})
+
     def test_task_state_is_append_only_persistent_and_summarized(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "events.db"

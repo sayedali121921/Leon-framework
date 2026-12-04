@@ -151,6 +151,22 @@ class TaskStore:
             ids = [row[0] for row in connection.execute(query, values).fetchall()]
         return [self.get_task(task_id) for task_id in ids]
 
+    def list_active_tasks(self) -> list[dict[str, Any]]:
+        """Return only queued or executing task records for status reporting."""
+        with closing(sqlite3.connect(self.database_path)) as connection:
+            rows = connection.execute(
+                "SELECT task_id, created_at, status, request_json FROM tasks "
+                "WHERE status IN ('queued', 'running', 'pending_approval') "
+                "ORDER BY created_at, task_id"
+            ).fetchall()
+        return [
+            {
+                "task_id": row[0], "created_at": row[1], "status": row[2],
+                "request": json.loads(row[3]) if row[3] else None,
+            }
+            for row in rows
+        ]
+
     def list_recoverable_tasks(self) -> list[dict[str, Any]]:
         """Return queued requests and interrupted requests for safe startup handling."""
         with closing(sqlite3.connect(self.database_path)) as connection:

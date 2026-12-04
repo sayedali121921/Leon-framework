@@ -612,15 +612,14 @@ def create_app(
         active = orchestrator.get_runtime_status() if hasattr(orchestrator, "get_runtime_status") else {"active_tasks": []}
         running = []
         now = datetime.now(UTC)
-        for record in task_store.list_tasks(limit=1000):
-            if record["status"] not in {"queued", "running", "pending_approval"}:
-                continue
+        pending_approvals = approval_gate.list_pending_approvals()
+        for record in task_store.list_active_tasks():
             created = datetime.fromisoformat(record["created_at"])
             running.append({
                 "task_id": record["task_id"], "status": record["status"],
                 "elapsed_seconds": max(0.0, (now - created).total_seconds()),
                 "target": (record.get("request") or {}).get("target"),
-                "approval": approval_gate.list_pending_approvals().get(record["task_id"]),
+                "approval": pending_approvals.get(record["task_id"]),
             })
         active_tasks = active.get("active_tasks", [])
         return {
