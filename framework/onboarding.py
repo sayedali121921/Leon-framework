@@ -141,6 +141,11 @@ def _read_windows_gpu_memory_total_gb(gpu_name: str | None) -> float | None:
         return None
 
 
+def read_gpu_memory_capacity_gb(gpu_name: str | None) -> float | None:
+    """Return dedicated VRAM capacity for one named adapter when available."""
+    return _read_windows_gpu_memory_total_gb(gpu_name)
+
+
 @lru_cache(maxsize=1)
 def _detected_gpu_name() -> str | None:
     """Return the GPU identity from hardware detection, independent of telemetry."""
@@ -182,43 +187,18 @@ def detect_gpu_and_vram() -> tuple[float, str | None, str]:
                 [nvidia_smi, "--query-gpu=name,memory.total", "--format=csv,noheader,nounits"],
                 text=True, timeout=5, stderr=subprocess.DEVNULL,
             )
-            devices = [line.split(",", 1) for line in output.splitlines() if "," in line]
+            devices = [
+                (item[0].strip(), float(item[1].strip()) / 1024)
+                for line in output.splitlines() if "," in line
+                for item in [line.split(",", 1)]
+                if item[0].strip() and float(item[1].strip()) > 0
+            ]
             if devices:
-                vram = max(float(item[1].strip()) for item in devices) / 1024
-                return vram, devices[0][0].strip(), "nvidia-smi"
+                name, vram = max(devices, key=lambda item: item[1])
+                return vram, name, "nvidia-smi"
         except (OSError, ValueError, subprocess.SubprocessError):
             pass
     if os.name == "nt":
-        registry_script = r"""
-$items = Get-ChildItem 'HKLM:\SYSTEM\CurrentControlSet\Control\Video' -Recurse -ErrorAction SilentlyContinue | ForEach-Object {
-  $entry = Get-ItemProperty $_.PSPath -Name 'HardwareInformation.qwMemorySize' -ErrorAction SilentlyContinue
-  if ($entry) {
-    $value = $entry.'HardwareInformation.qwMemorySize'
-    if ($value -is [byte[]] -and $value.Length -ge 8) { $bytes = $value; $size = [BitConverter]::ToUInt64($bytes, 0) }
-    elseif ($value -is [long] -or $value -is [int64]) { $size = [int64]$value }
-    else { $size = 0 }
-    if ($size -gt 0) { [pscustomobject]@{ Memory = $size } }
-  }
-}
-$items | ConvertTo-Json -Compress
-"""
-        try:
-            output = subprocess.check_output(
-                ["powershell", "-NoProfile", "-Command", registry_script],
-                text=True, timeout=8, stderr=subprocess.DEVNULL,
-            )
-            registry_items = json.loads(output)
-            if isinstance(registry_items, dict):
-                registry_items = [registry_items]
-            sizes = [int(item["Memory"]) for item in registry_items if item.get("Memory")]
-            if sizes:
-                name = subprocess.check_output(
-                    ["powershell", "-NoProfile", "-Command", "(Get-CimInstance Win32_VideoController | Select-Object -First 1 -ExpandProperty Name)"],
-                    text=True, timeout=8, stderr=subprocess.DEVNULL,
-            ).strip()
-                return max(sizes) / (1024 ** 3), name or None, "Windows video registry"
-        except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError, json.JSONDecodeError):
-            pass
         command = (
             "Get-CimInstance Win32_VideoController | "
             "Select-Object Name,AdapterRAM | ConvertTo-Json -Compress"
@@ -231,11 +211,27 @@ $items | ConvertTo-Json -Compress
             devices = json.loads(output)
             if isinstance(devices, dict):
                 devices = [devices]
-            devices = [device for device in devices if device.get("AdapterRAM") and device.get("Name")]
+            devices = [
+                device for device in devices
+                if isinstance(device, dict) and device.get("Name")
+            ]
             if devices:
-                device = max(devices, key=lambda item: int(item["AdapterRAM"]))
-                return int(device["AdapterRAM"]) / (1024 ** 3), str(device["Name"]), "Windows WMI"
-        except (OSError, ValueError, subprocess.SubprocessError, json.JSONDecodeError):
+                capacities = [
+                    (str(device["Name"]), read_gpu_memory_capacity_gb(str(device["Name"])))
+                    for device in devices
+                ]
+                registry_capacities = [(name, value) for name, value in capacities if value and value > 0]
+                if registry_capacities:
+                    name, vram = max(registry_capacities, key=lambda item: item[1])
+                    return vram, name, "Windows video registry"
+                wmi_capacities = [
+                    (str(device["Name"]), int(device["AdapterRAM"]) / (1024 ** 3))
+                    for device in devices if device.get("AdapterRAM")
+                ]
+                if wmi_capacities:
+                    name, vram = max(wmi_capacities, key=lambda item: item[1])
+                    return vram, name, "Windows WMI"
+        except (OSError, ValueError, TypeError, subprocess.SubprocessError, json.JSONDecodeError):
             pass
     for path in Path("/sys/class/drm").glob("card*/device/mem_info_vram_total"):
         try:

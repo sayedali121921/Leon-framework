@@ -160,12 +160,10 @@ def detect_gpu_hardware() -> GPUDevice:
             # Hardware identity and memory capacity come from different Windows
             # APIs. WMI reports the AMD adapter reliably but leaves its VRAM
             # unknown; reuse the registry-backed detector used by live status.
-            from framework.onboarding import detect_gpu_and_vram
+            from framework.onboarding import read_gpu_memory_capacity_gb
 
-            detected_vram_gb, detected_name, _source = detect_gpu_and_vram()
-            if detected_vram_gb > 0 and (
-                not detected_name or detected_name.casefold() in name.casefold()
-            ):
+            detected_vram_gb = read_gpu_memory_capacity_gb(name)
+            if detected_vram_gb and detected_vram_gb > 0:
                 vram_gb = detected_vram_gb
         except (ImportError, OSError, TypeError, ValueError):
             pass
