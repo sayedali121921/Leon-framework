@@ -207,6 +207,8 @@ def create_app(
     configured_pipelines = {name: tuple(stages) for name, stages in (pipelines or {}).items()}
     fallback_events: deque[dict[str, Any]] = deque(maxlen=10_000)
     event_lock = threading.Lock()
+    stream_ticket_lock = threading.Lock()
+    stream_tickets: dict[str, float] = {}
 
     def publish(task_id: str, event_type: str, raw: dict[str, Any], message: str | None = None) -> None:
         detail = {"event": event_type, "message": message or format_task_activity_message({"detail": {"event": event_type}}), **raw}
@@ -271,6 +273,18 @@ def create_app(
     def verify_token(x_token: str | None = Header(default=None, alias="X-Token")) -> None:
         if x_token is None or not secrets.compare_digest(x_token.encode("utf-8"), token.encode("utf-8")):
             raise HTTPException(status_code=401, detail="invalid token")
+
+    @app.post("/stream-ticket")
+    def create_stream_ticket(_: None = Depends(verify_token)) -> dict[str, str]:
+        """Issue a short-lived, single-use credential for browser WebSocket auth."""
+        now = monotonic()
+        ticket = secrets.token_urlsafe(32)
+        with stream_ticket_lock:
+            for value, expires_at in list(stream_tickets.items()):
+                if expires_at <= now:
+                    del stream_tickets[value]
+            stream_tickets[ticket] = now + 30
+        return {"ticket": ticket}
 
     def default_runner(request: dict[str, Any], task_id: str, checkpoint: Callable[..., None]) -> dict[str, Any]:
         prompt = f"Target/scope: {request['target']}\nPreset: {request.get('preset') or 'general'}\n\nTask: {request['task']}"
@@ -671,9 +685,12 @@ def create_app(
         ]}
 
     @app.websocket("/stream")
-    async def stream(websocket: WebSocket, task_id: str | None = None, token_query: str | None = None):
-        supplied = token_query or websocket.query_params.get("token")
-        if supplied is None or not secrets.compare_digest(supplied.encode("utf-8"), token.encode("utf-8")):
+    async def stream(websocket: WebSocket, task_id: str | None = None):
+        supplied = websocket.query_params.get("ticket")
+        now = monotonic()
+        with stream_ticket_lock:
+            expires_at = stream_tickets.pop(supplied, None) if supplied else None
+        if expires_at is None or expires_at <= now:
             await websocket.close(code=4401, reason="authentication required")
             return
         await websocket.accept()

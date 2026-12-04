@@ -9,6 +9,7 @@ from unittest.mock import patch
 
 from click.testing import CliRunner
 from fastapi.testclient import TestClient
+from starlette.websockets import WebSocketDisconnect
 
 from framework.adapters import InMemoryRAG, StaticBackend
 from framework.api import create_app
@@ -435,8 +436,14 @@ class ApiInterfaceTests(unittest.TestCase):
                 status = client.get("/status", headers={"X-Token": "test-token"}).json()
                 history = client.get("/history", headers={"X-Token": "test-token"}).json()
                 logs = client.get(f"/history/{task_id}/logs", headers={"X-Token": "test-token"}).json()
-                with client.websocket_connect(f"/stream?token=test-token&task_id={task_id}") as socket:
+                ticket_response = client.post("/stream-ticket", headers={"X-Token": "test-token"})
+                self.assertEqual(ticket_response.status_code, 200)
+                ticket = ticket_response.json()["ticket"]
+                with client.websocket_connect(f"/stream?ticket={ticket}&task_id={task_id}") as socket:
                     event = socket.receive_json()
+                with self.assertRaises(WebSocketDisconnect):
+                    with client.websocket_connect(f"/stream?ticket={ticket}&task_id={task_id}"):
+                        pass
 
             self.assertEqual(received[0]["target"], "app.lab.local")
             self.assertEqual(status["running_tasks"], [])
@@ -445,6 +452,13 @@ class ApiInterfaceTests(unittest.TestCase):
             self.assertTrue(logs["events"])
             self.assertIsInstance(event["message"], str)
             self.assertIn("raw", event)
+
+    def test_websocket_stream_ticket_requires_api_token(self):
+        with tempfile.TemporaryDirectory() as directory:
+            app, _ = self.make_stub_app(Path(directory), lambda *_: {"status": "ok"})
+            with TestClient(app) as client:
+                response = client.post("/stream-ticket")
+        self.assertEqual(response.status_code, 401)
 
     def test_web_preset_uses_scan_pipeline_and_reports_live_tool_gate(self):
         with tempfile.TemporaryDirectory() as directory:

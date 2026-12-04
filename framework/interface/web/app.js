@@ -48,16 +48,23 @@ function addLog(event) {
   const raw=document.createElement('pre'); raw.textContent=JSON.stringify(event.raw ?? event,null,2); details.append(summary,raw); row.append(time,message,details); $('logs').prepend(row);
   while ($('logs').children.length>500) $('logs').lastElementChild.remove();
 }
-function connectStream() {
+async function connectStream() {
   if (state.ws) state.ws.close();
   $('stream-state').textContent='Connecting…';
-  const scheme=state.base.startsWith('https:')?'wss:':'ws:';
-  const url=new URL('/stream',state.base); url.protocol=scheme; url.searchParams.set('token',state.token);
-  const socket=new WebSocket(url); state.ws=socket;
-  socket.onopen=()=>{$('stream-state').textContent='Live';};
-  socket.onmessage=message=>{try{const event=JSON.parse(message.data);addLog(event);if(event.type==='approval_required') refreshStatus();}catch{addLog({message:'A live event could not be displayed.',raw:message.data});}};
-  socket.onclose=()=>{if ($('app').classList.contains('hidden')) return; $('stream-state').textContent='Reconnecting…';setTimeout(connectStream,1200);};
-  socket.onerror=()=>{$('stream-state').textContent='Reconnecting…';};
+  try {
+    const {ticket}=await api('/stream-ticket',{method:'POST'});
+    if(!ticket) throw new Error('The backend did not issue a WebSocket access ticket.');
+    const scheme=state.base.startsWith('https:')?'wss:':'ws:';
+    const url=new URL('/stream',state.base); url.protocol=scheme; url.searchParams.set('ticket',ticket);
+    const socket=new WebSocket(url); state.ws=socket;
+    socket.onopen=()=>{$('stream-state').textContent='Live';};
+    socket.onmessage=message=>{try{const event=JSON.parse(message.data);addLog(event);if(event.type==='approval_required') refreshStatus();}catch{addLog({message:'A live event could not be displayed.',raw:message.data});}};
+    socket.onclose=()=>{if ($('app').classList.contains('hidden')) return; $('stream-state').textContent='Reconnecting…';setTimeout(connectStream,1200);};
+    socket.onerror=()=>{$('stream-state').textContent='Reconnecting…';};
+  } catch(error) {
+    $('stream-state').textContent='Reconnecting…';
+    setTimeout(connectStream,1200);
+  }
 }
 function setMeter(prefix, used, total) {
   const text=used!=null&&total!=null?`${Number(used).toFixed(1)} / ${Number(total).toFixed(1)} GB`:'Unavailable';
