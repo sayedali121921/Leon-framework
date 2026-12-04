@@ -609,15 +609,24 @@ class RoleAgent:
                             })
                         continue
                     raise
+                execution_failed = result.get("execution_status") == "failed"
                 if state_store:
                     state_store.log_event(
-                        task_id, self.name, "verification_result", "Parser output passed deterministic shape checks",
-                        {"check": "parser_result", "passed": True, "tool": tool_name},
+                        task_id, self.name, "verification_result",
+                        "Tool execution failed; no output accepted as evidence" if execution_failed
+                        else "Parser output passed deterministic shape checks",
+                        {
+                            "check": "parser_result", "passed": not execution_failed,
+                            "tool": tool_name,
+                            **({"reason": result.get("failure_reason")} if execution_failed else {}),
+                        },
                     )
                 self.watchdog.record_result(state_store, task_id, self.name, tool_name, command_signature, result)
                 if state_store:
                     state_store.append_task_state_event(task_id, "tool_result", {"tool": tool_name, "result": result})
-                self._log_tool_event(tool_name, "ok", {"result": result}, started, task_id)
+                self._log_tool_event(
+                    tool_name, "error" if execution_failed else "ok", {"result": result}, started, task_id,
+                )
                 results.append({"tool": tool_name, "result": result})
                 break
         return "\n".join(wrap_tool_output(item["tool"], item) for item in results)

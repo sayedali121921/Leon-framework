@@ -99,9 +99,19 @@ class LiveToolDispatcher:
                 "timed_out": bool(result.get("timed_out")),
                 "output_limited": bool(result.get("output_limited")),
             })
-            raise ToolExecutionError(
-                f"registered tool {tool_name!r} {reason.replace('_', ' ')}; its output is not analysis evidence"
-            )
+            # A process-level failure is recoverable: return a diagnostic to the
+            # agent so it can choose another registered approach. Keep the raw
+            # process output in the durable execution event, but never pass it as
+            # findings or successful tool output.
+            return {
+                "tool": tool_name,
+                "execution_status": "failed",
+                "failure_reason": reason,
+                "returncode": result.get("returncode"),
+                "timed_out": bool(result.get("timed_out")),
+                "output_limited": bool(result.get("output_limited")),
+                "diagnostic": str(result.get("stderr") or result.get("stdout") or "")[:600],
+            }
         if tool.output_parser and not result.get("timed_out") and result.get("returncode") == 0:
             from .registry import OUTPUT_PARSERS
 

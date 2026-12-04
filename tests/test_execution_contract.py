@@ -76,21 +76,24 @@ class TaskScopedExecutionTests(unittest.TestCase):
                 executor.execute("scope-reject", self.tool.name, ["192.168.10.20"])
         sandbox.run_tool.assert_not_called()
 
-    def test_nonzero_exit_is_an_execution_failure_not_model_evidence(self):
+    def test_nonzero_exit_is_returned_for_recovery_without_becoming_evidence(self):
         executor, _sandbox = self.executor(
             lambda **kwargs: subprocess.CompletedProcess([], 2, "partial", "command failed"),
         )
         dispatcher = LiveToolDispatcher(executor, {self.tool.name: self.tool})
         with task_target_scope(TargetScope(allowed_cidrs=["192.168.10.0/24"])):
-            with self.assertRaisesRegex(ToolExecutionError, "nonzero exit"):
-                dispatcher.invoke(
-                    self.tool.name, {"target": "192.168.10.9"}, [self.tool.name], task_id="exit-task",
-                )
+            result = dispatcher.invoke(
+                self.tool.name, {"target": "192.168.10.9"}, [self.tool.name], task_id="exit-task",
+            )
+        self.assertEqual(result["execution_status"], "failed")
+        self.assertEqual(result["failure_reason"], "nonzero_exit")
+        self.assertEqual(result["diagnostic"], "command failed")
+        self.assertNotIn("stdout", result)
         events = self.state.list_recent_task_state_events("exit-task")
         failure = next(event for event in events if event["kind"] == "tool_execution_failed")
         self.assertEqual(failure["detail"]["returncode"], 2)
 
-    def test_timeout_is_an_execution_failure(self):
+    def test_timeout_is_returned_for_recovery_without_tool_output(self):
         executor, _sandbox = self.executor(
             lambda **kwargs: subprocess.CompletedProcess([], None, "partial", "",),
         )
@@ -100,28 +103,103 @@ class TaskScopedExecutionTests(unittest.TestCase):
             "tool": self.tool.name, "returncode": None, "stdout": "partial",
             "stderr": "", "timed_out": True,
         }):
-            with self.assertRaisesRegex(ToolExecutionError, "timeout"):
-                dispatcher.invoke(
-                    self.tool.name, {"target": "192.168.10.9"}, [self.tool.name], task_id="timeout-task",
-                )
+            result = dispatcher.invoke(
+                self.tool.name, {"target": "192.168.10.9"}, [self.tool.name], task_id="timeout-task",
+            )
+        self.assertEqual(result["execution_status"], "failed")
+        self.assertEqual(result["failure_reason"], "timeout")
+        self.assertEqual(result["diagnostic"], "partial")
+        self.assertNotIn("stdout", result)
         events = self.state.list_recent_task_state_events("timeout-task")
         failure = next(event for event in events if event["kind"] == "tool_execution_failed")
         self.assertEqual(failure["detail"]["reason"], "timeout")
 
-    def test_output_limit_is_an_execution_failure_not_model_evidence(self):
+    def test_output_limit_is_returned_for_recovery_without_tool_output(self):
         executor, _sandbox = self.executor(
             lambda **kwargs: _completed_with_output_limit(),
         )
         dispatcher = LiveToolDispatcher(executor, {self.tool.name: self.tool})
         with task_target_scope(TargetScope(allowed_cidrs=["192.168.10.0/24"])):
-            with self.assertRaisesRegex(ToolExecutionError, "output limited"):
-                dispatcher.invoke(
-                    self.tool.name, {"target": "192.168.10.9"},
-                    [self.tool.name], task_id="output-limit-task",
-                )
+            result = dispatcher.invoke(
+                self.tool.name, {"target": "192.168.10.9"},
+                [self.tool.name], task_id="output-limit-task",
+            )
+        self.assertEqual(result["execution_status"], "failed")
+        self.assertEqual(result["failure_reason"], "output_limited")
+        self.assertNotIn("stdout", result)
         events = self.state.list_recent_task_state_events("output-limit-task")
         failure = next(event for event in events if event["kind"] == "tool_execution_failed")
         self.assertEqual(failure["detail"]["reason"], "output_limited")
+
+    def test_agent_uses_alternate_registered_tool_after_recoverable_failure(self):
+        class SequentialModel(ModelBackend):
+            def __init__(self):
+                self.calls = 0
+                self.prompts = []
+
+            def generate(self, prompt, system="", tools=None, keep_alive="5m"):
+                self.calls += 1
+                self.prompts.append(prompt)
+                if self.calls == 1:
+                    return {"content": "", "tool_calls": [{"function": {
+                        "name": "gobuster", "arguments": {
+                            "url": "http://192.168.10.9", "wordlist": "/missing/common.txt",
+                        },
+                    }}]}
+                if self.calls == 2:
+                    self.assert_tool_failure_visible(prompt)
+                    return {"content": "", "tool_calls": [{"function": {
+                        "name": "nikto", "arguments": {"target": "192.168.10.9"},
+                    }}]}
+                return {"content": "Gobuster lacked its wordlist; Nikto completed."}
+
+            @staticmethod
+            def assert_tool_failure_visible(prompt):
+                if '"execution_status": "failed"' not in prompt or "nonzero_exit" not in prompt:
+                    raise AssertionError("the agent did not receive the recoverable tool failure")
+
+        gobuster = RegisteredTool(
+            name="gobuster", binary_path="/usr/bin/gobuster",
+            argument_template=["{url}", "{wordlist}"], timeout_seconds=5,
+            idempotent=True, risk_level="recon", requires_approval=False,
+        )
+        nikto = RegisteredTool(
+            name="nikto", binary_path="/usr/bin/nikto",
+            argument_template=["{target}"], timeout_seconds=5,
+            idempotent=True, risk_level="recon", requires_approval=False,
+        )
+        calls = []
+
+        def run(argv, **_kwargs):
+            calls.append(argv[0])
+            if argv[0] == gobuster.binary_path:
+                return subprocess.CompletedProcess(argv, 1, "", "wordlist does not exist")
+            return subprocess.CompletedProcess(argv, 0, "nikto fixture result", "")
+
+        registry = {"gobuster": gobuster, "nikto": nikto}
+        executor = RegisteredToolExecutor(
+            registry, self.state, execution_enabled=True, runner=run,
+            target_scope=TargetScope(allowed_cidrs=["192.168.10.0/24"]),
+        )
+        dispatcher = LiveToolDispatcher(executor, registry)
+        model = SequentialModel()
+        logger = EventLogger(Path(self.tempdir.name) / "agent-events.sqlite3")
+        agent = create_role_agent(
+            "recon", model, logger=logger, allowed_tools=tuple(registry),
+            tool_registry=dispatcher.model_tool_registry(registry), tool_dispatcher=dispatcher,
+        )
+        with task_target_scope(TargetScope(allowed_cidrs=["192.168.10.0/24"])):
+            result = agent.run("Inspect 192.168.10.9", task_id="fallback-task")
+
+        self.assertEqual(calls, [gobuster.binary_path, nikto.binary_path], result)
+        self.assertEqual(model.calls, 3)
+        self.assertIn("Nikto completed", result["response"])
+        state_events = self.state.list_recent_task_state_events("fallback-task")
+        self.assertTrue(any(event["kind"] == "tool_execution_failed" for event in state_events))
+        self.assertTrue(any(
+            event["kind"] == "tool_execution" and event["detail"].get("tool") == "nikto"
+            for event in state_events
+        ), state_events)
 
     def test_parser_failure_has_its_own_audit_outcome(self):
         parsed_tool = self.tool.model_copy(update={"output_parser": "parse_nmap_xml"})

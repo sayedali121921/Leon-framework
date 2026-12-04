@@ -266,7 +266,10 @@ def create_app(
         recon.role_prompt += (
             " Live-task mode is enabled: inspect the stated target using one registered tool call at a time, "
             "read each result before choosing a next action, and stop for human approval when the tool requests it. "
-            "Never invent credentials, flags, or results. Do not broaden the stated scope."
+            "If a tool result reports execution_status=failed, treat it as a recoverable execution issue and not as "
+            "evidence; do not repeat the same invocation. Continue from successful prior results and try a different "
+            "compatible registered tool when one is available. Never invent credentials, flags, or results, and do "
+            "not broaden the stated scope."
         )
         app.state.live_tool_registry = live_registry
 
