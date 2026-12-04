@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import ctypes
 from dataclasses import dataclass
+from functools import lru_cache
 import json
 import os
 from pathlib import Path
@@ -27,6 +28,17 @@ class ResourceUsage:
     vram_used_gb: float | None
     vram_total_gb: float | None
     gpu_name: str | None = None
+
+
+@lru_cache(maxsize=1)
+def _detected_gpu_name() -> str | None:
+    """Return the GPU identity from hardware detection, independent of telemetry."""
+    try:
+        from framework.system_check import detect_gpu_hardware
+
+        return detect_gpu_hardware().name
+    except (ImportError, OSError):
+        return None
 
 
 def get_system_memory_gb() -> float:
@@ -170,6 +182,8 @@ def read_resource_usage() -> ResourceUsage:
             vram_used, vram_total = float(used) / 1024, float(total) / 1024
         except (OSError, ValueError, StopIteration, subprocess.SubprocessError):
             pass
+    if not gpu_name:
+        gpu_name = _detected_gpu_name()
     return ResourceUsage(
         round(ram_used, 1) if ram_used is not None else None,
         round(ram_total, 1) if ram_total is not None else None,
