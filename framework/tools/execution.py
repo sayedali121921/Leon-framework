@@ -16,10 +16,8 @@ if TYPE_CHECKING:
     from framework.orchestrator.task_state import TaskStateStore
 
 from .registry import RegisteredTool
+from .sandbox_runner import SandboxRunner
 from .scope import TargetScope, TargetScopeError, current_task_target_scope, load_target_scope
-
-if TYPE_CHECKING:
-    from .wsl_sandbox import WSLSandboxRunner
 
 
 class ToolExecutionError(RuntimeError):
@@ -43,7 +41,7 @@ class RegisteredToolExecutor:
         *,
         execution_enabled: bool = False,
         runner: Callable[..., subprocess.CompletedProcess[str]] | None = None,
-        sandbox_runner: WSLSandboxRunner | None = None,
+        sandbox_runner: SandboxRunner | None = None,
         target_scope: TargetScope | None = None,
         approval_gate: ApprovalGate | None = None,
     ) -> None:
@@ -135,7 +133,7 @@ class RegisteredToolExecutor:
                     arguments=arguments,
                     timeout_seconds=tool.timeout_seconds,
                     allowed_cidrs=target_scope.allowed_cidrs,
-                    **({"binary_path": tool.binary_path} if tool.execution_backend == "wsl" else {}),
+                    binary_path=tool.binary_path,
                     **({"distro": tool.execution_distro} if tool.execution_backend == "wsl" else {}),
                 )
             else:
