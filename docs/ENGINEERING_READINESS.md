@@ -37,7 +37,7 @@ The local profile pins the existing Qwen3 and WhiteRabbitNeo GGUF files by relat
 
 | Item | Status | Evidence / remaining work |
 |---|---|---|
-| Parallel independent recon | Present for independent agent analysis | The API can run explicitly selected agents concurrently; sequential pipelines remain ordered. No active network recon tool exists. |
+| Parallel independent recon | Present for independent agent analysis | The API can run explicitly selected agents concurrently; sequential pipelines remain ordered. Registered Nmap/Gobuster/Nikto tools are available only when live execution is explicitly enabled and scoped. |
 | Cache repeated lookup/tool output | Partial | Per-agent RAG queries and verified parser outputs are cached with bounded LRU stores; no live CVE lookup exists. |
 | Pre-warm resident models at startup | Present for resident router | FastAPI startup sends a short schema-constrained warm-up request with `keep_alive=-1`; specialist models remain on-demand. |
 | Completion time vs Cybench human baselines | Missing / operational | No Cybench task adapter or baseline dataset is included. |
@@ -113,13 +113,13 @@ The supported Windows CPython 3.12 command `python -m unittest discover -s tests
 - The new plan is a validated representation of the operator-selected agent, pipeline, or parallel route. It is not a new model planner, and it does not implement evidence-driven route changes or autonomous exploitation.
 - The WSL helper has a per-tool timeout, fail-closed egress policy, and process namespace, but it does not set CPU, address-space, process-count, or output-size quotas. Do not describe resource consumption as bounded beyond the existing time and input bounds.
 - No real target scan was run during this implementation pass. The integration test uses a mocked sandbox; its local file check is deterministic fixture verification, not CTF verification.
-- Hosted CI run [47125100818](https://github.com/sayedali121921/project-leon-framework/actions/runs/47125100818) passed all eight jobs on commit `a744b4236864101af0dd175bf6a50bace8713068`: Ubuntu and Windows on Python 3.11, 3.12, and 3.13, plus native and wheel jobs. The workflow runs for each pushed commit.
+- The latest recorded hosted CI run [47125930675](https://github.com/sayedali121921/project-leon-framework/actions/runs/47125930675) passed all eight jobs on `origin/main` commit `06ae2c55a4a2b8517ed69529484507320aff0865`: Ubuntu and Windows on Python 3.11, 3.12, and 3.13, plus native and wheel jobs. Local `main` is five commits ahead at `0441e79`; those local commits have no hosted result recorded here.
 
 ## Saved scan observation replay - 2026-12-03
 
 The saved API trace was replayed from its normalized Nmap result through the current `vuln_triage` and `report_writer` agents. The replay reused the current local CVE and structured-catalog snapshots, derived the query `Apache httpd` from open-service facts, and ran with tool execution disabled and a scripted model backend. Both stages returned successfully and each exact citation resolved to a record retrieved in that stage. The two prior port-open verification results were carried forward from the saved trace, not repeated.
 
-The replay audit is in `agent_workspace/handoff/rag_trace_replay_audit.sqlite`; its event hash chain verified. The structured replay artifact is `agent_workspace/handoff/rag_trace_replay_2026-12-03.json`. This confirms pipeline/RAG/citation wiring against current snapshots. It does not evaluate a live model, prove citation entailment or CVE applicability, retest the target, or demonstrate an accepted CTF investigation.
+The local replay audit's event hash chain verified. Its audit database and structured output are retained only in the ignored local evaluation workspace, not in this repository. This confirms pipeline/RAG/citation wiring against current snapshots. It does not evaluate a live model, prove citation entailment or CVE applicability, retest the target, or demonstrate an accepted CTF investigation.
 
 ## Fresh authorized scan retest - 2026-12-03
 

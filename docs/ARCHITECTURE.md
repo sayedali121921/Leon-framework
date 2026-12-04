@@ -9,7 +9,8 @@ GUI (pywebview) / TUI / CLI
             │
   Router → YAML agent registry → local model backend
             │            ├── scoped local RAG
-            │            └── tool dispatcher → bounded parser worker
+            │            ├── parser dispatcher → bounded parser worker
+            │            └── opt-in registered tools → target-scope checks → Kali WSL sandbox
             └── SQLite task state and audit events
 ```
 
@@ -18,21 +19,21 @@ GUI (pywebview) / TUI / CLI
 1. A client submits a task with a concrete target/scope label and an optional preset, agent, or pipeline.
 2. The router selects a configured agent using schema-constrained output and a confidence threshold. Low confidence escalates or requests review.
 3. The selected agent reads bounded task state, retrieves only its configured local collections, and receives schemas only for its granted tools.
-4. Tool calls are checked against the fixed registry and worker policy. Current tools parse supplied Nmap XML, logs, and PCAP files; they do not initiate network activity.
+4. Tool calls are checked against fixed agent grants and the tool registry. Parser tools analyze supplied Nmap XML, logs, and PCAP files. When live tools are explicitly enabled for the API and the task is outside Safe Mode, registered Nmap, Gobuster, Nikto, and approval-gated Hydra tools can run through the WSL sandbox; target CIDR scope is enforced before execution.
 5. The task result and routing, model, tool, approval, and verification events are persisted locally. Interrupted API tasks can be recovered from the task store.
 
 ## Agents and model residency
 
 `framework/config/agents.yaml` is the source of agent roles, model aliases, templates, fallback chains, RAG scope, and tool grants. `framework/config/local.yaml` pins each GGUF path and SHA256. The packaged runtime generates a llama-swap config with a persistent, non-swapping core group and a mutually swapping heavy group. The llama-server command sets the configured context and `-ngl 99`; actual offload still depends on a compatible GPU build and available VRAM.
 
-The `ctf_analyst` specializes in reasoning over supplied challenge material. It does not receive executable tools. Active lab execution requires additional fixed-purpose adapters and project work; the current system must not report that an action occurred unless its output is actually present and verified.
+The `ctf_analyst` specializes in reasoning over supplied challenge material. It does not receive executable tools. The opt-in registered-tool path is available to configured agents, but WSL readiness and resource quotas remain operational gaps. The system must not report that an action occurred unless its output is actually present and verified.
 
 ## Reliability and trust boundaries
 
 - SQLite state and audit history persist independently of model context.
 - Compaction, step/repetition limits, fallback chains, and confidence routing bound orchestration.
 - Tool output is fenced as untrusted data; command execution is restricted to a fixed worker argv policy.
-- Verification checks are code-level and specific to registered parser results.
+- Verification checks are code-level and specific to supported result types; they do not establish that a vulnerability is exploitable.
 - Approval gates pause tasks for a human decision where the caller requests a checkpoint.
 - Model hosts are validated as local. API access may be made available to a private SSH client, with API binding restrictions documented in the threat model.
 

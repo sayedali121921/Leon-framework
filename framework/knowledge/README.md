@@ -47,6 +47,8 @@ Run the 110-question source-reference probe with:
 
 This is explicitly a candidate-reference probe, not a gold relevance benchmark. The expected source material has not received the independent review required by `archive_audit/evaluation_guide.md`; precision and answer faithfulness are therefore not reported. Do not tune on these questions and treat the present measurements as proof of general retrieval quality.
 
+The default output path, `data/candidate_retrieval_probe.json`, contains an earlier checked-in baseline and is not the latest run. The latest recorded metrics are in [READINESS.md](READINESS.md). To preserve the baseline when rerunning the probe, pass `--output` with a new file path and review the result before replacing any checked-in report.
+
 The report keeps exact expected-reference matches separate from parent-document matches. Each expected source retains its archive `document_or_chunk_id` and now carries a `parent_document_id` crosswalk resolved against the pinned source catalogs. A parent match requires the expected repository, path and parent ID. This helps expose chunk-ID versus parent-ID differences without rewriting question labels. Parent matches remain diagnostic: they do not establish chunk relevance, evidence entailment, or answer quality.
 
 ## Verified state and limitations
