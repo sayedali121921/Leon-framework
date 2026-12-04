@@ -27,6 +27,13 @@ from framework.tools.scope import (
 )
 
 
+def _validate_live_tools_platform(platform_name: str) -> None:
+    if platform_name != "nt":
+        raise RuntimeError(
+            "registered live tools currently require Windows with the provisioned Kali WSL sandbox"
+        )
+
+
 class SlidingWindowRateLimiter:
     """In-memory request limiter for the single-process API deployment."""
 
@@ -227,6 +234,7 @@ def create_app(
     app.state.approval_gate = approval_gate
     app.state.live_tools_enabled = os.environ.get("CYBER_AGENT_ENABLE_LIVE_TOOLS") == "1"
     if app.state.live_tools_enabled:
+        _validate_live_tools_platform(os.name)
         if orchestrator.state is None:
             raise RuntimeError("live tools require a durable orchestrator task-state store")
         if not active_verification_scope.allowed_cidrs:
