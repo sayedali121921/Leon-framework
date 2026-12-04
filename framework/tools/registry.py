@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from pathlib import Path, PurePosixPath
 import shutil
 import subprocess
@@ -33,7 +33,7 @@ class PlatformInvocation(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
     backend: Literal["wsl"]
-    distro: str = Field(min_length=1, pattern=r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
+    distro: str | None = Field(default=None, min_length=1, pattern=r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
     binary_path: str = Field(min_length=1)
 
     @field_validator("binary_path")
@@ -131,6 +131,7 @@ def load_tool_registry(
     binary_resolver: Callable[[str], str | None] | None = None,
     platform: str | None = None,
     wsl_binary_resolver: Callable[[str, str], str | None] | None = None,
+    wsl_distro_resolver: Callable[[], Sequence[str]] | None = None,
 ) -> dict[str, RegisteredTool]:
     """Load every catalog entry, failing if any configured executable is missing."""
     discovery = discover_tool_registry(
@@ -138,6 +139,7 @@ def load_tool_registry(
         binary_resolver=binary_resolver,
         platform=platform,
         wsl_binary_resolver=wsl_binary_resolver,
+        wsl_distro_resolver=wsl_distro_resolver,
     )
     if discovery.unavailable:
         name, reason = next(iter(discovery.unavailable.items()))
@@ -151,6 +153,7 @@ def discover_tool_registry(
     binary_resolver: Callable[[str], str | None] | None = None,
     platform: str | None = None,
     wsl_binary_resolver: Callable[[str, str], str | None] | None = None,
+    wsl_distro_resolver: Callable[[], Sequence[str]] | None = None,
 ) -> ToolDiscoveryResult:
     """Resolve available tools without making one missing binary block the rest."""
     registry_path = Path(path)
@@ -172,8 +175,18 @@ def discover_tool_registry(
 
     resolver = binary_resolver or shutil.which
     selected_platform = platform or _current_platform_name()
+    distro_names: list[str] = []
+    if selected_platform == "windows":
+        try:
+            detected_distros = list((wsl_distro_resolver or list_wsl_distros)())
+            distro_names = list(dict.fromkeys(
+                (["kali-linux"] if "kali-linux" in detected_distros else []) + detected_distros
+            ))
+        except (OSError, subprocess.SubprocessError, ValueError):
+            distro_names = []
     resolved_tools: dict[str, RegisteredTool] = {}
     unavailable: dict[str, str] = {}
+    wsl_resolution_cache: dict[tuple[str, str], str | None] = {}
     for tool in document.tools:
         if tool.output_parser is not None and tool.output_parser not in OUTPUT_PARSERS:
             raise ToolRegistryError(
@@ -182,11 +195,25 @@ def discover_tool_registry(
         invocation = tool.platform_invocations.get(selected_platform)
         if invocation is not None:
             remote_resolver = wsl_binary_resolver or _resolve_wsl_binary
-            resolved = remote_resolver(invocation.distro, invocation.binary_path)
-            if resolved is None:
+            candidates = list(dict.fromkeys(
+                ([invocation.distro] if invocation.distro else []) + distro_names
+            ))
+            selected_distro = None
+            resolved = None
+            for candidate_distro in candidates:
+                cache_key = (candidate_distro, invocation.binary_path)
+                if cache_key not in wsl_resolution_cache:
+                    wsl_resolution_cache[cache_key] = remote_resolver(
+                        candidate_distro, invocation.binary_path,
+                    )
+                resolved = wsl_resolution_cache[cache_key]
+                if resolved is not None:
+                    selected_distro = candidate_distro
+                    break
+            if resolved is None or selected_distro is None:
                 unavailable[tool.name] = (
-                    f"requires WSL binary {invocation.binary_path!r} in distro "
-                    f"{invocation.distro!r}, but it was not found or executable"
+                    f"requires WSL binary {invocation.binary_path!r}, but it was not "
+                    "found in an installed WSL distribution"
                 )
                 continue
             if resolved != invocation.binary_path:
@@ -194,7 +221,7 @@ def discover_tool_registry(
             resolved_tools[tool.name] = tool.model_copy(update={
                 "binary_path": resolved,
                 "execution_backend": "wsl",
-                "execution_distro": invocation.distro,
+                "execution_distro": selected_distro,
             })
             continue
         configured_path = Path(tool.binary_path).expanduser()
@@ -237,3 +264,41 @@ def _resolve_wsl_binary(distro: str, binary_path: str) -> str | None:
     except (OSError, subprocess.SubprocessError):
         return None
     return binary_path if result.returncode == 0 else None
+
+
+def list_wsl_distros(
+    *,
+    wsl_executable: str = "wsl.exe",
+    process_runner: Callable[..., subprocess.CompletedProcess[bytes]] = subprocess.run,
+) -> list[str]:
+    """Return installed WSL distro names, handling WSL's UTF-16 console output."""
+    executable = shutil.which(wsl_executable)
+    if executable is None:
+        return []
+    try:
+        result = process_runner(
+            [executable, "--list", "--quiet"],
+            capture_output=True,
+            timeout=10,
+            check=False,
+            shell=False,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return []
+    if result.returncode != 0:
+        return []
+    raw = result.stdout or b""
+    if isinstance(raw, str):
+        output = raw
+    else:
+        encoding = "utf-16-le" if b"\x00" in raw else "utf-8-sig"
+        output = raw.decode(encoding, errors="replace")
+    names = []
+    for line in output.replace("\x00", "").splitlines():
+        name = line.strip().lstrip("* ").strip()
+        if name and name not in names and "\ufffd" not in name:
+            names.append(name)
+    if "kali-linux" in names:
+        names.remove("kali-linux")
+        names.insert(0, "kali-linux")
+    return names

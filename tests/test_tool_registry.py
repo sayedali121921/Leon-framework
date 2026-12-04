@@ -1,9 +1,13 @@
 import sys
+import subprocess
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
-from framework.tools.registry import ToolRegistryError, discover_tool_registry, load_tool_registry
+from framework.tools.registry import (
+    ToolRegistryError, discover_tool_registry, list_wsl_distros, load_tool_registry,
+)
 
 
 class ToolRegistryTests(unittest.TestCase):
@@ -87,6 +91,7 @@ class ToolRegistryTests(unittest.TestCase):
         tools = load_tool_registry(
             platform="windows",
             wsl_binary_resolver=lambda distro, path: path if distro == "kali-linux" else None,
+            wsl_distro_resolver=lambda: ["Ubuntu", "kali-linux"],
         )
 
         self.assertEqual(tools["nmap"].binary_path, "/usr/bin/nmap")
@@ -95,7 +100,40 @@ class ToolRegistryTests(unittest.TestCase):
 
     def test_rejects_missing_windows_wsl_binary(self):
         with self.assertRaisesRegex(ToolRegistryError, "WSL binary.*not found"):
-            load_tool_registry(platform="windows", wsl_binary_resolver=lambda _distro, _path: None)
+            load_tool_registry(
+                platform="windows",
+                wsl_binary_resolver=lambda _distro, _path: None,
+                wsl_distro_resolver=lambda: ["Ubuntu"],
+            )
+
+    def test_windows_discovery_falls_back_to_an_installed_wsl_distribution(self):
+        checked = []
+
+        def resolve(distro, binary_path):
+            checked.append((distro, binary_path))
+            return binary_path if distro == "Ubuntu" else None
+
+        result = discover_tool_registry(
+            platform="windows",
+            wsl_distro_resolver=lambda: ["Ubuntu"],
+            wsl_binary_resolver=resolve,
+        )
+
+        self.assertEqual(result.available["nmap"].execution_distro, "Ubuntu")
+        self.assertEqual(result.available["nmap"].execution_backend, "wsl")
+        self.assertFalse(result.unavailable)
+        self.assertTrue(all(distro == "Ubuntu" for distro, _ in checked))
+
+    def test_lists_wsl_distros_from_utf16_output_and_prefers_kali(self):
+        process_runner = lambda *_args, **_kwargs: subprocess.CompletedProcess(
+            [], 0, "Ubuntu\r\nkali-linux\r\nDebian\r\n".encode("utf-16-le"), b"",
+        )
+        with patch(
+            "framework.tools.registry.shutil.which", return_value="wsl.exe",
+        ):
+            distros = list_wsl_distros(process_runner=process_runner)
+
+        self.assertEqual(distros, ["kali-linux", "Ubuntu", "Debian"])
 
 
 if __name__ == "__main__":

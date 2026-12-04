@@ -4,7 +4,6 @@ tools:
     platform_invocations:
       windows:
         backend: wsl
-        distro: kali-linux
         binary_path: /usr/bin/nmap
     argument_template: ["-sT", "-Pn", "-n", "-sV", "-oX", "-", "-p", "22,80,443,8080,31337", "{target}"]
     timeout_seconds: 300
@@ -17,7 +16,6 @@ tools:
     platform_invocations:
       windows:
         backend: wsl
-        distro: kali-linux
         binary_path: /usr/bin/gobuster
     argument_template: ["dir", "-u", "{url}", "-w", "{wordlist}"]
     timeout_seconds: 300
@@ -30,7 +28,6 @@ tools:
     platform_invocations:
       windows:
         backend: wsl
-        distro: kali-linux
         binary_path: /usr/bin/nikto
     argument_template: ["-host", "{target}"]
     timeout_seconds: 600
@@ -43,7 +40,6 @@ tools:
     platform_invocations:
       windows:
         backend: wsl
-        distro: kali-linux
         binary_path: /usr/bin/hydra
     argument_template: ["-L", "{userlist}", "-P", "{passlist}", "{target}", "{service}"]
     timeout_seconds: 300
@@ -56,7 +52,6 @@ tools:
     platform_invocations:
       windows:
         backend: wsl
-        distro: kali-linux
         binary_path: /usr/bin/hydra
     argument_template: ["-L", "{userlist}", "-P", "{passlist}", "-s", "80", "-t", "1", "-f", "{target}", "http-post-form", "/wp-login.php:log=^USER^&pwd=^PASS^&wp-submit=Log+In&redirect_to=%2Fwp-admin%2F&testcookie=1:F=ERROR"]
     timeout_seconds: 30
