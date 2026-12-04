@@ -7,6 +7,7 @@ from pathlib import Path, PurePosixPath
 import shutil
 import subprocess
 import sys
+from dataclasses import dataclass
 from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator, model_validator
@@ -16,6 +17,14 @@ from .parsers import parse_nmap_xml
 
 class ToolRegistryError(ValueError):
     """Raised when the configured tool registry cannot be used safely."""
+
+
+@dataclass(frozen=True)
+class ToolDiscoveryResult:
+    """Available reviewed tools and per-tool reasons for unavailable entries."""
+
+    available: dict[str, "RegisteredTool"]
+    unavailable: dict[str, str]
 
 
 class PlatformInvocation(BaseModel):
@@ -123,7 +132,27 @@ def load_tool_registry(
     platform: str | None = None,
     wsl_binary_resolver: Callable[[str, str], str | None] | None = None,
 ) -> dict[str, RegisteredTool]:
-    """Load, validate, and resolve every registered binary before the runner starts."""
+    """Load every catalog entry, failing if any configured executable is missing."""
+    discovery = discover_tool_registry(
+        path,
+        binary_resolver=binary_resolver,
+        platform=platform,
+        wsl_binary_resolver=wsl_binary_resolver,
+    )
+    if discovery.unavailable:
+        name, reason = next(iter(discovery.unavailable.items()))
+        raise ToolRegistryError(f"tool {name!r} {reason}")
+    return discovery.available
+
+
+def discover_tool_registry(
+    path: str | Path = DEFAULT_TOOL_REGISTRY_PATH,
+    *,
+    binary_resolver: Callable[[str], str | None] | None = None,
+    platform: str | None = None,
+    wsl_binary_resolver: Callable[[str, str], str | None] | None = None,
+) -> ToolDiscoveryResult:
+    """Resolve available tools without making one missing binary block the rest."""
     registry_path = Path(path)
     try:
         import yaml
@@ -144,6 +173,7 @@ def load_tool_registry(
     resolver = binary_resolver or shutil.which
     selected_platform = platform or _current_platform_name()
     resolved_tools: dict[str, RegisteredTool] = {}
+    unavailable: dict[str, str] = {}
     for tool in document.tools:
         if tool.output_parser is not None and tool.output_parser not in OUTPUT_PARSERS:
             raise ToolRegistryError(
@@ -154,10 +184,11 @@ def load_tool_registry(
             remote_resolver = wsl_binary_resolver or _resolve_wsl_binary
             resolved = remote_resolver(invocation.distro, invocation.binary_path)
             if resolved is None:
-                raise ToolRegistryError(
-                    f"tool {tool.name!r} requires WSL binary {invocation.binary_path!r} "
-                    f"in distro {invocation.distro!r}, but it was not found or executable"
+                unavailable[tool.name] = (
+                    f"requires WSL binary {invocation.binary_path!r} in distro "
+                    f"{invocation.distro!r}, but it was not found or executable"
                 )
+                continue
             if resolved != invocation.binary_path:
                 raise ToolRegistryError("WSL binary resolver returned a path different from the configured path")
             resolved_tools[tool.name] = tool.model_copy(update={
@@ -172,11 +203,12 @@ def load_tool_registry(
         else:
             resolved = resolver(tool.binary_path)
         if resolved is None or not Path(resolved).is_file():
-            raise ToolRegistryError(
-                f"tool {tool.name!r} requires binary {tool.binary_path!r}, but it was not found on this system"
+            unavailable[tool.name] = (
+                f"requires binary {tool.binary_path!r}, but it was not found on this system"
             )
+            continue
         resolved_tools[tool.name] = tool.model_copy(update={"binary_path": str(Path(resolved).resolve())})
-    return resolved_tools
+    return ToolDiscoveryResult(resolved_tools, unavailable)
 
 
 def _current_platform_name() -> str:

@@ -3,7 +3,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from framework.tools.registry import ToolRegistryError, load_tool_registry
+from framework.tools.registry import ToolRegistryError, discover_tool_registry, load_tool_registry
 
 
 class ToolRegistryTests(unittest.TestCase):
@@ -72,6 +72,16 @@ class ToolRegistryTests(unittest.TestCase):
     def test_rejects_an_unavailable_binary_with_a_clear_error(self):
         with self.assertRaisesRegex(ToolRegistryError, "nmap.*not found"):
             load_tool_registry(platform="linux", binary_resolver=lambda _name: None)
+
+    def test_discovery_keeps_available_tools_and_reports_each_missing_binary(self):
+        def resolve(binary_name):
+            return sys.executable if binary_name == "nmap" else None
+
+        result = discover_tool_registry(platform="linux", binary_resolver=resolve)
+
+        self.assertEqual(set(result.available), {"nmap"})
+        self.assertEqual(set(result.unavailable), {"gobuster", "nikto", "hydra", "hydra_wp_login"})
+        self.assertIn("not found", result.unavailable["gobuster"])
 
     def test_selects_and_validates_windows_wsl_invocation(self):
         tools = load_tool_registry(
