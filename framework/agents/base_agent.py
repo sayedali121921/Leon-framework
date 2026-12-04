@@ -47,6 +47,8 @@ ROLE_PROMPTS: dict[str, str] = {
     "vuln_triage": (
         "You are a vulnerability analyst for authorized labs and CTFs. Rank observed findings "
         "by evidence, severity, and likely exposure. Distinguish hypotheses from verified results. "
+        "If the task supplies no observed finding, CVE, product/version, or scan evidence, do not "
+        "infer a vulnerability from general knowledge; state that triage cannot proceed without evidence. "
         "For catalog membership such as CISA KEV, require a retrieved catalog record whose primary "
         "identifier exactly matches the CVE. A CVE mentioned only as a cross-reference does not prove "
         "catalog membership; say it is not confirmed when no matching record was retrieved."
@@ -114,6 +116,16 @@ MAX_PROMPT_CHARS = 18_000
 MAX_RAG_CACHE_ENTRIES = 128
 MAX_TOOL_ROUNDS = 4
 RAG_TRUNCATION_MARKER = "\n[Retrieved chunk truncated.]"
+VULN_TRIAGE_EVIDENCE_MARKERS = re.compile(
+    r"(?im)^\s*(?:provided\s+)?(?:evidence|findings?|scan\s+(?:results?|output)|"
+    r"observed\s+(?:finding|service|version))\s*[:=]\s*\S"
+)
+VULN_TRIAGE_IDENTIFIERS = re.compile(
+    r"\b(?:CVE-\d{4}-\d{4,8}|CWE-\d{1,5}|GHSA-[0-9A-Z]{4}-[0-9A-Z]{4}-[0-9A-Z]{4})\b",
+    re.IGNORECASE,
+)
+NMAP_OPEN_SERVICE = re.compile(r"(?im)^\s*\d{1,5}/(?:tcp|udp)\s+open\b")
+HTTP_RESPONSE_EVIDENCE = re.compile(r"(?im)^\s*(?:HTTP/\d(?:\.\d)?\s+\d{3}|(?:server|x-powered-by):\s*\S)")
 
 
 def count_rag_tokens(text: str) -> int:
@@ -132,6 +144,16 @@ def truncate_rag_chunk(text: str, max_tokens: int) -> str:
     prefix = text[:spans[keep - 1].end()].rstrip() if keep else ""
     truncated = prefix + (RAG_TRUNCATION_MARKER if marker_tokens <= max_tokens else "")
     return truncated
+
+
+def has_vulnerability_triage_evidence(text: str) -> bool:
+    """Require a concrete finding or observation before retrieving vulnerability records."""
+    return any(pattern.search(text) for pattern in (
+        VULN_TRIAGE_IDENTIFIERS,
+        VULN_TRIAGE_EVIDENCE_MARKERS,
+        NMAP_OPEN_SERVICE,
+        HTTP_RESPONSE_EVIDENCE,
+    ))
 
 
 def wrap_tool_output(name: str, result: dict[str, Any]) -> str:
@@ -195,19 +217,36 @@ class RoleAgent:
         if not set(selected_tools).issubset(self.allowed_tools):
             raise ValueError("selected tools must be granted to this agent in configuration")
         defer_retrieval = self.name == "recon" and "nmap" in selected_tools and not retrieval_query
+        defer_vulnerability_retrieval = (
+            self.name == "vuln_triage"
+            and not (retrieval_query and retrieval_query.strip())
+            and not has_vulnerability_triage_evidence(task)
+        )
         active_retrieval_query = retrieval_query if retrieval_query and retrieval_query.strip() else task
         retrieval_query_source = (
             "prior_tool_evidence" if retrieval_query and retrieval_query.strip()
             else "deferred_until_scan_evidence" if defer_retrieval
+            else "deferred_until_vulnerability_evidence" if defer_vulnerability_retrieval
             else "task" if self.rag else "not_configured"
         )
         retrieval_query_digest = (
             hashlib.sha256(active_retrieval_query.encode("utf-8")).hexdigest()
-            if self.rag and not defer_retrieval else None
+            if self.rag and not defer_retrieval and not defer_vulnerability_retrieval else None
         )
         model_name = str(getattr(self.model, "model_name", type(self.model).__name__))
         seen_tool_calls: set[str] = set()
         try:
+            if defer_vulnerability_retrieval:
+                result = self._build_agent_result(
+                    response=(
+                        "Insufficient evidence for vulnerability triage. Supply an observed finding, "
+                        "a CVE or product/version, or scan output before assessing exposure."
+                    ),
+                    status="ok", started=started, failure_class="insufficient_evidence",
+                    model_name=model_name, retrieval_query_source=retrieval_query_source,
+                )
+                result["review_required"] = True
+                return result
             if self.rag and not defer_retrieval:
                 snapshot_info = getattr(self.rag, "snapshot_info", None)
                 rag_snapshot = snapshot_info() if callable(snapshot_info) else None

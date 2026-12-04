@@ -35,6 +35,49 @@ class AgentCitationTests(unittest.TestCase):
         self.assertTrue(missing["review_required"])
         self.assertTrue(invalid["review_required"])
 
+    def test_vulnerability_triage_defers_retrieval_without_concrete_evidence(self) -> None:
+        class CaptureRAG(InMemoryRAG):
+            def __init__(self):
+                super().__init__(["unrelated CVE archive record"])
+                self.queries = []
+
+            def query(self, text, k=5):
+                self.queries.append(text)
+                return super().query(text, k)
+
+        rag = CaptureRAG()
+        agent = RoleAgent("vuln_triage", "Triage verified findings only.", FixedBackend("unused"), rag=rag)
+
+        result = agent.run(
+            "Target/scope: 192.0.2.11/32\nTask: No target, scan results, logs, or findings were supplied. "
+            "Explain what evidence would be needed; do not contact any system."
+        )
+
+        self.assertEqual(result["status"], "ok")
+        self.assertEqual(result["failure_class"], "insufficient_evidence")
+        self.assertTrue(result["review_required"])
+        self.assertEqual(result["retrieval_query_source"], "deferred_until_vulnerability_evidence")
+        self.assertEqual(rag.queries, [])
+        self.assertIn("Insufficient evidence", result["response"])
+
+    def test_vulnerability_triage_retrieves_for_an_explicit_cve(self) -> None:
+        class CaptureRAG(InMemoryRAG):
+            def __init__(self):
+                super().__init__(["CVE record with concrete patch guidance"])
+                self.queries = []
+
+            def query(self, text, k=5):
+                self.queries.append(text)
+                return super().query(text, k)
+
+        rag = CaptureRAG()
+        agent = RoleAgent("vuln_triage", "Triage verified findings only.", FixedBackend("No exposure claim."), rag=rag)
+
+        result = agent.run("Triage CVE-2025-49704 using the local catalog.")
+
+        self.assertEqual(result["retrieval_query_source"], "task")
+        self.assertEqual(rag.queries, ["Triage CVE-2025-49704 using the local catalog."])
+
 
 if __name__ == "__main__":
     unittest.main()
