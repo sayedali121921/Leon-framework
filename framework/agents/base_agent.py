@@ -406,7 +406,7 @@ class RoleAgent:
             prompt += "\n\nAvailable tools and exact argument schemas:\n" + json.dumps(
                 definitions, ensure_ascii=False, sort_keys=True,
             )
-        call_options: dict[str, Any] = {"options": {"temperature": 0}}
+        call_options: dict[str, Any] = {"options": {"temperature": 0, "num_predict": 2048}}
         if getattr(self.model, "supports_grammar", False):
             call_options.update({"grammar_name": self.name, "grammar_file": self.grammar_file})
         result = self.model.generate_structured(prompt, system, schema, **call_options)

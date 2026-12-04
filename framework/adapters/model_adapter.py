@@ -36,6 +36,9 @@ class LlamaServerBackend(ModelBackend):
     """Client for llama-server's OpenAI-compatible chat completions API."""
 
     supports_grammar = True
+    DEFAULT_MAX_OUTPUT_TOKENS = 1024
+    MAX_OUTPUT_TOKENS = 4096
+    MAX_RECOVERY_ATTEMPTS = 2
 
     def __init__(self, base_url: str, model_name: str, grammar_dir: str = "data/grammars",
                  timeout: float = 120.0, num_ctx: int = 8192,
@@ -93,11 +96,13 @@ class LlamaServerBackend(ModelBackend):
                  _recovery_attempt: int = 0) -> dict[str, Any]:
         self._verify_model_pin()
         generation = options or {}
+        max_output_tokens = min(self.MAX_OUTPUT_TOKENS, max(self.DEFAULT_MAX_OUTPUT_TOKENS, self.num_ctx // 2))
+        requested_output_tokens = int(generation.get("num_predict", self.DEFAULT_MAX_OUTPUT_TOKENS))
         payload: dict[str, Any] = {
             "model": self.model_name,
             "messages": ([{"role": "system", "content": system}] if system else []) + [{"role": "user", "content": prompt}],
             "temperature": generation.get("temperature", 0),
-            "max_tokens": int(generation.get("num_predict", 1024)),
+            "max_tokens": min(requested_output_tokens, max_output_tokens),
         }
         if tools:
             payload["tools"] = tools
@@ -119,19 +124,19 @@ class LlamaServerBackend(ModelBackend):
             raise ModelBackendError("llama-server returned no chat message content")
         finish_reason = choices[0].get("finish_reason")
         content = message["content"]
-        max_tokens = int(generation.get("num_predict", 1024))
+        max_tokens = payload["max_tokens"]
         needs_recovery = not content.strip() or finish_reason == "length"
-        if needs_recovery and _recovery_attempt == 0 and max_tokens < 2048:
-            # A reasoning model can consume its whole visible-output allowance
-            # before answering. Retry once with a bounded larger allowance;
-            # unresolved failures still reach the caller as explicit errors.
+        if needs_recovery and _recovery_attempt < self.MAX_RECOVERY_ATTEMPTS and max_tokens < max_output_tokens:
+            # A reasoning model can consume its whole generation allowance
+            # before completing the structured answer. Retry with a bounded,
+            # context-aware increase; unresolved truncation remains an error.
             retry_options = dict(generation)
-            retry_options["num_predict"] = min(max_tokens * 2, 2048)
+            retry_options["num_predict"] = min(max_tokens * 2, max_output_tokens)
             retried = self._request(
                 prompt, system, tools=tools, schema=schema, options=retry_options,
-                _recovery_attempt=1,
+                _recovery_attempt=_recovery_attempt + 1,
             )
-            retried["recovery_attempts"] = 1
+            retried["recovery_attempts"] = _recovery_attempt + 1
             return retried
         if not content.strip():
             # Reasoning models can spend a small generation budget entirely in
@@ -139,7 +144,7 @@ class LlamaServerBackend(ModelBackend):
             # empty assistant answer or expose the private channel as fallback.
             raise ModelBackendError("llama-server returned an empty visible assistant message")
         if finish_reason == "length":
-            raise ModelBackendError("llama-server response remained truncated after the bounded output-budget retry")
+            raise ModelBackendError("llama-server response remained truncated after bounded output-budget retries")
         normalized = dict(message)
         normalized["finish_reason"] = finish_reason
         normalized["recovery_attempts"] = _recovery_attempt
