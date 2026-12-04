@@ -9,6 +9,24 @@ from framework.orchestrator import EventLogger
 
 
 class AgentTests(unittest.TestCase):
+    def test_incomplete_model_answer_is_an_error_not_a_success(self) -> None:
+        partial = "The following evidence is required:"
+        agent = create_role_agent("general", StaticBackend(partial))
+
+        result = agent.run("Review the supplied evidence.")
+
+        self.assertEqual(result["status"], "error")
+        self.assertEqual(result["failure_class"], "incomplete_response")
+        self.assertEqual(result["response"], partial)
+        self.assertIn("unfinished", result["error"])
+
+    def test_complete_answer_can_include_colons(self) -> None:
+        agent = create_role_agent("general", StaticBackend("Status: no evidence was supplied."))
+
+        result = agent.run("Review the supplied evidence.")
+
+        self.assertEqual(result["status"], "ok")
+
     def test_flags_unsupported_action_claims_and_target_scope_drift(self) -> None:
         agent = create_role_agent(
             "general",

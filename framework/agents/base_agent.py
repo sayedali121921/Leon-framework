@@ -15,7 +15,7 @@ from typing import TYPE_CHECKING, Any, Protocol
 
 from framework.adapters.model_adapter import ModelBackend, ModelBackendError
 from framework.prompts import render_prompt
-from framework.agents.response_checks import inspect_response_semantics
+from framework.agents.response_checks import inspect_response_semantics, is_obviously_incomplete_response
 from framework.knowledge.archive_adapter import validate_source_citations
 from framework.tools.dispatcher import ToolAccessDenied
 
@@ -289,6 +289,15 @@ class RoleAgent:
                 response = str(response)
             response = re.sub(r"<think>.*?</think>", "", response, flags=re.IGNORECASE | re.DOTALL)
             response = re.sub(r"<think>.*$", "", response, flags=re.IGNORECASE | re.DOTALL).strip()
+            if is_obviously_incomplete_response(response):
+                return self._build_agent_result(
+                    response=response, status="error", started=started, task_id=task_id,
+                    error="model response ended with an unfinished clause or code block",
+                    failure_class="incomplete_response", rag_snapshot=rag_snapshot,
+                    prompt_digest=prompt_digest, model_name=model_name,
+                    retrieval_query_source=retrieval_query_source,
+                    retrieval_query_sha256=retrieval_query_digest,
+                )
             semantic_findings = inspect_response_semantics(task, response)
             citation_validation = validate_source_citations(response, retrieved_documents) if retrieved_documents else None
             result = self._build_agent_result(
