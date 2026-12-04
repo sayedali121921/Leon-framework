@@ -122,6 +122,18 @@ class RetrievalQueryTests(unittest.TestCase):
         self.assertEqual(result["retrieval_query_source"], "deferred_until_scan_evidence")
         self.assertNotIn("citation_validation", result)
 
+    def test_safe_recon_without_scan_output_does_not_retrieve_general_records(self) -> None:
+        rag = CaptureRAG()
+        agent = RoleAgent("recon", "Interpret supplied scan results.", StaticBackend("No scan data was supplied."), rag=rag)
+
+        result = agent.run(
+            "Target/scope: 192.0.2.11/32\nTask: No scan results or service observations were supplied."
+        )
+
+        self.assertEqual(result["status"], "ok")
+        self.assertEqual(result["retrieval_query_source"], "deferred_until_scan_evidence")
+        self.assertEqual(rag.queries, [])
+
     def test_scan_fact_query_resolves_exact_citation_from_retrieved_record(self) -> None:
         citation = "[archive-source:ApacheDocs:apache/httpd.md#apache-httpd-24@0123456789abcdef0123456789abcdef01234567]"
         rag = FixtureEvidenceRAG(f"Source citation: {citation}\nEvidence: Apache HTTP Server reference.")

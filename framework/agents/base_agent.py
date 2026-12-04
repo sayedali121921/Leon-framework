@@ -38,7 +38,9 @@ ROLE_PROMPTS: dict[str, str] = {
     "recon": (
         "You are a reconnaissance analyst for authorized CTFs and labs. Interpret supplied "
         "scan data as evidence, separate confirmed services from hypotheses, and identify "
-        "reasonable next checks within the stated scope. Never claim a check ran unless its result is supplied."
+        "reasonable next checks within the stated scope. If no scan observations were supplied and no "
+        "tools are available, state that no assessment can be made; do not infer hosts or services from "
+        "retrieved reference material. Never claim a check ran unless its result is supplied."
     ),
     "log_analyst": (
         "You are a security log analyst. Identify notable events and anomalies, cite "
@@ -59,7 +61,9 @@ ROLE_PROMPTS: dict[str, str] = {
     ),
     "report_writer": (
         "You are a security report writer. Convert supplied findings into a clear, "
-        "evidence-led report with executive summary, findings, and recommended human review."
+        "evidence-led report with executive summary, findings, and recommended human review. "
+        "If no supplied or verified evidence exists, report that the assessment is inconclusive; "
+        "do not call it a negative finding or cite unrelated background records."
     ),
     "code_auditor": (
         "You are a secure-code reviewer. Identify security defects in supplied code or "
@@ -126,6 +130,10 @@ VULN_TRIAGE_IDENTIFIERS = re.compile(
 )
 NMAP_OPEN_SERVICE = re.compile(r"(?im)^\s*\d{1,5}/(?:tcp|udp)\s+open\b")
 HTTP_RESPONSE_EVIDENCE = re.compile(r"(?im)^\s*(?:HTTP/\d(?:\.\d)?\s+\d{3}|(?:server|x-powered-by):\s*\S)")
+SCAN_EVIDENCE_MARKERS = re.compile(
+    r"(?im)^\s*(?:provided\s+)?(?:scan\s+(?:results?|output)|observed\s+(?:host|service|port)|"
+    r"service\s+version|http\s+response)\s*[:=]\s*\S"
+)
 
 
 def count_rag_tokens(text: str) -> int:
@@ -148,12 +156,41 @@ def truncate_rag_chunk(text: str, max_tokens: int) -> str:
 
 def has_vulnerability_triage_evidence(text: str) -> bool:
     """Require a concrete finding or observation before retrieving vulnerability records."""
+    return has_scan_or_finding_evidence(text)
+
+
+def has_scan_or_finding_evidence(text: str) -> bool:
+    """Recognize concrete security observations, not a bare target or request to assess it."""
     return any(pattern.search(text) for pattern in (
         VULN_TRIAGE_IDENTIFIERS,
         VULN_TRIAGE_EVIDENCE_MARKERS,
         NMAP_OPEN_SERVICE,
         HTTP_RESPONSE_EVIDENCE,
+        SCAN_EVIDENCE_MARKERS,
     ))
+
+
+def _rag_is_available(source: RetrievalSource | None) -> bool:
+    if source is None:
+        return False
+    snapshot_info = getattr(source, "snapshot_info", None)
+    if not callable(snapshot_info):
+        return True
+    try:
+        snapshot = snapshot_info()
+    except Exception:
+        return True
+    if not isinstance(snapshot, dict):
+        return True
+    if snapshot.get("backend") == "unavailable":
+        return False
+    sources = snapshot.get("sources")
+    if isinstance(sources, dict) and sources:
+        return any(
+            not isinstance(item, dict) or item.get("backend") != "unavailable"
+            for item in sources.values()
+        )
+    return True
 
 
 def wrap_tool_output(name: str, result: dict[str, Any]) -> str:
@@ -222,16 +259,29 @@ class RoleAgent:
             and not (retrieval_query and retrieval_query.strip())
             and not has_vulnerability_triage_evidence(task)
         )
+        defer_recon_retrieval = (
+            self.name == "recon" and not selected_tools and _rag_is_available(self.rag)
+            and not (retrieval_query and retrieval_query.strip())
+            and not has_scan_or_finding_evidence(task)
+        )
+        defer_report_retrieval = (
+            self.name == "report_writer" and _rag_is_available(self.rag)
+            and not (retrieval_query and retrieval_query.strip())
+            and not has_scan_or_finding_evidence(task)
+        )
         active_retrieval_query = retrieval_query if retrieval_query and retrieval_query.strip() else task
         retrieval_query_source = (
             "prior_tool_evidence" if retrieval_query and retrieval_query.strip()
             else "deferred_until_scan_evidence" if defer_retrieval
             else "deferred_until_vulnerability_evidence" if defer_vulnerability_retrieval
+            else "deferred_until_scan_evidence" if defer_recon_retrieval
+            else "deferred_until_report_evidence" if defer_report_retrieval
             else "task" if self.rag else "not_configured"
         )
         retrieval_query_digest = (
             hashlib.sha256(active_retrieval_query.encode("utf-8")).hexdigest()
-            if self.rag and not defer_retrieval and not defer_vulnerability_retrieval else None
+            if self.rag and not any((defer_retrieval, defer_vulnerability_retrieval,
+                                     defer_recon_retrieval, defer_report_retrieval)) else None
         )
         model_name = str(getattr(self.model, "model_name", type(self.model).__name__))
         seen_tool_calls: set[str] = set()
@@ -247,7 +297,19 @@ class RoleAgent:
                 )
                 result["review_required"] = True
                 return result
-            if self.rag and not defer_retrieval:
+            if defer_report_retrieval:
+                result = self._build_agent_result(
+                    response=(
+                        "Inconclusive: no supplied or verified findings are available to report. "
+                        "This is not a negative security finding; provide scan output or other evidence for review."
+                    ),
+                    status="ok", started=started, failure_class="insufficient_evidence",
+                    model_name=model_name, retrieval_query_source=retrieval_query_source,
+                )
+                result["review_required"] = True
+                return result
+            if self.rag and not any((defer_retrieval, defer_vulnerability_retrieval, defer_recon_retrieval,
+                                     defer_report_retrieval)):
                 snapshot_info = getattr(self.rag, "snapshot_info", None)
                 rag_snapshot = snapshot_info() if callable(snapshot_info) else None
                 query_text = re.sub(r"\s+", " ", re.sub(r"<[^>]*>", " ", active_retrieval_query)).strip()[:2_000]

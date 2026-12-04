@@ -193,11 +193,11 @@ class ApiInterfaceTests(unittest.TestCase):
             orchestrator.register_agent(create_role_agent(
                 "general", StaticBackend("An uncited assertion."), rag=InMemoryRAG([source]),
             ))
-            orchestrator.register_agent(create_role_agent("report_writer", StaticBackend("Summary prepared.")))
+            orchestrator.register_agent(create_role_agent("planner", StaticBackend("Summary prepared.")))
             store = TaskStore(root / "tasks.db")
             app = create_app(
                 orchestrator, store, expected_token="test-token",
-                pipelines={"review": ["general", "report_writer"]},
+                pipelines={"review": ["general", "planner"]},
             )
             headers = {"X-Token": "test-token"}
 
