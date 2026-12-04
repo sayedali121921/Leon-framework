@@ -28,6 +28,26 @@ class StructuredJSONLRAGTests(unittest.TestCase):
             self.assertIn("[archive-source:cvelistV5", results[0])
             self.assertEqual(rag.snapshot_info()["record_count"], 2)
 
+    def test_exact_identifier_does_not_get_padded_with_unrelated_keyword_hits(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            exact = {
+                "id": "cve-record",
+                "document": "Source citation: [archive-source:cvelistV5:cves/2025/CVE-2025-49704.json#record@0123456789abcdef0123456789abcdef01234567]\nCVE-2025-49704 SharePoint code injection.",
+                "metadata": {"source_document_id": "cve-CVE-2025-49704", "cve_ids": ["CVE-2025-49704"]},
+            }
+            unrelated = [
+                {"id": "other-cve", "document": "CVE-2024-9465 local catalog evidence for Expedition.", "metadata": {"source_document_id": "CVE-2024-9465"}},
+                {"id": "template", "document": "Spring Boot catalog evidence and template details.", "metadata": {"source_record_id": "spring-boot-template"}},
+            ]
+            rag = StructuredJSONLRAG(self._write_records(Path(directory), [*unrelated, exact]))
+
+            results = rag.query(
+                "Summarize the local catalog evidence for CVE-2025-49704 and separate facts from applicability.",
+                k=5,
+            )
+
+            self.assertEqual(results, [exact["document"]])
+
     def test_natural_language_terms_use_bm25_instead_of_metadata_insertion_order(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             path = self._write_records(Path(directory), [

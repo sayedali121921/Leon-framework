@@ -318,6 +318,7 @@ class StructuredJSONLRAG(RAGSource):
     """
 
     _TERMS = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.:/-]{1,}")
+    _IDENTIFIERS = re.compile(r"\b(?:CVE-\d{4}-\d{4,8}|(?:T|M|DET)\d{3,4}(?:\.\d{3})?)\b", re.IGNORECASE)
     # Only stable identifiers and paths use insertion-order exact lookup. Natural
     # language fields belong to FTS so their relevance is ranked by BM25.
     _EXACT_FIELDS = (
@@ -364,10 +365,18 @@ class StructuredJSONLRAG(RAGSource):
                     value = metadata.get(field)
                     if value is None:
                         continue
-                    for item in re.split(r"[,;\s]+", str(value)):
-                        normalized = item.strip().casefold()
-                        if len(normalized) >= 3:
-                            self._exact.setdefault(normalized, []).append(record_id)
+                    values = value if isinstance(value, (list, tuple, set)) else (value,)
+                    for raw_item in values:
+                        item_text = str(raw_item)
+                        exact_values = [item_text, *self._IDENTIFIERS.findall(item_text)]
+                        for item in exact_values:
+                            normalized = item.strip().casefold()
+                            if len(normalized) >= 3:
+                                self._exact.setdefault(normalized, []).append(record_id)
+                        for item in re.split(r"[,;\s]+", item_text):
+                            normalized = item.strip().casefold()
+                            if len(normalized) >= 3:
+                                self._exact.setdefault(normalized, []).append(record_id)
         self._db.commit()
         self._version = digest.hexdigest()
         self._documents_by_id = {
@@ -380,8 +389,9 @@ class StructuredJSONLRAG(RAGSource):
         if k < 1:
             raise ValueError("k must be positive")
         terms = list(dict.fromkeys(term.casefold() for term in self._TERMS.findall(text)))
+        identifiers = {item.casefold() for item in self._IDENTIFIERS.findall(text)}
         exact_ids: list[str] = []
-        for term in terms:
+        for term in dict.fromkeys((*terms, *identifiers)):
             exact_ids.extend(self._exact.get(term, ()))
         selected: list[str] = []
         seen: set[str] = set()
@@ -391,6 +401,11 @@ class StructuredJSONLRAG(RAGSource):
                 selected.append(self._documents_by_id[record_id])
                 if len(selected) >= k:
                     return selected
+        # Once a stable identifier resolves, adding broad FTS matches can fill
+        # the remaining slots with unrelated records that merely share common
+        # words from the surrounding question (for example, "catalog evidence").
+        if identifiers and selected:
+            return selected
         if not terms:
             return selected
         match = " OR ".join('"' + term.replace('"', '""') + '"' for term in terms[:24])
