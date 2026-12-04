@@ -1,4 +1,3 @@
 # Add only the CIDR ranges assigned to the active, authorized lab.
 # An empty list disables registered tools that address a network target.
-allowed_cidrs:
-  - "192.168.56.100/32"
+allowed_cidrs: []
