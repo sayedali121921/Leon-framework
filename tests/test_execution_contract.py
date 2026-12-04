@@ -27,6 +27,12 @@ from framework.tools.scope import (
 )
 
 
+def _completed_with_output_limit():
+    completed = subprocess.CompletedProcess([], -9, "partial", "")
+    completed.output_limited = True
+    return completed
+
+
 class TaskScopedExecutionTests(unittest.TestCase):
     def setUp(self):
         self.tempdir = tempfile.TemporaryDirectory()
@@ -101,6 +107,21 @@ class TaskScopedExecutionTests(unittest.TestCase):
         events = self.state.list_recent_task_state_events("timeout-task")
         failure = next(event for event in events if event["kind"] == "tool_execution_failed")
         self.assertEqual(failure["detail"]["reason"], "timeout")
+
+    def test_output_limit_is_an_execution_failure_not_model_evidence(self):
+        executor, _sandbox = self.executor(
+            lambda **kwargs: _completed_with_output_limit(),
+        )
+        dispatcher = LiveToolDispatcher(executor, {self.tool.name: self.tool})
+        with task_target_scope(TargetScope(allowed_cidrs=["192.168.10.0/24"])):
+            with self.assertRaisesRegex(ToolExecutionError, "output limited"):
+                dispatcher.invoke(
+                    self.tool.name, {"target": "192.168.10.9"},
+                    [self.tool.name], task_id="output-limit-task",
+                )
+        events = self.state.list_recent_task_state_events("output-limit-task")
+        failure = next(event for event in events if event["kind"] == "tool_execution_failed")
+        self.assertEqual(failure["detail"]["reason"], "output_limited")
 
     def test_parser_failure_has_its_own_audit_outcome(self):
         parsed_tool = self.tool.model_copy(update={"output_parser": "parse_nmap_xml"})

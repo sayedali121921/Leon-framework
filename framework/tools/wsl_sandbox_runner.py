@@ -11,10 +11,12 @@ import os
 from pathlib import Path
 import pwd
 import re
+import selectors
 import shutil
 import signal
 import subprocess
 import sys
+import time
 import binascii
 
 
@@ -28,6 +30,7 @@ TASK_ID_PATTERN = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}\Z")
 TOOL_NAME_PATTERN = re.compile(r"[a-z][a-z0-9_]{0,63}\Z")
 SCRIPT_NAME_PATTERN = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,59}\.py\Z")
 MAX_SCRIPT_BYTES = 1_000_000
+MAX_TOOL_OUTPUT_BYTES = 1_048_576
 
 
 class SandboxSetupError(RuntimeError):
@@ -318,20 +321,99 @@ def execute_request(payload: object) -> dict[str, object]:
             env=environment,
             start_new_session=True,
         )
-        timed_out = False
-        try:
-            stdout, stderr = process.communicate(timeout=timeout)
-        except subprocess.TimeoutExpired:
-            timed_out = True
-            os.killpg(process.pid, signal.SIGKILL)
-            stdout, stderr = process.communicate()
+        stdout, stderr, timed_out, output_limited = _collect_output(process, timeout)
 
     return {
         "returncode": process.returncode,
-        "stdout_b64": base64.b64encode(stdout.encode("utf-8")).decode("ascii"),
-        "stderr_b64": base64.b64encode(stderr.encode("utf-8")).decode("ascii"),
+        "stdout_b64": base64.b64encode(stdout).decode("ascii"),
+        "stderr_b64": base64.b64encode(stderr).decode("ascii"),
         "timed_out": timed_out,
+        "output_limited": output_limited,
     }
+
+
+def _collect_output(
+    process: subprocess.Popen[bytes], timeout_seconds: int,
+) -> tuple[bytes, bytes, bool, bool]:
+    """Drain both pipes without buffering more than the configured output cap."""
+    if process.stdout is None or process.stderr is None:
+        raise SandboxSetupError("sandbox process output pipes were not created")
+
+    stdout_fd = process.stdout.fileno()
+    stderr_fd = process.stderr.fileno()
+    output = {stdout_fd: bytearray(), stderr_fd: bytearray()}
+    timed_out = False
+    output_limited = False
+    terminated = False
+    deadline = time.monotonic() + timeout_seconds
+    selector = selectors.DefaultSelector()
+    try:
+        for stream in (process.stdout, process.stderr):
+            os.set_blocking(stream.fileno(), False)
+            selector.register(stream, selectors.EVENT_READ)
+
+        while selector.get_map():
+            if not terminated:
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    timed_out = True
+                    terminated = True
+                    _kill_process_group(process.pid)
+                    wait_seconds = 0
+                else:
+                    wait_seconds = min(remaining, 0.25)
+            else:
+                wait_seconds = 0.25
+
+            events = selector.select(wait_seconds)
+            if not events and terminated and process.poll() is not None:
+                # Give buffered pipe data one more chance to drain, without
+                # waiting indefinitely for a descendant that escaped the group.
+                for key in list(selector.get_map().values()):
+                    try:
+                        chunk = os.read(key.fd, 65_536)
+                    except BlockingIOError:
+                        continue
+                    if not chunk:
+                        selector.unregister(key.fileobj)
+                        key.fileobj.close()
+                continue
+
+            for key, _ in events:
+                try:
+                    chunk = os.read(key.fd, 65_536)
+                except BlockingIOError:
+                    continue
+                if not chunk:
+                    selector.unregister(key.fileobj)
+                    key.fileobj.close()
+                    continue
+
+                retained = sum(len(value) for value in output.values())
+                available = MAX_TOOL_OUTPUT_BYTES - retained
+                if available > 0:
+                    output[key.fd].extend(chunk[:available])
+                if len(chunk) > available and not output_limited:
+                    output_limited = True
+                    if not terminated:
+                        terminated = True
+                        _kill_process_group(process.pid)
+
+        process.wait()
+    finally:
+        selector.close()
+        for stream in (process.stdout, process.stderr):
+            if not stream.closed:
+                stream.close()
+
+    return bytes(output[stdout_fd]), bytes(output[stderr_fd]), timed_out, output_limited
+
+
+def _kill_process_group(process_id: int) -> None:
+    try:
+        os.killpg(process_id, signal.SIGKILL)
+    except ProcessLookupError:
+        pass
 
 
 def provision() -> None:

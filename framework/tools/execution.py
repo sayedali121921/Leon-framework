@@ -182,6 +182,7 @@ class RegisteredToolExecutor:
             "returncode": completed.returncode,
             "elapsed_seconds": time.monotonic() - started,
             "timed_out": False,
+            "output_limited": bool(getattr(completed, "output_limited", False)),
         }
         self.state_store.append_task_state_event(task_id, "tool_execution", result)
         return result

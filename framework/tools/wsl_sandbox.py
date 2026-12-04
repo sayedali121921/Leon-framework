@@ -153,15 +153,18 @@ class WSLSandboxRunner:
             )
             returncode = int(response["returncode"])
             timed_out = bool(response["timed_out"])
+            output_limited = bool(response.get("output_limited", False))
         except (ValueError, TypeError, KeyError, json.JSONDecodeError) as exc:
             raise WSLSandboxError("WSL sandbox helper returned an invalid result") from exc
         if timed_out:
             raise subprocess.TimeoutExpired(
                 list(result_args), timeout_seconds, output=stdout, stderr=stderr
             )
-        return subprocess.CompletedProcess(
+        completed_result = subprocess.CompletedProcess(
             args=list(result_args),
             returncode=returncode,
             stdout=stdout,
             stderr=stderr,
         )
+        completed_result.output_limited = output_limited
+        return completed_result

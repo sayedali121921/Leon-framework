@@ -80,6 +80,28 @@ class WSLSandboxRunnerTests(unittest.TestCase):
         self.assertEqual(payload["binary_path"], "/usr/bin/nmap")
         self.assertEqual(caught.exception.output, "partial")
 
+    def test_reports_output_limit_from_the_sandbox_helper(self):
+        response = {
+            "returncode": -9,
+            "stdout_b64": base64.b64encode(b"partial output").decode("ascii"),
+            "stderr_b64": "",
+            "timed_out": False,
+            "output_limited": True,
+        }
+        runner = WSLSandboxRunner(process_runner=Mock(return_value=subprocess.CompletedProcess(
+            [], 0, json.dumps(response), "",
+        )))
+        with patch("framework.tools.wsl_sandbox.shutil.which", return_value="wsl.exe"):
+            result = runner.run_tool(
+                task_id="task-output-limit",
+                tool_name="nmap",
+                arguments=["--version"],
+                timeout_seconds=10,
+                allowed_cidrs=[],
+            )
+        self.assertTrue(result.output_limited)
+        self.assertEqual(result.stdout, "partial output")
+
     def test_reports_missing_wsl_helper_failure(self):
         runner = WSLSandboxRunner(process_runner=Mock(return_value=subprocess.CompletedProcess(
             [], 1, "", "sandbox account is missing",

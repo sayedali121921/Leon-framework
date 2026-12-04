@@ -86,13 +86,18 @@ class LiveToolDispatcher:
             else:
                 arguments.append(item)
         result = self.executor.execute(task_id, tool_name, arguments)
-        if result.get("timed_out") or result.get("returncode") != 0:
-            reason = "timeout" if result.get("timed_out") else "nonzero_exit"
+        if result.get("timed_out") or result.get("output_limited") or result.get("returncode") != 0:
+            reason = (
+                "timeout" if result.get("timed_out")
+                else "output_limited" if result.get("output_limited")
+                else "nonzero_exit"
+            )
             self.executor.state_store.append_task_state_event(task_id, "tool_execution_failed", {
                 "tool": tool_name,
                 "reason": reason,
                 "returncode": result.get("returncode"),
                 "timed_out": bool(result.get("timed_out")),
+                "output_limited": bool(result.get("output_limited")),
             })
             raise ToolExecutionError(
                 f"registered tool {tool_name!r} {reason.replace('_', ' ')}; its output is not analysis evidence"
