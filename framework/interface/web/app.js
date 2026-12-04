@@ -81,7 +81,10 @@ function setGpu(name, used, total, source) {
 async function refreshStatus() {
   try {
     const status=await api('/status'); $('connection').textContent='Connected';
-    $('tool-capability').textContent=state.safe?'Tools off for this task while Safe Mode is on.':status.live_tools_enabled?'Live tools enabled for allowlisted targets.':'Live tools disabled in server settings.';
+    const toolState=state.safe?'Safe Mode is on: tasks will not run live tools.':status.live_tools_enabled?'Live tools enabled for allowlisted targets.':'Live tools disabled in server settings.';
+    const unavailable=Object.entries(status.live_tool_unavailable||{}).map(([name,reason])=>name+': '+reason);
+    $('tool-capability').textContent=unavailable.length?toolState+' Unavailable: '+unavailable.join('; '):toolState;
+    $('tool-capability').title=unavailable.join(' | ');
     if(status.degraded_embeddings){state.degraded=true;$('degraded-banner').classList.remove('hidden');}
     $('active-agent').textContent=status.active_agent||'Idle';
     const resources=status.resources||{};setMeter('ram',resources.ram_used_gb,resources.ram_total_gb);setGpu(resources.gpu_name,resources.vram_used_gb,resources.vram_total_gb,resources.vram_source);
@@ -94,7 +97,10 @@ async function loadHistory() {
   try {
     const items=await api('/history?last=60');$('history').replaceChildren();
     for(const item of items){const button=document.createElement('button');button.className='history-item';button.type='button';
-      button.textContent=item.description||'Untitled task';const extra=document.createElement('small');extra.textContent=`${item.target} · ${item.status} · ${item.time_taken_seconds.toFixed(1)}s`;button.append(extra);
+      button.textContent=item.description||'Untitled task';const extra=document.createElement('small');
+      const outcomeLabels={completed:'Completed',partial:'Partial results',preview_only:'Not run (Safe Mode)',blocked:'Blocked',incomplete:'Needs more evidence',failed:'Failed'};
+      extra.textContent=item.target+' · '+(outcomeLabels[item.outcome]||item.status)+' · '+item.time_taken_seconds.toFixed(1)+'s';
+      extra.title=item.outcome_message||'';button.append(extra);
       button.onclick=async()=>{state.selectedTask=item.task_id;try{const logs=await api(`/history/${encodeURIComponent(item.task_id)}/logs`);$('logs').replaceChildren();for(const event of logs.events||[])addLog(event);$('logs').scrollTop=$('logs').scrollHeight;}catch(error){addLog({message:friendly(error),raw:error.message});}};$('history').append(button);
     }
   } catch(error){addLog({message:friendly(error),raw:error.message});}

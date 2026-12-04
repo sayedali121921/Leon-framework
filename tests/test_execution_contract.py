@@ -332,7 +332,7 @@ class TaskScopedExecutionTests(unittest.TestCase):
         with patch.dict("os.environ", {"CYBER_AGENT_ENABLE_LIVE_TOOLS": "1"}), \
                 patch("framework.tools.WSLSandboxRunner", return_value=sandbox), \
                 patch("framework.tools.discover_tool_registry", return_value=ToolDiscoveryResult(
-                    {self.tool.name: self.tool}, {},
+                    {self.tool.name: self.tool}, {"gobuster": "wordlist is not installed"},
                 )):
             app = create_app(
                 orchestrator, state_store, expected_token="fixture",
@@ -353,6 +353,7 @@ class TaskScopedExecutionTests(unittest.TestCase):
                         break
                     time.sleep(0.01)
                 self.assertEqual(record["status"], "completed", record)
+                status = client.get("/status", headers={"X-Token": "fixture"}).json()
                 outside = client.post("/task", headers={"X-Token": "fixture"}, json={
                     "task": "Review an out-of-scope fixture", "target": "192.168.11.0/24",
                     "agent": "recon", "safe_mode": False,
@@ -375,6 +376,7 @@ class TaskScopedExecutionTests(unittest.TestCase):
         self.assertEqual(report["tool_evidence"][0]["kind"], "tool_execution")
         self.assertEqual(report["agent_assertions"][0]["classification"], "model_assertion")
         self.assertIn("<tool_output", model.prompts[1])
+        self.assertEqual(status["live_tool_unavailable"], {"gobuster": "wordlist is not installed"})
 
     def test_investigation_plan_rejects_forward_dependencies_and_preserves_parallelism(self):
         plan = create_investigation_plan({

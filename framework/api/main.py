@@ -15,6 +15,7 @@ from time import monotonic
 from typing import Any, Literal
 
 from framework.api.approval import ApprovalGate, ApprovalUnavailable, TaskInterrupted, TaskRejected
+from framework.api.task_outcomes import classify_task_outcome
 from framework.orchestrator import Orchestrator, TaskStore, UnknownAgent
 from framework.orchestrator.investigation import (
     create_investigation_plan,
@@ -105,6 +106,14 @@ def format_task_activity_message(event: Mapping[str, Any]) -> str:
     if component.startswith("router"):
         return "Selecting the best agent for this task."
     if component.startswith("tool") or "tool" in str(detail.get("event", "")):
+        if event.get("status") == "error":
+            tool_name = component.split(":", 1)[1] if ":" in component else "tool"
+            tool_result = detail.get("result") if isinstance(detail.get("result"), Mapping) else {}
+            if tool_result.get("execution_status") == "failed":
+                diagnostic = str(tool_result.get("diagnostic") or "").strip()
+                suffix = f": {diagnostic[:180]}" if diagnostic else ""
+                return f"{tool_name.title()} did not run successfully{suffix}. The agent can continue with another tool."
+            return f"{tool_name.title()} failed. Open Advanced details for the reason."
         return "A permitted analysis tool is running."
     if event.get("status") == "error":
         return "An analysis step could not be completed."
@@ -433,6 +442,17 @@ def create_app(
             )
             result["investigation_report"] = report
             record_plan_status(report["status"], steps=report["steps"])
+            task_events = orchestrator.state.list_recent_task_state_events(task_id) if orchestrator.state else []
+            result["tool_availability"] = {
+                "available": sorted(getattr(app.state, "live_tool_registry", {})),
+                "unavailable": dict(app.state.live_tool_unavailable),
+            }
+            outcome = classify_task_outcome(
+                request_data, result, task_events,
+                live_tools_enabled=app.state.live_tools_enabled,
+                unavailable_tools=app.state.live_tool_unavailable,
+            )
+            result.update(outcome)
             review_required = bool(result.get("review_required"))
             failed = result.get("status") == "error" or review_required
             if review_required and result.get("status") != "error":
@@ -440,40 +460,62 @@ def create_app(
                 result.setdefault("failure_class", "review_required")
             status = "error" if failed else "completed"
             task_store.update(task_id, status, result)
-            publish(task_id, "task_completed", {"status": status}, "Task finished." if not failed else "Task finished with an error.")
+            publish(task_id, "task_completed", {"status": status, **outcome}, outcome["outcome_message"])
         except TaskRejected:
             record_plan_status("rejected", "human approval was rejected")
-            task_store.update(task_id, "rejected", {"status": "rejected", "error": "human approval was rejected"})
-            publish(task_id, "task_rejected", {}, "Task stopped because approval was rejected.")
+            rejected = {
+                "status": "rejected", "outcome": "blocked",
+                "outcome_message": "Stopped because the requested tool was not approved.",
+                "error": "human approval was rejected",
+            }
+            task_store.update(task_id, "rejected", rejected)
+            publish(task_id, "task_rejected", {"outcome": "blocked"}, rejected["outcome_message"])
         except TaskInterrupted:
             result = {
                 "status": "error",
+                "outcome": "failed",
+                "outcome_message": "Task interrupted during service shutdown; review is required before retrying.",
                 "failure_class": "interrupted_requires_review",
                 "error": "Task execution was interrupted during service shutdown and requires review.",
             }
             record_plan_status("interrupted", result["error"])
             task_store.update(task_id, "error", result)
-            publish(task_id, "task_interrupted", result, "Task was interrupted during service shutdown and requires review.")
+            publish(task_id, "task_interrupted", result, result["outcome_message"])
         except TimeoutError:
             record_plan_status("timed_out", "approval timed out")
             try:
-                task_store.update(task_id, "timed_out", {"status": "timed_out", "error": "approval timed out"})
+                timeout = {
+                    "status": "timed_out", "outcome": "blocked",
+                    "outcome_message": "Stopped because approval was not received in time.",
+                    "error": "approval timed out",
+                }
+                task_store.update(task_id, "timed_out", timeout)
             except ValueError:
                 pass
-            publish(task_id, "task_timed_out", {}, "Task stopped because approval timed out.")
+            publish(task_id, "task_timed_out", {"outcome": "blocked"}, "Stopped because approval was not received in time.")
         except UnknownAgent:
             record_plan_status("failed", "unknown agent")
-            result = {"status": "error", "response": "", "error": "unknown_agent"}
+            result = {
+                "status": "error", "outcome": "failed",
+                "outcome_message": "The selected agent is unavailable.",
+                "response": "", "error": "unknown_agent",
+            }
             task_store.update(task_id, "error", result)
-            publish(task_id, "task_error", {"error": "unknown_agent"}, "The selected agent is unavailable.")
+            publish(task_id, "task_error", {"error": "unknown_agent", "outcome": "failed"}, result["outcome_message"])
         except Exception as exc:
             record_plan_status("failed", type(exc).__name__)
             logger = getattr(orchestrator, "logger", None)
             if logger:
                 logger.log("api", "error", {"error_type": type(exc).__name__}, task_id=task_id)
-            result = {"status": "error", "response": "", "error": "internal processing error"}
+            result = {
+                "status": "error", "outcome": "failed",
+                "outcome_message": "The task failed during internal processing. Open Advanced details for the error category.",
+                "response": "", "error": "internal processing error",
+            }
             task_store.update(task_id, "error", result)
-            publish(task_id, "task_error", {"error_type": type(exc).__name__}, "The task failed. Open advanced details for the recorded error.")
+            publish(task_id, "task_error", {
+                "error_type": type(exc).__name__, "outcome": "failed",
+            }, result["outcome_message"])
 
     def execute_task(task_id: str, request: TaskRequest) -> None:
         try:
@@ -502,10 +544,14 @@ def create_app(
             except Exception as exc:
                 try:
                     task_store.update(record["task_id"], "error", {
-                        "status": "error", "failure_class": "task_worker_error",
+                        "status": "error", "outcome": "failed",
+                        "outcome_message": "The queued task could not be started. Open Advanced details for the error category.",
+                        "failure_class": "task_worker_error",
                         "error": "queued task could not be processed",
                     })
-                    publish(record["task_id"], "task_error", {"error_type": type(exc).__name__})
+                    publish(record["task_id"], "task_error", {
+                        "error_type": type(exc).__name__, "outcome": "failed",
+                    }, "The queued task could not be started. Open Advanced details for the error category.")
                 except Exception:
                     pass
 
@@ -617,7 +663,13 @@ def create_app(
             record = task_store.get_task(task_id)
         except KeyError:
             raise HTTPException(status_code=404, detail="task not found") from None
-        return {key: record[key] for key in ("task_id", "created_at", "updated_at", "status")}
+        payload = record.get("result") or {}
+        return {
+            key: record[key] for key in ("task_id", "created_at", "updated_at", "status")
+        } | {
+            "outcome": payload.get("outcome"),
+            "outcome_message": payload.get("outcome_message"),
+        }
 
     @app.get("/task/{task_id}")
     def task_result(task_id: str, _: None = Depends(verify_token)) -> dict[str, Any]:
@@ -697,6 +749,8 @@ def create_app(
                 "task_id": record["task_id"], "description": request_data.get("task", ""),
                 "target": request_data.get("target", ""), "preset": request_data.get("preset"),
                 "status": record["status"], "result": payload.get("response", payload.get("error")),
+                "outcome": payload.get("outcome", "completed" if record["status"] == "completed" else "failed"),
+                "outcome_message": payload.get("outcome_message", ""),
                 "created_at": record["created_at"], "time_taken_seconds": max(0.0, (ended - started).total_seconds()),
             })
         return result

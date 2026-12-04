@@ -440,6 +440,7 @@ class ApiInterfaceTests(unittest.TestCase):
                 while time.monotonic() < deadline and client.get(f"/task/{task_id}", headers={"X-Token": "test-token"}).json()["status"] not in {"completed", "error"}:
                     time.sleep(0.01)
                 status = client.get("/status", headers={"X-Token": "test-token"}).json()
+                task_status = client.get(f"/task/{task_id}/status", headers={"X-Token": "test-token"}).json()
                 history = client.get("/history", headers={"X-Token": "test-token"}).json()
                 logs = client.get(f"/history/{task_id}/logs", headers={"X-Token": "test-token"}).json()
                 ticket_response = client.post("/stream-ticket", headers={"X-Token": "test-token"})
@@ -455,6 +456,9 @@ class ApiInterfaceTests(unittest.TestCase):
             self.assertEqual(status["running_tasks"], [])
             self.assertEqual(history[0]["task_id"], task_id)
             self.assertEqual(history[0]["result"], "stub result")
+            self.assertEqual(history[0]["outcome"], "preview_only")
+            self.assertIn("Safe Mode", history[0]["outcome_message"])
+            self.assertEqual(task_status["outcome"], "preview_only")
             self.assertTrue(logs["events"])
             self.assertIsInstance(event["message"], str)
             self.assertIn("raw", event)
