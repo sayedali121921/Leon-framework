@@ -30,6 +30,85 @@ class ResourceUsage:
     gpu_name: str | None = None
 
 
+def _read_windows_dedicated_gpu_memory_gb() -> float | None:
+    """Read live dedicated GPU memory usage from Windows PDH counters."""
+    if os.name != "nt":
+        return None
+
+    class CounterValueUnion(ctypes.Union):
+        _fields_ = [
+            ("long_value", ctypes.c_long),
+            ("double_value", ctypes.c_double),
+            ("large_value", ctypes.c_longlong),
+            ("wide_string_value", ctypes.c_wchar_p),
+        ]
+
+    class CounterValue(ctypes.Structure):
+        _fields_ = [("status", ctypes.c_ulong), ("value", CounterValueUnion)]
+
+    class CounterValueItem(ctypes.Structure):
+        _fields_ = [("name", ctypes.c_wchar_p), ("value", CounterValue)]
+
+    pdh = None
+    query = ctypes.c_void_p()
+    try:
+        pdh = ctypes.WinDLL("pdh")
+        add_counter = pdh.PdhAddEnglishCounterW
+        add_counter.argtypes = [ctypes.c_void_p, ctypes.c_wchar_p, ctypes.c_size_t, ctypes.POINTER(ctypes.c_void_p)]
+        add_counter.restype = ctypes.c_ulong
+        open_query = pdh.PdhOpenQueryW
+        open_query.argtypes = [ctypes.c_wchar_p, ctypes.c_size_t, ctypes.POINTER(ctypes.c_void_p)]
+        open_query.restype = ctypes.c_ulong
+        collect = pdh.PdhCollectQueryData
+        collect.argtypes = [ctypes.c_void_p]
+        collect.restype = ctypes.c_ulong
+        get_values = pdh.PdhGetFormattedCounterArrayW
+        get_values.argtypes = [
+            ctypes.c_void_p, ctypes.c_ulong, ctypes.POINTER(ctypes.c_ulong),
+            ctypes.POINTER(ctypes.c_ulong), ctypes.POINTER(CounterValueItem),
+        ]
+        get_values.restype = ctypes.c_ulong
+        close_query = pdh.PdhCloseQuery
+        close_query.argtypes = [ctypes.c_void_p]
+        close_query.restype = ctypes.c_ulong
+
+        if open_query(None, 0, ctypes.byref(query)) != 0:
+            return None
+        counter = ctypes.c_void_p()
+        if add_counter(query, r"\GPU Adapter Memory(*)\Dedicated Usage", 0, ctypes.byref(counter)) != 0:
+            return None
+        if collect(query) != 0:
+            return None
+
+        buffer_size = ctypes.c_ulong(0)
+        item_count = ctypes.c_ulong(0)
+        status = get_values(counter, 0x00000400, ctypes.byref(buffer_size), ctypes.byref(item_count), None)
+        if status != 0x800007D2 or buffer_size.value == 0:
+            return None
+        buffer = ctypes.create_string_buffer(buffer_size.value)
+        items = ctypes.cast(buffer, ctypes.POINTER(CounterValueItem))
+        if get_values(counter, 0x00000400, ctypes.byref(buffer_size), ctypes.byref(item_count), items) != 0:
+            return None
+
+        valid_bytes = [
+            items[index].value.value.large_value
+            for index in range(item_count.value)
+            if items[index].value.status in (0, 1) and items[index].value.value.large_value >= 0
+        ]
+        if not valid_bytes:
+            return None
+        return round(sum(valid_bytes) / (1024 ** 3), 1)
+    except (AttributeError, OSError, TypeError, ValueError, ctypes.ArgumentError):
+        return None
+    finally:
+        if query.value:
+            try:
+                if pdh is not None:
+                    pdh.PdhCloseQuery(query)
+            except (AttributeError, OSError):
+                pass
+
+
 @lru_cache(maxsize=1)
 def _detected_gpu_name() -> str | None:
     """Return the GPU identity from hardware detection, independent of telemetry."""
@@ -184,6 +263,8 @@ def read_resource_usage() -> ResourceUsage:
             pass
     if not gpu_name:
         gpu_name = _detected_gpu_name()
+    if vram_used is None:
+        vram_used = _read_windows_dedicated_gpu_memory_gb()
     return ResourceUsage(
         round(ram_used, 1) if ram_used is not None else None,
         round(ram_total, 1) if ram_total is not None else None,

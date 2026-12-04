@@ -65,8 +65,8 @@ function setMeter(prefix, used, total) {
 }
 function setGpu(name, used, total) {
   $('gpu').textContent=name||'GPU identity unavailable';
-  const hasUsage=used!=null&&total!=null;
-  $('gpu-memory').textContent=hasUsage?`VRAM: ${Number(used).toFixed(1)} / ${Number(total).toFixed(1)} GB`:'VRAM usage unavailable';
+  const hasUsage=used!=null;
+  $('gpu-memory').textContent=hasUsage&&total!=null?`VRAM: ${Number(used).toFixed(1)} / ${Number(total).toFixed(1)} GB`:hasUsage?`Dedicated GPU memory in use: ${Number(used).toFixed(1)} GB across adapters · total unavailable`:'VRAM usage unavailable';
   const percent=hasUsage&&total?Math.min(100,Math.max(0,used/total*100)):0;
   $('gpu-meter').style.width=`${percent}%`;
 }
