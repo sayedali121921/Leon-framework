@@ -12,7 +12,10 @@ from framework.tools.registry import (
 
 class ToolRegistryTests(unittest.TestCase):
     def test_loads_registered_tools_and_resolves_their_binaries(self):
-        tools = load_tool_registry(platform="linux", binary_resolver=lambda _name: sys.executable)
+        tools = load_tool_registry(
+            platform="linux", binary_resolver=lambda _name: sys.executable,
+            required_file_resolver=lambda _path: True,
+        )
 
         self.assertEqual(set(tools), {"nmap", "gobuster", "nikto", "hydra", "hydra_wp_login"})
         self.assertTrue(all(Path(tool.binary_path).is_file() for tool in tools.values()))
@@ -92,6 +95,7 @@ class ToolRegistryTests(unittest.TestCase):
             platform="windows",
             wsl_binary_resolver=lambda distro, path: path if distro == "kali-linux" else None,
             wsl_distro_resolver=lambda: ["Ubuntu", "kali-linux"],
+            wsl_file_resolver=lambda _distro, _path: True,
         )
 
         self.assertEqual(tools["nmap"].binary_path, "/usr/bin/nmap")
@@ -117,12 +121,37 @@ class ToolRegistryTests(unittest.TestCase):
             platform="windows",
             wsl_distro_resolver=lambda: ["Ubuntu"],
             wsl_binary_resolver=resolve,
+            wsl_file_resolver=lambda _distro, _path: True,
         )
 
         self.assertEqual(result.available["nmap"].execution_distro, "Ubuntu")
         self.assertEqual(result.available["nmap"].execution_backend, "wsl")
         self.assertFalse(result.unavailable)
         self.assertTrue(all(distro == "Ubuntu" for distro, _ in checked))
+
+    def test_discovery_reports_missing_tool_prerequisite_without_hiding_other_tools(self):
+        result = discover_tool_registry(
+            platform="linux",
+            binary_resolver=lambda _name: sys.executable,
+            required_file_resolver=lambda _path: False,
+        )
+
+        self.assertEqual(set(result.available), {"nmap", "nikto", "hydra", "hydra_wp_login"})
+        self.assertIn("gobuster", result.unavailable)
+        self.assertIn("/usr/share/dirb/wordlists/common.txt", result.unavailable["gobuster"])
+
+    def test_wsl_discovery_checks_tool_prerequisites_per_distro(self):
+        result = discover_tool_registry(
+            platform="windows",
+            wsl_distro_resolver=lambda: ["Ubuntu"],
+            wsl_binary_resolver=lambda _distro, path: path,
+            wsl_file_resolver=lambda _distro, path: path != "/usr/share/dirb/wordlists/common.txt",
+        )
+
+        self.assertNotIn("gobuster", result.available)
+        self.assertIn("gobuster", result.unavailable)
+        self.assertIn("readable WSL file", result.unavailable["gobuster"])
+        self.assertIn("nikto", result.available)
 
     def test_lists_wsl_distros_from_utf16_output_and_prefers_kali(self):
         process_runner = lambda *_args, **_kwargs: subprocess.CompletedProcess(

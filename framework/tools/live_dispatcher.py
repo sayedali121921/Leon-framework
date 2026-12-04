@@ -30,7 +30,13 @@ class LiveToolDispatcher:
         for name, tool in registry.items():
             placeholders = [item[1:-1] for item in tool.argument_template if item.startswith("{") and item.endswith("}")]
             properties = {
-                key: {"type": "string", "description": f"{key} value for the registered {name} invocation"}
+                key: {
+                    "type": "string",
+                    "description": (
+                        f"{key} value for the registered {name} invocation"
+                        + (f"; configured default: {tool.argument_defaults[key]}" if key in tool.argument_defaults else "")
+                    ),
+                }
                 for key in placeholders
             }
             approval = " Human approval is required before execution." if tool.requires_approval else ""
@@ -42,7 +48,7 @@ class LiveToolDispatcher:
                     "parameters": {
                         "type": "object",
                         "properties": properties,
-                        "required": placeholders,
+                        "required": [key for key in placeholders if key not in tool.argument_defaults],
                         "additionalProperties": False,
                     },
                 },
@@ -69,17 +75,23 @@ class LiveToolDispatcher:
         if not isinstance(payload, dict):
             raise ToolExecutionError("live tool payload must be an object")
 
-        expected = {
+        placeholders = {
             item[1:-1]
             for item in tool.argument_template
             if item.startswith("{") and item.endswith("}")
         }
-        if set(payload) != expected:
+        required = placeholders - set(tool.argument_defaults)
+        if (
+            not required.issubset(payload)
+            or not set(payload).issubset(placeholders)
+            or any(payload[key] != tool.argument_defaults[key] for key in payload if key in tool.argument_defaults)
+        ):
             raise ToolExecutionError("live tool payload keys do not match its registered argument template")
         arguments: list[str] = []
         for item in tool.argument_template:
             if item.startswith("{") and item.endswith("}"):
-                value = payload[item[1:-1]]
+                placeholder = item[1:-1]
+                value = payload.get(placeholder, tool.argument_defaults.get(placeholder))
                 if not isinstance(value, str):
                     raise ToolExecutionError("live tool argument values must be strings")
                 arguments.append(value)

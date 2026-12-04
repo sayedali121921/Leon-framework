@@ -18,6 +18,9 @@ tools:
         backend: wsl
         binary_path: /usr/bin/gobuster
     argument_template: ["dir", "-u", "{url}", "-w", "{wordlist}"]
+    required_files: ["/usr/share/dirb/wordlists/common.txt"]
+    argument_defaults:
+      wordlist: /usr/share/dirb/wordlists/common.txt
     timeout_seconds: 300
     idempotent: true
     risk_level: recon

@@ -21,7 +21,7 @@ from framework.orchestrator.investigation import (
 from framework.orchestrator.task_state import TaskStateStore
 from framework.tools.execution import RegisteredToolExecutor, ToolExecutionError
 from framework.tools.live_dispatcher import LiveToolDispatcher
-from framework.tools.registry import RegisteredTool
+from framework.tools.registry import RegisteredTool, ToolDiscoveryResult
 from framework.tools.scope import (
     TargetScope, TargetScopeError, current_task_target_scope, task_target_scope,
 )
@@ -75,6 +75,27 @@ class TaskScopedExecutionTests(unittest.TestCase):
             with self.assertRaisesRegex(ToolExecutionError, "outside the configured CIDR"):
                 executor.execute("scope-reject", self.tool.name, ["192.168.10.20"])
         sandbox.run_tool.assert_not_called()
+
+    def test_preflighted_wordlist_is_a_fixed_optional_argument(self):
+        tool = RegisteredTool(
+            name="gobuster", binary_path="/usr/bin/gobuster",
+            argument_template=["dir", "-u", "{url}", "-w", "{wordlist}"],
+            argument_defaults={"wordlist": "/usr/share/dirb/wordlists/common.txt"},
+            required_files=["/usr/share/dirb/wordlists/common.txt"],
+            timeout_seconds=5, idempotent=True, risk_level="recon", requires_approval=False,
+        )
+        observed = []
+        executor = RegisteredToolExecutor(
+            {tool.name: tool}, self.state, execution_enabled=True,
+            runner=lambda argv, **_kwargs: (observed.append(argv) or subprocess.CompletedProcess(argv, 0, "ok", "")),
+            target_scope=TargetScope(allowed_cidrs=["192.168.10.0/24"]),
+        )
+        dispatcher = LiveToolDispatcher(executor, {tool.name: tool})
+        schema = dispatcher.model_tool_registry({tool.name: tool})[tool.name]["definition"]["function"]["parameters"]
+        self.assertEqual(schema["required"], ["url"])
+        with task_target_scope(TargetScope(allowed_cidrs=["192.168.10.0/24"])):
+            dispatcher.invoke(tool.name, {"url": "http://192.168.10.9"}, [tool.name], task_id="wordlist-default")
+        self.assertEqual(observed[0][-1], "/usr/share/dirb/wordlists/common.txt")
 
     def test_nonzero_exit_is_returned_for_recovery_without_becoming_evidence(self):
         executor, _sandbox = self.executor(
@@ -310,7 +331,9 @@ class TaskScopedExecutionTests(unittest.TestCase):
         verified_file.write_text("fixture", encoding="utf-8")
         with patch.dict("os.environ", {"CYBER_AGENT_ENABLE_LIVE_TOOLS": "1"}), \
                 patch("framework.tools.WSLSandboxRunner", return_value=sandbox), \
-                patch("framework.tools.load_tool_registry", return_value={self.tool.name: self.tool}):
+                patch("framework.tools.discover_tool_registry", return_value=ToolDiscoveryResult(
+                    {self.tool.name: self.tool}, {},
+                )):
             app = create_app(
                 orchestrator, state_store, expected_token="fixture",
                 verification_scope=TargetScope(allowed_cidrs=["192.168.10.0/24"]),

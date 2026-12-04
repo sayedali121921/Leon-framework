@@ -7,6 +7,7 @@ from pathlib import Path, PurePosixPath
 import shutil
 import subprocess
 import sys
+import os
 from dataclasses import dataclass
 from typing import Any, Literal
 
@@ -62,6 +63,8 @@ class RegisteredTool(BaseModel):
     risk_level: Literal["recon", "exploitation", "post_exploitation"]
     requires_approval: bool
     output_parser: str | None = None
+    required_files: list[str] = Field(default_factory=list)
+    argument_defaults: dict[str, str] = Field(default_factory=dict)
     platform_invocations: dict[str, PlatformInvocation] = Field(default_factory=dict)
     execution_backend: Literal["host", "wsl"] = "host"
     execution_distro: str | None = None
@@ -103,6 +106,32 @@ class RegisteredTool(BaseModel):
             raise ValueError("execution backend and distro are selected from platform_invocations")
         return value
 
+    @field_validator("required_files")
+    @classmethod
+    def required_files_are_absolute_paths(cls, value: list[str]) -> list[str]:
+        if any(
+            not path.startswith("/") or "\x00" in path or "\n" in path or "\r" in path
+            for path in value
+        ):
+            raise ValueError("required_files must contain absolute POSIX paths")
+        return value
+
+    @model_validator(mode="after")
+    def argument_defaults_match_placeholders(self) -> "RegisteredTool":
+        placeholders = {
+            item[1:-1]
+            for item in self.argument_template
+            if item.startswith("{") and item.endswith("}")
+        }
+        if not set(self.argument_defaults).issubset(placeholders):
+            raise ValueError("argument_defaults may only define argument template placeholders")
+        if any(not isinstance(value, str) or not value for value in self.argument_defaults.values()):
+            raise ValueError("argument_defaults values must be non-empty strings")
+        if "wordlist" in self.argument_defaults and self.required_files \
+                and self.argument_defaults["wordlist"] not in self.required_files:
+            raise ValueError("a default wordlist must be included in required_files for preflight")
+        return self
+
 
 class ToolRegistryDocument(BaseModel):
     """Top-level registry document with unique tool names."""
@@ -132,6 +161,8 @@ def load_tool_registry(
     platform: str | None = None,
     wsl_binary_resolver: Callable[[str, str], str | None] | None = None,
     wsl_distro_resolver: Callable[[], Sequence[str]] | None = None,
+    required_file_resolver: Callable[[str], bool] | None = None,
+    wsl_file_resolver: Callable[[str, str], bool] | None = None,
 ) -> dict[str, RegisteredTool]:
     """Load every catalog entry, failing if any configured executable is missing."""
     discovery = discover_tool_registry(
@@ -140,6 +171,8 @@ def load_tool_registry(
         platform=platform,
         wsl_binary_resolver=wsl_binary_resolver,
         wsl_distro_resolver=wsl_distro_resolver,
+        required_file_resolver=required_file_resolver,
+        wsl_file_resolver=wsl_file_resolver,
     )
     if discovery.unavailable:
         name, reason = next(iter(discovery.unavailable.items()))
@@ -154,6 +187,8 @@ def discover_tool_registry(
     platform: str | None = None,
     wsl_binary_resolver: Callable[[str, str], str | None] | None = None,
     wsl_distro_resolver: Callable[[], Sequence[str]] | None = None,
+    required_file_resolver: Callable[[str], bool] | None = None,
+    wsl_file_resolver: Callable[[str, str], bool] | None = None,
 ) -> ToolDiscoveryResult:
     """Resolve available tools without making one missing binary block the rest."""
     registry_path = Path(path)
@@ -174,6 +209,7 @@ def discover_tool_registry(
         raise ToolRegistryError(f"invalid tool registry {registry_path}: {exc}") from exc
 
     resolver = binary_resolver or shutil.which
+    local_file_resolver = required_file_resolver or _is_readable_file
     selected_platform = platform or _current_platform_name()
     distro_names: list[str] = []
     if selected_platform == "windows":
@@ -187,6 +223,7 @@ def discover_tool_registry(
     resolved_tools: dict[str, RegisteredTool] = {}
     unavailable: dict[str, str] = {}
     wsl_resolution_cache: dict[tuple[str, str], str | None] = {}
+    wsl_file_cache: dict[tuple[str, str], bool] = {}
     for tool in document.tools:
         if tool.output_parser is not None and tool.output_parser not in OUTPUT_PARSERS:
             raise ToolRegistryError(
@@ -200,6 +237,7 @@ def discover_tool_registry(
             ))
             selected_distro = None
             resolved = None
+            missing_files: list[str] = []
             for candidate_distro in candidates:
                 cache_key = (candidate_distro, invocation.binary_path)
                 if cache_key not in wsl_resolution_cache:
@@ -208,13 +246,27 @@ def discover_tool_registry(
                     )
                 resolved = wsl_resolution_cache[cache_key]
                 if resolved is not None:
-                    selected_distro = candidate_distro
-                    break
+                    file_resolver = wsl_file_resolver or _resolve_wsl_file
+                    missing_files = []
+                    for required_file in tool.required_files:
+                        file_key = (candidate_distro, required_file)
+                        if file_key not in wsl_file_cache:
+                            wsl_file_cache[file_key] = file_resolver(candidate_distro, required_file)
+                        if not wsl_file_cache[file_key]:
+                            missing_files.append(required_file)
+                    if not missing_files:
+                        selected_distro = candidate_distro
+                        break
             if resolved is None or selected_distro is None:
-                unavailable[tool.name] = (
-                    f"requires WSL binary {invocation.binary_path!r}, but it was not "
-                    "found in an installed WSL distribution"
-                )
+                if missing_files:
+                    unavailable[tool.name] = (
+                        "requires readable WSL file(s): " + ", ".join(missing_files)
+                    )
+                else:
+                    unavailable[tool.name] = (
+                        f"requires WSL binary {invocation.binary_path!r}, but it was not "
+                        "found in an installed WSL distribution"
+                    )
                 continue
             if resolved != invocation.binary_path:
                 raise ToolRegistryError("WSL binary resolver returned a path different from the configured path")
@@ -233,6 +285,10 @@ def discover_tool_registry(
             unavailable[tool.name] = (
                 f"requires binary {tool.binary_path!r}, but it was not found on this system"
             )
+            continue
+        missing_files = [path for path in tool.required_files if not local_file_resolver(path)]
+        if missing_files:
+            unavailable[tool.name] = "requires readable file(s): " + ", ".join(missing_files)
             continue
         resolved_tools[tool.name] = tool.model_copy(update={"binary_path": str(Path(resolved).resolve())})
     return ToolDiscoveryResult(resolved_tools, unavailable)
@@ -264,6 +320,28 @@ def _resolve_wsl_binary(distro: str, binary_path: str) -> str | None:
     except (OSError, subprocess.SubprocessError):
         return None
     return binary_path if result.returncode == 0 else None
+
+
+def _resolve_wsl_file(distro: str, file_path: str) -> bool:
+    executable = shutil.which("wsl.exe")
+    if executable is None:
+        return False
+    try:
+        result = subprocess.run(
+            [executable, "-d", distro, "--", "test", "-r", file_path],
+            capture_output=True,
+            text=True,
+            timeout=10,
+            check=False,
+            shell=False,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return False
+    return result.returncode == 0
+
+
+def _is_readable_file(file_path: str) -> bool:
+    return Path(file_path).is_file() and os.access(file_path, os.R_OK)
 
 
 def list_wsl_distros(

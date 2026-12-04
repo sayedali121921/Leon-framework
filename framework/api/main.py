@@ -233,15 +233,18 @@ def create_app(
     approval_gate = ApprovalGate(task_store, publish)
     app.state.approval_gate = approval_gate
     app.state.live_tools_enabled = os.environ.get("CYBER_AGENT_ENABLE_LIVE_TOOLS") == "1"
+    app.state.live_tool_unavailable = {}
     if app.state.live_tools_enabled:
         _validate_live_tools_platform(os.name)
         if orchestrator.state is None:
             raise RuntimeError("live tools require a durable orchestrator task-state store")
         if not active_verification_scope.allowed_cidrs:
             raise RuntimeError("live tools require a non-empty target-scope allowlist")
-        from framework.tools import LiveToolDispatcher, RegisteredToolExecutor, WSLSandboxRunner, load_tool_registry
+        from framework.tools import LiveToolDispatcher, RegisteredToolExecutor, WSLSandboxRunner, discover_tool_registry
 
-        live_registry = load_tool_registry()
+        discovery = discover_tool_registry()
+        live_registry = discovery.available
+        app.state.live_tool_unavailable = discovery.unavailable
         live_sandbox = WSLSandboxRunner()
         live_executor = RegisteredToolExecutor(
             live_registry,
@@ -271,6 +274,15 @@ def create_app(
             "compatible registered tool when one is available. Never invent credentials, flags, or results, and do "
             "not broaden the stated scope."
         )
+        if discovery.unavailable:
+            unavailable_summary = "; ".join(
+                f"{name}: {reason}" for name, reason in sorted(discovery.unavailable.items())
+            )
+            recon.role_prompt += (
+                " Startup tool preflight found unavailable catalog tools: " + unavailable_summary
+                + ". Do not call unavailable tools; use another registered compatible tool if possible, "
+                "and state when a useful approach was skipped because its prerequisite is missing."
+            )
         app.state.live_tool_registry = live_registry
 
     if limiter:
@@ -667,6 +679,7 @@ def create_app(
             "agent_tools": {name: list(agent.allowed_tools) for name, agent in sorted(orchestrator.agents.items())},
             "pipelines": sorted(configured_pipelines),
             "live_tools_enabled": app.state.live_tools_enabled,
+            "live_tool_unavailable": app.state.live_tool_unavailable,
             "degraded_embeddings": os.environ.get("CYBER_AGENT_EMBEDDING_MODE") == "hash",
         }
 
