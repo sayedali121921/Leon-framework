@@ -280,7 +280,20 @@ def create_app(
                 prompt, configured_pipelines[request["pipeline"]], task_id, disable_tools,
                 first_agent_tools=request.get("tools"),
             )
-            return {**steps[-1], "pipeline": request["pipeline"], "steps": steps}
+            result = {**steps[-1], "pipeline": request["pipeline"], "steps": steps}
+            failed_agents = [step.get("agent", "unknown") for step in steps if step.get("status") != "ok"]
+            if failed_agents:
+                result.update({
+                    "status": "error",
+                    "error": "Pipeline analysis failed for: " + ", ".join(failed_agents),
+                    "failure_class": "pipeline_agent_failure",
+                    "failed_agents": failed_agents,
+                    "review_required": True,
+                })
+            elif any(step.get("review_required") for step in steps):
+                result["review_required"] = True
+                result.setdefault("failure_class", "review_required")
+            return result
         if request.get("agents"):
             steps = orchestrator.dispatch_parallel(prompt, request["agents"], task_id, disable_tools)
             result = {**steps[-1], "parallel_agents": request["agents"], "steps": steps}

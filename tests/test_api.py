@@ -10,7 +10,7 @@ from unittest.mock import patch
 from click.testing import CliRunner
 from fastapi.testclient import TestClient
 
-from framework.adapters import StaticBackend
+from framework.adapters import InMemoryRAG, StaticBackend
 from framework.api import create_app
 from framework.orchestrator import EventLogger, Orchestrator, TaskStore
 from framework.agents import create_role_agent
@@ -183,6 +183,40 @@ class ApiInterfaceTests(unittest.TestCase):
 
             self.assertEqual(denied.status_code, 403)
             self.assertEqual(received[0]["tools"], ["parse_nmap"])
+
+    def test_pipeline_propagates_review_required_from_an_intermediate_agent(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            orchestrator = Orchestrator(logger=EventLogger(root / "events.db"))
+            citation = "[archive-source:ExampleRepo:guides/example.md#record-1@0123456789abcdef0123456789abcdef01234567]"
+            source = f"review supplied local evidence {citation}"
+            orchestrator.register_agent(create_role_agent(
+                "general", StaticBackend("An uncited assertion."), rag=InMemoryRAG([source]),
+            ))
+            orchestrator.register_agent(create_role_agent("report_writer", StaticBackend("Summary prepared.")))
+            store = TaskStore(root / "tasks.db")
+            app = create_app(
+                orchestrator, store, expected_token="test-token",
+                pipelines={"review": ["general", "report_writer"]},
+            )
+            headers = {"X-Token": "test-token"}
+
+            with TestClient(app) as client:
+                submitted = client.post("/task", headers=headers, json={
+                    "task": "Review the supplied local evidence.", "target": "local fixture", "pipeline": "review",
+                })
+                self.assertEqual(submitted.status_code, 202)
+                task_id = submitted.json()["task_id"]
+                deadline = time.monotonic() + 3
+                while time.monotonic() < deadline and store.get_task(task_id)["status"] in {"queued", "running"}:
+                    time.sleep(0.01)
+                result = store.get_task(task_id)
+
+        self.assertEqual(result["status"], "error", result)
+        self.assertEqual(result["result"]["failure_class"], "review_required")
+        self.assertTrue(result["result"]["review_required"])
+        self.assertTrue(result["result"]["investigation_report"]["steps"][0]["review_required"])
+        self.assertEqual(result["result"]["response"], "Summary prepared.")
 
     def test_simultaneous_task_submissions_cannot_exceed_capacity(self):
         with tempfile.TemporaryDirectory() as directory:
