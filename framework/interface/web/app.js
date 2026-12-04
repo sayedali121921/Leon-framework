@@ -63,10 +63,11 @@ function setMeter(prefix, used, total) {
   const text=used!=null&&total!=null?`${Number(used).toFixed(1)} / ${Number(total).toFixed(1)} GB`:'Unavailable';
   $(prefix).textContent=text; const percent=used!=null&&total?Math.min(100,Math.max(0,used/total*100)):0; $(`${prefix}-meter`).style.width=`${percent}%`;
 }
-function setGpu(name, used, total) {
+function setGpu(name, used, total, source) {
   $('gpu').textContent=name||'GPU identity unavailable';
   const hasUsage=used!=null;
-  $('gpu-memory').textContent=hasUsage&&total!=null?`VRAM: ${Number(used).toFixed(1)} / ${Number(total).toFixed(1)} GB`:hasUsage?`Dedicated GPU memory in use: ${Number(used).toFixed(1)} GB across adapters · total unavailable`:'VRAM usage unavailable';
+  const windowsAggregate=source==='windows_pdh';
+  $('gpu-memory').textContent=hasUsage&&total!=null?(windowsAggregate?`Dedicated GPU memory across adapters: ${Number(used).toFixed(1)} / ${Number(total).toFixed(1)} GB`:`VRAM: ${Number(used).toFixed(1)} / ${Number(total).toFixed(1)} GB`):hasUsage?`Dedicated GPU memory in use: ${Number(used).toFixed(1)} GB across adapters · total unavailable`:'VRAM usage unavailable';
   const percent=hasUsage&&total?Math.min(100,Math.max(0,used/total*100)):0;
   $('gpu-meter').style.width=`${percent}%`;
 }
@@ -75,7 +76,7 @@ async function refreshStatus() {
     const status=await api('/status'); $('connection').textContent='Connected';
     if(status.degraded_embeddings){state.degraded=true;$('degraded-banner').classList.remove('hidden');}
     $('active-agent').textContent=status.active_agent||'Idle';
-    const resources=status.resources||{};setMeter('ram',resources.ram_used_gb,resources.ram_total_gb);setGpu(resources.gpu_name,resources.vram_used_gb,resources.vram_total_gb);
+    const resources=status.resources||{};setMeter('ram',resources.ram_used_gb,resources.ram_total_gb);setGpu(resources.gpu_name,resources.vram_used_gb,resources.vram_total_gb,resources.vram_source);
     const running=status.running_tasks||[];$('elapsed').textContent=String(running.length);
     const pending=running.find(task=>task.status==='pending_approval'&&task.approval);
     if(pending) showApproval(pending);

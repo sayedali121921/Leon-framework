@@ -28,6 +28,7 @@ class ResourceUsage:
     vram_used_gb: float | None
     vram_total_gb: float | None
     gpu_name: str | None = None
+    vram_source: str | None = None
 
 
 def _read_windows_dedicated_gpu_memory_gb() -> float | None:
@@ -107,6 +108,37 @@ def _read_windows_dedicated_gpu_memory_gb() -> float | None:
                     pdh.PdhCloseQuery(query)
             except (AttributeError, OSError):
                 pass
+
+
+@lru_cache(maxsize=8)
+def _read_windows_gpu_memory_total_gb(gpu_name: str | None) -> float | None:
+    """Read dedicated memory capacity from the matching Windows display adapter."""
+    if os.name != "nt" or not gpu_name:
+        return None
+    try:
+        import winreg
+
+        target = gpu_name.casefold()
+        total_bytes = 0
+        with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, r"SYSTEM\CurrentControlSet\Control\Video") as root:
+            adapter_count = winreg.QueryInfoKey(root)[0]
+            for index in range(adapter_count):
+                adapter_id = winreg.EnumKey(root, index)
+                try:
+                    with winreg.OpenKey(root, adapter_id + r"\0000") as adapter:
+                        memory_bytes = winreg.QueryValueEx(adapter, "HardwareInformation.qwMemorySize")[0]
+                        raw_name = winreg.QueryValueEx(adapter, "HardwareInformation.AdapterString")[0]
+                except OSError:
+                    continue
+                if isinstance(raw_name, bytes):
+                    adapter_name = raw_name.decode("utf-16le", errors="ignore").strip("\x00 ").casefold()
+                else:
+                    adapter_name = str(raw_name).strip().casefold()
+                if adapter_name and adapter_name in target and isinstance(memory_bytes, int) and memory_bytes > 0:
+                    total_bytes += memory_bytes
+        return round(total_bytes / (1024 ** 3), 1) if total_bytes else None
+    except (ImportError, OSError, TypeError, ValueError):
+        return None
 
 
 @lru_cache(maxsize=1)
@@ -249,6 +281,7 @@ def read_resource_usage() -> ResourceUsage:
 
     vram_used = vram_total = None
     gpu_name = None
+    vram_source = None
     nvidia_smi = shutil.which("nvidia-smi")
     if nvidia_smi:
         try:
@@ -259,18 +292,24 @@ def read_resource_usage() -> ResourceUsage:
             first = next(line for line in output.splitlines() if line.strip())
             gpu_name, used, total = (part.strip() for part in first.split(",", 2))
             vram_used, vram_total = float(used) / 1024, float(total) / 1024
+            vram_source = "nvidia-smi"
         except (OSError, ValueError, StopIteration, subprocess.SubprocessError):
             pass
     if not gpu_name:
         gpu_name = _detected_gpu_name()
     if vram_used is None:
         vram_used = _read_windows_dedicated_gpu_memory_gb()
+        if vram_used is not None:
+            vram_source = "windows_pdh"
+    if vram_total is None:
+        vram_total = _read_windows_gpu_memory_total_gb(gpu_name)
     return ResourceUsage(
         round(ram_used, 1) if ram_used is not None else None,
         round(ram_total, 1) if ram_total is not None else None,
         round(vram_used, 1) if vram_used is not None else None,
         round(vram_total, 1) if vram_total is not None else None,
         gpu_name,
+        vram_source,
     )
 
 
