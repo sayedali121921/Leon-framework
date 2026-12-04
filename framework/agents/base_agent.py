@@ -243,7 +243,7 @@ class RoleAgent:
     ) -> dict[str, Any]:
         """Generate a response; failures are explicit, structured results."""
         # Resolve at call time to avoid the API/orchestrator import cycle.
-        from framework.api.approval import TaskRejected
+        from framework.api.approval import TaskInterrupted, TaskRejected
 
         started = perf_counter()
         context = ""
@@ -412,8 +412,8 @@ class RoleAgent:
                 if citation_validation["status"] in {"missing", "invalid"}:
                     result["review_required"] = True
             return result
-        except TaskRejected:
-            # Operator rejection is terminal control flow for the API handler.
+        except (TaskInterrupted, TaskRejected):
+            # Shutdown interruption and operator rejection are terminal API control flow.
             raise
         except (ModelBackendError, OSError, RuntimeError, ValueError) as exc:
             return self._build_agent_result(
@@ -533,7 +533,7 @@ class RoleAgent:
     ) -> str:
         if not requests:
             return ""
-        from framework.api.approval import TaskRejected
+        from framework.api.approval import TaskInterrupted, TaskRejected
 
         if self.tool_dispatcher is None:
             raise RuntimeError("tool requests were supplied but this agent has no dispatcher")
@@ -572,8 +572,8 @@ class RoleAgent:
                     result = self.tool_dispatcher.invoke(
                         tool_name, payload, capabilities, task_id=task_id,
                     )
-                except TaskRejected:
-                    # Never retry or classify an operator decision as a tool failure.
+                except (TaskInterrupted, TaskRejected):
+                    # Never retry or classify approval control flow as a tool failure.
                     raise
                 except ToolAccessDenied:
                     if state_store:

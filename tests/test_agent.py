@@ -3,12 +3,31 @@ import unittest
 from pathlib import Path
 
 from framework.adapters import InMemoryRAG, StaticBackend
-from framework.agents import create_role_agent
+from framework.agents import RoleAgent, create_role_agent
 from framework.agents.base_agent import count_rag_tokens, truncate_rag_chunk
+from framework.api.approval import TaskInterrupted
 from framework.orchestrator import EventLogger
 
 
 class AgentTests(unittest.TestCase):
+    def test_shutdown_interruption_propagates_out_of_agent_tool_execution(self) -> None:
+        class InterruptingDispatcher:
+            sandbox = None
+
+            def invoke(self, *_args, **_kwargs):
+                raise TaskInterrupted("service shutdown")
+
+        agent = RoleAgent(
+            "general", "Use supplied evidence only.", StaticBackend("unused"),
+            allowed_tools=("parse_nmap",), tool_dispatcher=InterruptingDispatcher(),
+        )
+        with self.assertRaises(TaskInterrupted):
+            agent.run(
+                "Parse the supplied scan.",
+                tool_requests=[{"tool": "parse_nmap", "payload": {"xml": "<nmaprun/>"}}],
+                allowed_tools=("parse_nmap",),
+            )
+
     def test_incomplete_model_answer_is_an_error_not_a_success(self) -> None:
         partial = "The following evidence is required:"
         agent = create_role_agent("general", StaticBackend(partial))

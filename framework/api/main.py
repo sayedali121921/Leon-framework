@@ -14,7 +14,7 @@ from collections.abc import Callable, Mapping, Sequence
 from time import monotonic
 from typing import Any, Literal
 
-from framework.api.approval import ApprovalGate, ApprovalUnavailable, TaskRejected
+from framework.api.approval import ApprovalGate, ApprovalUnavailable, TaskInterrupted, TaskRejected
 from framework.orchestrator import Orchestrator, TaskStore, UnknownAgent
 from framework.orchestrator.investigation import (
     create_investigation_plan,
@@ -422,6 +422,15 @@ def create_app(
             record_plan_status("rejected", "human approval was rejected")
             task_store.update(task_id, "rejected", {"status": "rejected", "error": "human approval was rejected"})
             publish(task_id, "task_rejected", {}, "Task stopped because approval was rejected.")
+        except TaskInterrupted:
+            result = {
+                "status": "error",
+                "failure_class": "interrupted_requires_review",
+                "error": "Task execution was interrupted during service shutdown and requires review.",
+            }
+            record_plan_status("interrupted", result["error"])
+            task_store.update(task_id, "error", result)
+            publish(task_id, "task_interrupted", result, "Task was interrupted during service shutdown and requires review.")
         except TimeoutError:
             record_plan_status("timed_out", "approval timed out")
             try:
@@ -504,6 +513,7 @@ def create_app(
         finally:
             app.state.task_shutdown.set()
             app.state.task_wakeup.set()
+            approval_gate.interrupt_pending()
             _done, pending = await asyncio.wait(workers, timeout=10)
             if pending:
                 logger = getattr(orchestrator, "logger", None)

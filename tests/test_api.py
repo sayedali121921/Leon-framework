@@ -460,6 +460,33 @@ class ApiInterfaceTests(unittest.TestCase):
                 response = client.post("/stream-ticket")
         self.assertEqual(response.status_code, 401)
 
+    def test_shutdown_interrupts_pending_approval_and_marks_task_for_review(self):
+        with tempfile.TemporaryDirectory() as directory:
+            app, store = self.make_stub_app(
+                Path(directory),
+                lambda request, task_id, checkpoint: (
+                    checkpoint(task_id, "approved operation", "high", False)
+                    or {"status": "ok", "response": "should not run"}
+                ),
+            )
+            client = TestClient(app)
+            client.__enter__()
+            try:
+                submitted = client.post("/task", headers={"X-Token": "test-token"}, json={
+                    "task": "wait for approval", "target": "lab.local",
+                })
+                self.assertEqual(submitted.status_code, 202)
+                task_id = submitted.json()["task_id"]
+                deadline = time.monotonic() + 2
+                while time.monotonic() < deadline and store.get_task(task_id)["status"] != "pending_approval":
+                    time.sleep(0.01)
+                self.assertEqual(store.get_task(task_id)["status"], "pending_approval")
+            finally:
+                client.__exit__(None, None, None)
+            record = store.get_task(task_id)
+        self.assertEqual(record["status"], "error")
+        self.assertEqual(record["result"]["failure_class"], "interrupted_requires_review")
+
     def test_web_preset_uses_scan_pipeline_and_reports_live_tool_gate(self):
         with tempfile.TemporaryDirectory() as directory:
             received = []
