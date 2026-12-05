@@ -705,6 +705,19 @@ class RoleAgent:
         requested_tokens = 2048 if getattr(self.model, "supports_grammar", False) else int(
             getattr(self.model, "DEFAULT_MAX_OUTPUT_TOKENS", 1024)
         )
+        if self.logger:
+            self.logger.log(
+                f"model:{self.name}", "ok",
+                {
+                    "event": "model_call_started",
+                    "agent": self.name,
+                    "model": str(getattr(self.model, "model_name", type(self.model).__name__)),
+                    "prompt_sha256": prompt_digest,
+                    "prompt_chars": len(prompt),
+                    "prompt_token_estimate": count_rag_tokens(prompt) + count_rag_tokens(system),
+                    "requested_output_tokens": requested_tokens,
+                }, task_id=task_id,
+            )
         try:
             if getattr(self.model, "supports_grammar", False):
                 raw = self._generate_constrained(prompt, system, allowed_tools)

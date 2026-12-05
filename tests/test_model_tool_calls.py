@@ -47,7 +47,11 @@ class ModelToolCallTests(unittest.TestCase):
             events = logger.list_recent_events(task_id="metrics-task")
 
         model_event = next(event for event in events if event.component == "model:recon")
+        start_event = next(event for event in events if event.detail.get("event") == "model_call_started")
         self.assertEqual(result["status"], "ok")
+        self.assertEqual(start_event.detail["agent"], "recon")
+        self.assertEqual(start_event.detail["model"], "metrics-fixture")
+        self.assertNotIn("private prompt text", json.dumps(start_event.detail))
         self.assertEqual(model_event.detail["event"], "model_call")
         self.assertEqual(model_event.detail["model"], "metrics-fixture")
         self.assertEqual(model_event.detail["finish_reason"], "stop")

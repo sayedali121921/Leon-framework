@@ -84,6 +84,12 @@ class ApiInterfaceTests(unittest.TestCase):
             "detail": {"event": "tool_completed", "tool": "nmap"},
             "latency_ms": 1540,
         }), "nmap finished in 1.5s.")
+        self.assertEqual(format_task_activity_message({
+            "detail": {"event": "model_call_started", "agent": "vuln_triage", "model": "fixture-model"},
+        }), "Vuln Triage is analyzing the current evidence with fixture-model.")
+        self.assertEqual(format_task_activity_message({
+            "detail": {"event": "model_call", "agent": "vuln_triage"}, "latency_ms": 2400,
+        }), "Vuln Triage finished a model response in 2.4s.")
 
     def test_live_tools_fail_fast_off_windows(self):
         with self.assertRaisesRegex(RuntimeError, "Windows with the provisioned Kali WSL sandbox"):

@@ -96,6 +96,8 @@ def format_task_activity_message(event: Mapping[str, Any]) -> str:
         "task_completed": "Task finished.",
         "agent_started": f"{str(detail.get('agent') or 'Agent').replace('_', ' ').title()} started working.",
         "agent_completed": f"{str(detail.get('agent') or 'Agent').replace('_', ' ').title()} finished ({event.get('status', 'unknown')}).",
+        "model_call_started": f"{str(detail.get('agent') or 'Agent').replace('_', ' ').title()} is analyzing the current evidence with {detail.get('model') or 'the configured model'}.",
+        "model_call": f"{str(detail.get('agent') or 'Agent').replace('_', ' ').title()} finished a model response in {float(event.get('latency_ms') or 0) / 1000:.1f}s.",
         "tool_started": f"Running {str(detail.get('tool') or 'analysis tool')}.",
         "tool_completed": f"{str(detail.get('tool') or 'Analysis tool')} finished in {float(event.get('latency_ms') or 0) / 1000:.1f}s.",
         "approval_required": "This task is waiting for your approval.",
