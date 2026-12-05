@@ -6,7 +6,7 @@ from pathlib import Path
 from framework.adapters import ModelBackend, ModelBackendError, StaticBackend
 from framework.agents import create_role_agent
 from framework.orchestrator import EventLogger, Orchestrator
-from framework.orchestrator.orchestrator import _bounded_handoff_events
+from framework.orchestrator.orchestrator import _bounded_handoff_events, _render_state_events
 
 
 class OrchestratorTests(unittest.TestCase):
@@ -40,6 +40,21 @@ class OrchestratorTests(unittest.TestCase):
         self.assertIn("full evidence remains in task history", handoff[1]["content"])
         self.assertEqual(handoff[0]["metadata"], {"tool": "nmap"})
         self.assertLess(sum(len(item["content"]) for item in handoff), 2_000)
+
+    def test_handoff_labels_tool_results_separately_from_agent_assertions(self) -> None:
+        rendered = _render_state_events([
+            {"sequence": 1, "agent": "recon", "event_type": "command_result",
+             "content": '{"ports":[80]}', "metadata": {"tool": "nmap", "status": "ok"}},
+            {"sequence": 2, "agent": "recon", "event_type": "agent_result",
+             "content": "Port 80 is confirmed vulnerable.", "metadata": {"status": "ok"}},
+            {"sequence": 3, "agent": "verifier", "event_type": "verification_result",
+             "content": "no matching verifier was requested", "metadata": {"passed": False}},
+        ])
+
+        self.assertLess(rendered.index("RECORDED TOOL RESULTS"), rendered.index("PRIOR AGENT ASSESSMENTS"))
+        self.assertIn("tool=nmap; status=ok", rendered)
+        self.assertIn("PRIOR AGENT ASSESSMENTS (model-generated and unverified)", rendered)
+        self.assertIn("CONTROL AND VERIFICATION EVENTS", rendered)
 
     def test_safe_mode_withholds_tool_schemas_from_the_agent(self) -> None:
         backend = StaticBackend("analysis only")
