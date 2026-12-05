@@ -12,7 +12,7 @@ from fastapi.testclient import TestClient
 from starlette.websockets import WebSocketDisconnect
 
 from framework.adapters import InMemoryRAG, StaticBackend
-from framework.api.main import _validate_live_tools_platform, create_app
+from framework.api.main import _validate_live_tools_platform, create_app, format_task_activity_message
 from framework.orchestrator import EventLogger, Orchestrator, TaskStore
 from framework.agents import create_role_agent
 from framework.interface.api_client import APIClient
@@ -73,6 +73,18 @@ class ApiRecoveryTests(unittest.TestCase):
 
 
 class ApiInterfaceTests(unittest.TestCase):
+    def test_activity_messages_describe_agent_and_tool_progress(self):
+        self.assertEqual(format_task_activity_message({
+            "detail": {"event": "agent_started", "agent": "vuln_triage"},
+        }), "Vuln Triage started working.")
+        self.assertEqual(format_task_activity_message({
+            "detail": {"event": "tool_started", "tool": "nmap"},
+        }), "Running nmap.")
+        self.assertEqual(format_task_activity_message({
+            "detail": {"event": "tool_completed", "tool": "nmap"},
+            "latency_ms": 1540,
+        }), "nmap finished in 1.5s.")
+
     def test_live_tools_fail_fast_off_windows(self):
         with self.assertRaisesRegex(RuntimeError, "Windows with the provisioned Kali WSL sandbox"):
             _validate_live_tools_platform("posix")

@@ -229,6 +229,11 @@ class Orchestrator:
             elif index:
                 current_task = f"An earlier configured agent failed. Provide an independent review.\n\nTask:\n{task}"
             self._set_active(tracking_id, task_id, candidate, step_number)
+            if task_id and self.logger:
+                self.logger.log("orchestrator", "ok", {
+                    "event": "agent_started", "agent": candidate, "step": step_number,
+                    "fallback": bool(index),
+                }, task_id=task_id)
             try:
                 run_options = {
                     "task_id": task_id,

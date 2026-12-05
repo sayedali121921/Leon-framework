@@ -560,6 +560,10 @@ class RoleAgent:
                     state_store.log_event(task_id, "watchdog", "watchdog_triggered", "repeated command in one agent response", {"tool": tool_name})
                 raise ValueError("repeated identical tool call blocked")
             seen.add(signature)
+            if self.logger:
+                self.logger.log(f"tool:{tool_name}", "ok", {
+                    "event": "tool_started", "tool": tool_name, "agent": self.name,
+                }, task_id=task_id)
             idempotent_tools = self.idempotent_tools
             if idempotent_tools is None:
                 idempotent_tools = tuple(name for name, policy in TOOL_DEFINITIONS.items() if policy.get("idempotent", False))
@@ -634,7 +638,7 @@ class RoleAgent:
     def _log_tool_event(self, tool_name: str, status: str, detail: dict[str, Any], started: float, task_id: str | None) -> None:
         if self.logger:
             self.logger.log(
-                f"tool:{tool_name}", status, detail,
+                f"tool:{tool_name}", status, {"event": "tool_completed", "tool": tool_name, **detail},
                 round((perf_counter() - started) * 1000), task_id,
             )
 
@@ -745,6 +749,7 @@ class RoleAgent:
                 f"agent:{self.name}",
                 status,
                 {
+                    "event": "agent_completed", "agent": self.name,
                     "allowed_tools": list(self.allowed_tools), "error": error,
                     "failure_class": failure_class, "rag_snapshot": rag_snapshot,
                     "model": model_name, "prompt_sha256": prompt_digest,

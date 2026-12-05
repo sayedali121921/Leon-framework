@@ -79,6 +79,7 @@ def build_app():
         CSS = """
         Screen { layout: vertical; }
         #status { height: 3; border: round $primary; padding: 0 1; }
+        #activity { height: 3; border: round $success; padding: 0 1; }
         #logs { height: 1fr; border: round $secondary; }
         #form { height: auto; border: round $primary; padding: 0 1; }
         #target, #preset { width: 1fr; }
@@ -109,6 +110,7 @@ def build_app():
         def compose(self) -> ComposeResult:
             yield Header()
             yield Static("Connecting to backend…", id="status")
+            yield Static("No task selected. Submit a task or open one from history.", id="activity")
             yield Static("Safe Mode: ON · d toggles raw event details · h opens history · s changes safety mode", id="notice")
             yield RichLog(id="logs", wrap=True, markup=False, highlight=False)
             with Vertical(id="form"):
@@ -143,8 +145,11 @@ def build_app():
                     for event in self.client.stream_task_events(self.task_id):
                         if self._stop.is_set():
                             break
+                        if not self.task_id or event.get("task_id") != self.task_id:
+                            continue
                         self.call_from_thread(self._set_stream_state, "Live")
                         self.call_from_thread(self._append, f"{event.get('timestamp', '')}  {event.get('message', 'Task activity recorded.')}", event.get("raw"))
+                        self.call_from_thread(self._set_activity, event.get("message", "Task activity recorded."))
                         if event.get("type") == "approval_required":
                             self.call_from_thread(self._refresh_status)
                 except Exception:
@@ -190,6 +195,9 @@ def build_app():
         def _set_status(self, text: str) -> None:
             self.query_one("#status", Static).update(text)
 
+        def _set_activity(self, text: str) -> None:
+            self.query_one("#activity", Static).update(f"Current activity: {text}")
+
         def _show_approval(self, task: dict[str, Any]) -> None:
             approval = task.get("approval") or {}
             self.task_id = task["task_id"]
@@ -221,6 +229,8 @@ def build_app():
                     preset = ""
                 result = self.client.submit_task(description, target, str(preset) or None, self.safe_mode)
                 self.task_id = result["task_id"]
+                self.query_one("#logs", RichLog).clear()
+                self._set_activity("Task submitted; waiting for the first progress event.")
                 self._append(f"Task submitted: {self.task_id}")
                 self._refresh_status()
             except (ValueError, APIUnavailable) as exc:
@@ -267,6 +277,8 @@ def build_app():
             self.query_one("#logs", RichLog).clear()
             for event in events:
                 self._append(f"{event.get('timestamp', '')}  {event.get('message', 'Task activity recorded.')}", event.get("raw"))
+            if events:
+                self._set_activity(events[-1].get("message", "Task activity recorded."))
 
         def action_toggle_details(self) -> None:
             self.details = not self.details

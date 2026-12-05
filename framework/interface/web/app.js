@@ -41,6 +41,7 @@ function api(path, options={}) {
 function friendly(error) { return error?.message || 'The request failed. Open Advanced details for more information.'; }
 function timeLabel(value) { try { return new Date(value).toLocaleTimeString(); } catch { return ''; } }
 function addLog(event) {
+  if (event.task_id && event.task_id === state.selectedTask && event.message) $('current-activity').textContent=event.message;
   const row=document.createElement('article'); row.className='log-row';
   const time=document.createElement('time'); time.textContent=timeLabel(event.timestamp);
   const message=document.createElement('span'); message.textContent=event.message || 'Task activity recorded.';
@@ -58,7 +59,7 @@ async function connectStream() {
     const url=new URL('/stream',state.base); url.protocol=scheme; url.searchParams.set('ticket',ticket);
     const socket=new WebSocket(url); state.ws=socket;
     socket.onopen=()=>{$('stream-state').textContent='Live';};
-    socket.onmessage=message=>{try{const event=JSON.parse(message.data);addLog(event);if(event.type==='approval_required') refreshStatus();}catch{addLog({message:'A live event could not be displayed.',raw:message.data});}};
+    socket.onmessage=message=>{try{const event=JSON.parse(message.data);if(event.task_id&&event.task_id===state.selectedTask)addLog(event);if(event.type==='approval_required') refreshStatus();}catch{addLog({message:'A live event could not be displayed.',raw:message.data});}};
     socket.onclose=()=>{if ($('app').classList.contains('hidden')) return; $('stream-state').textContent='Reconnecting…';setTimeout(connectStream,1200);};
     socket.onerror=()=>{$('stream-state').textContent='Reconnecting…';};
   } catch(error) {
@@ -101,7 +102,7 @@ async function loadHistory() {
       const outcomeLabels={completed:'Completed',partial:'Partial results',preview_only:'Not run (Safe Mode)',blocked:'Blocked',incomplete:'Needs more evidence',failed:'Failed'};
       extra.textContent=item.target+' · '+(outcomeLabels[item.outcome]||item.status)+' · '+item.time_taken_seconds.toFixed(1)+'s';
       extra.title=item.outcome_message||'';button.append(extra);
-      button.onclick=async()=>{state.selectedTask=item.task_id;try{const logs=await api(`/history/${encodeURIComponent(item.task_id)}/logs`);$('logs').replaceChildren();for(const event of logs.events||[])addLog(event);$('logs').scrollTop=$('logs').scrollHeight;}catch(error){addLog({message:friendly(error),raw:error.message});}};$('history').append(button);
+      button.onclick=async()=>{state.selectedTask=item.task_id;$('logs').replaceChildren();$('current-activity').textContent='Loading task activity…';try{const logs=await api(`/history/${encodeURIComponent(item.task_id)}/logs`);for(const event of logs.events||[])addLog(event);$('logs').scrollTop=$('logs').scrollHeight;}catch(error){addLog({message:friendly(error),raw:error.message});}};$('history').append(button);
     }
   } catch(error){addLog({message:friendly(error),raw:error.message});}
 }
@@ -110,7 +111,7 @@ async function submitTask() {
   if(!target||target.length>2048||target==='*'||['all','any','anywhere','0.0.0.0','0.0.0.0/0','::','::/0'].includes(target.toLowerCase())){$('form-error').textContent='Enter a specific target or scope. Wildcards are not allowed.';return;}
   if(!task){$('form-error').textContent='Enter a task description.';return;}
   $('submit').disabled=true;
-  try {const result=await api('/task',{method:'POST',body:JSON.stringify({task,target,preset:$('preset').value||null,safe_mode:state.safe})});state.selectedTask=result.task_id;addLog({message:`Task queued: ${result.task_id}`,raw:result});await loadHistory();await refreshStatus();}
+  try {const result=await api('/task',{method:'POST',body:JSON.stringify({task,target,preset:$('preset').value||null,safe_mode:state.safe})});state.selectedTask=result.task_id;$('logs').replaceChildren();$('current-activity').textContent='Task queued; waiting for agent progress.';addLog({task_id:result.task_id,message:`Task queued: ${result.task_id}`,raw:result});await loadHistory();await refreshStatus();}
   catch(error){$('form-error').textContent=friendly(error);}
   finally{$('submit').disabled=false;}
 }
