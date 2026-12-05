@@ -60,6 +60,33 @@ class ModelToolCallTests(unittest.TestCase):
         self.assertIn("<tool_output", backend.calls[1])
         self.assertIn("<tool_output", backend.calls[2])
 
+    def test_model_cannot_repeat_a_tool_with_different_arguments(self) -> None:
+        class RepeatingBackend(ModelBackend):
+            def __init__(self):
+                self.calls = []
+
+            def generate(self, prompt, system="", tools=None, keep_alive="5m"):
+                self.calls.append({"prompt": prompt, "tools": tools or []})
+                request = {"function": {"name": "parse_nmap", "arguments": {"xml": f"<nmaprun>{len(self.calls)}</nmaprun>"}}}
+                if len(self.calls) <= 2:
+                    return {"content": "", "tool_calls": [request]}
+                return {"content": "One scan was parsed; no further scan was run."}
+
+        backend = RepeatingBackend()
+        dispatcher = ToolDispatcher(PythonFallbackSandbox())
+        agent = create_role_agent(
+            "recon", backend, allowed_tools=("parse_nmap",),
+            sandbox=PythonFallbackSandbox(), tool_dispatcher=dispatcher,
+        )
+        with patch.object(dispatcher, "invoke", return_value={"parser": "python", "host_count": 0, "hosts": []}) as invoke:
+            result = agent.run("review the scan")
+
+        self.assertEqual(result["status"], "ok")
+        self.assertEqual(invoke.call_count, 1)
+        self.assertEqual(backend.calls[1]["tools"], [])
+        self.assertEqual(backend.calls[2]["tools"], [])
+        self.assertIn("already been attempted once", backend.calls[2]["prompt"])
+
     def test_agent_executes_only_declared_model_tool_calls_in_the_sandbox(self) -> None:
         backend = ToolCallingBackend()
         with tempfile.TemporaryDirectory() as directory:

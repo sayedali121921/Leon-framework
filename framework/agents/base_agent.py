@@ -315,7 +315,12 @@ class RoleAgent:
                 query_text = re.sub(r"\s+", " ", re.sub(r"<[^>]*>", " ", active_retrieval_query)).strip()[:2_000]
                 retrieved_documents, _cache_hit = self._retrieve_rag_documents(query_text)
                 context = "\n\nRelevant local snapshot context:\n" + "\n---\n".join(retrieved_documents)
-            tool_context = self._execute_tool_requests(tool_requests or [], selected_tools, task_id=task_id, seen_calls=seen_tool_calls)
+            initial_tool_requests = tool_requests or []
+            tool_context = self._execute_tool_requests(initial_tool_requests, selected_tools, task_id=task_id, seen_calls=seen_tool_calls)
+            attempted_tool_names = {
+                request.get("tool") for request in initial_tool_requests
+                if isinstance(request, dict) and isinstance(request.get("tool"), str)
+            }
             if tool_context:
                 context += "\n\nSandboxed tool results:\n" + tool_context
             template_name = {"ctf_analyst": "whiterabbitneo"}.get(self.name, self.name)
@@ -337,9 +342,28 @@ class RoleAgent:
                     break
                 if len(requests) != 1:
                     raise ValueError("one tool call is allowed per model decision so results can inform the next action")
+                tool_name = requests[0].get("tool")
+                if tool_name in attempted_tool_names:
+                    repeat_notice = (
+                        f"The {tool_name} tool has already been attempted once for this task. Do not call it again. "
+                        "Use the recorded result and provide a concise evidence-based assessment, or state what remains unknown."
+                    )
+                    final_prompt = self._build_bounded_prompt(
+                        task,
+                        (context + "\n\nSandboxed tool results:\n" + accumulated_tool_context
+                         + "\n\nExecution control:\n" + repeat_notice).strip(),
+                    )
+                    prompt_digest = hashlib.sha256(f"{system}\0{final_prompt}".encode("utf-8")).hexdigest()
+                    if getattr(self.model, "supports_grammar", False):
+                        raw = self._generate_constrained(final_prompt, system, ())
+                    else:
+                        raw = self.model.generate(final_prompt, system=system, tools=[])
+                    break
+                available_tools = tuple(name for name in selected_tools if name not in attempted_tool_names)
+                attempted_tool_names.add(tool_name)
                 try:
                     result_context = self._execute_tool_requests(
-                        requests, selected_tools, task_id=task_id, seen_calls=seen_tool_calls,
+                        requests, available_tools, task_id=task_id, seen_calls=seen_tool_calls,
                     )
                 except ValueError as exc:
                     if "repeated identical tool call blocked" not in str(exc):
@@ -366,7 +390,7 @@ class RoleAgent:
                 if not result_context:
                     break
                 accumulated_tool_context += "\n" + result_context
-                if requests[0].get("tool") not in selected_tools:
+                if requests[0].get("tool") not in available_tools:
                     denied_prompt = self._build_bounded_prompt(
                         task,
                         (context + "\n\nTool request result:\n" + accumulated_tool_context).strip(),
@@ -379,10 +403,11 @@ class RoleAgent:
                     (context + "\n\nSandboxed tool results:\n" + accumulated_tool_context).strip(),
                 )
                 prompt_digest = hashlib.sha256(f"{system}\0{next_prompt}".encode("utf-8")).hexdigest()
+                remaining_tools = tuple(name for name in selected_tools if name not in attempted_tool_names)
                 if getattr(self.model, "supports_grammar", False):
-                    raw = self._generate_constrained(next_prompt, system, selected_tools)
+                    raw = self._generate_constrained(next_prompt, system, remaining_tools)
                 else:
-                    raw = self.model.generate(next_prompt, system=system, tools=self._tool_definitions(selected_tools))
+                    raw = self.model.generate(next_prompt, system=system, tools=self._tool_definitions(remaining_tools))
                 if round_number == MAX_TOOL_ROUNDS - 1 and self._tool_requests_from_model(raw):
                     raise ValueError("agent reached the live-tool decision limit")
             response = raw.get("content", raw)
