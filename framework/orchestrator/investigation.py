@@ -124,6 +124,8 @@ def finalize_investigation_report(
             citation_records.append({
                 "agent": stage_name,
                 "status": citation_validation.get("status"),
+                "validation_type": citation_validation.get("validation_type", "citation_membership_only"),
+                "claim_entailment": citation_validation.get("claim_entailment", "not_assessed"),
                 "retrieved_citations": citation_validation.get("retrieved_citations", []),
                 "cited_citations": citation_validation.get("cited_citations", []),
                 "unknown_citations": citation_validation.get("unknown_citations", []),

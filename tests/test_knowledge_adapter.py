@@ -62,7 +62,10 @@ class ArchiveAdapterTests(unittest.TestCase):
     def test_citation_validation_requires_a_retrieved_source(self) -> None:
         source = "Source citation: [archive-source:ExampleRepo:guide.md#chunk-1@0123456789abcdef0123456789abcdef01234567]"
         citation = "[archive-source:ExampleRepo:guide.md#chunk-1@0123456789abcdef0123456789abcdef01234567]"
-        self.assertEqual(validate_source_citations(f"Evidence {citation}", [source])["status"], "valid")
+        valid = validate_source_citations(f"Evidence {citation}", [source])
+        self.assertEqual(valid["status"], "valid")
+        self.assertEqual(valid["validation_type"], "citation_membership_only")
+        self.assertEqual(valid["claim_entailment"], "not_assessed")
         self.assertEqual(validate_source_citations("Evidence", [source])["status"], "missing")
         self.assertEqual(validate_source_citations("Evidence [archive-source:Other:bad.md#id@0123456789abcdef0123456789abcdef01234567]", [source])["status"], "invalid")
 

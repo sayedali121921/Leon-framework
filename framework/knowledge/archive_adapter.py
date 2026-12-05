@@ -153,6 +153,8 @@ def validate_source_citations(response: str, retrieved_documents: list[str]) -> 
     status = "no_sources" if not allowed else "invalid" if unknown else "missing" if missing else "valid"
     return {
         "status": status,
+        "validation_type": "citation_membership_only",
+        "claim_entailment": "not_assessed",
         "retrieved_citations": allowed,
         "cited_citations": cited,
         "unknown_citations": unknown,

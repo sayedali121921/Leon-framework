@@ -405,6 +405,11 @@ class TaskScopedExecutionTests(unittest.TestCase):
         report = finalize_investigation_report(plan, {
             "agent": "recon", "status": "ok", "response": "Possible issue, not confirmed.",
             "verification_results": [{"check": "port_open", "passed": False}],
+            "citation_validation": {
+                "status": "valid", "validation_type": "citation_membership_only",
+                "claim_entailment": "not_assessed", "retrieved_citations": ["[archive-source:fixture]"],
+                "cited_citations": ["[archive-source:fixture]"], "unknown_citations": [],
+            },
         }, [{
             "event_id": "tool-event", "kind": "tool_execution_error",
             "detail": {"tool": "fixture_probe", "error": "FileNotFoundError: missing"},
@@ -413,6 +418,7 @@ class TaskScopedExecutionTests(unittest.TestCase):
         self.assertEqual(report["verified_findings"], [])
         self.assertEqual(report["checks_not_passed"][0]["classification"], "not_verified")
         self.assertEqual(report["tool_evidence"][0]["error_type"], "FileNotFoundError")
+        self.assertEqual(report["retrieval_provenance"][0]["claim_entailment"], "not_assessed")
 
 
 if __name__ == "__main__":
