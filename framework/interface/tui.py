@@ -327,8 +327,8 @@ def main() -> None:
     args = parser.parse_args()
     try:
         connection = load_connection(host=args.host, port=args.port, token=args.token)
-        app = build_app(connection)
-        app().run()
+        app = build_app()
+        app(connection).run()
     except (ValueError, APIUnavailable, RuntimeError) as exc:
         raise SystemExit(str(exc)) from exc
 
