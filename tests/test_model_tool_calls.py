@@ -29,6 +29,33 @@ class ToolCallingBackend(ModelBackend):
 
 
 class ModelToolCallTests(unittest.TestCase):
+    def test_model_call_logs_bounded_metrics_without_prompt_or_reasoning_text(self) -> None:
+        class MetricsBackend(ModelBackend):
+            model_name = "metrics-fixture"
+
+            def generate(self, prompt, system="", tools=None, keep_alive="5m"):
+                return {
+                    "content": "A concise answer.", "finish_reason": "stop",
+                    "reasoning_content": "private reasoning must not be logged",
+                    "usage": {"prompt_tokens": 42, "completion_tokens": 5, "unexpected": "text"},
+                }
+
+        with tempfile.TemporaryDirectory() as directory:
+            logger = EventLogger(Path(directory) / "events.db")
+            agent = create_role_agent("recon", MetricsBackend(), logger=logger)
+            result = agent.run("private prompt text", task_id="metrics-task")
+            events = logger.list_recent_events(task_id="metrics-task")
+
+        model_event = next(event for event in events if event.component == "model:recon")
+        self.assertEqual(result["status"], "ok")
+        self.assertEqual(model_event.detail["event"], "model_call")
+        self.assertEqual(model_event.detail["model"], "metrics-fixture")
+        self.assertEqual(model_event.detail["finish_reason"], "stop")
+        self.assertTrue(model_event.detail["hidden_reasoning_present"])
+        self.assertEqual(model_event.detail["usage"], {"prompt_tokens": 42, "completion_tokens": 5})
+        self.assertNotIn("private prompt text", json.dumps(model_event.detail))
+        self.assertNotIn("private reasoning must not be logged", json.dumps(model_event.detail))
+
     def test_model_can_choose_a_followup_tool_after_reading_the_first_result(self) -> None:
         class SequentialBackend(ModelBackend):
             def __init__(self):

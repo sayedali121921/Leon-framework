@@ -148,6 +148,13 @@ class LlamaServerBackend(ModelBackend):
         normalized = dict(message)
         normalized["finish_reason"] = finish_reason
         normalized["recovery_attempts"] = _recovery_attempt
+        for metrics_key in ("usage", "timings"):
+            metrics = result.get(metrics_key)
+            if isinstance(metrics, Mapping):
+                normalized[metrics_key] = {
+                    str(key): value for key, value in metrics.items()
+                    if isinstance(value, (int, float)) and not isinstance(value, bool)
+                }
         return normalized
 
     def _verify_model_pin(self) -> None:

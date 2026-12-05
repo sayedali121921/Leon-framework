@@ -107,6 +107,25 @@ class LlamaGrammarTests(unittest.TestCase):
         self.assertEqual(result["content"], "complete")
         self.assertEqual(open_url.call_count, 2)
 
+    def test_llama_server_preserves_numeric_usage_and_timing_metadata(self):
+        with tempfile.TemporaryDirectory() as directory:
+            model = Path(directory) / "model.gguf"
+            model.write_bytes(b"fixture")
+            backend = LlamaServerBackend(
+                "http://127.0.0.1:8080", "small-local", directory,
+                model_path=model, model_sha256=hashlib.sha256(b"fixture").hexdigest(),
+            )
+            returned = json.dumps({
+                "choices": [{"message": {"content": "answer"}, "finish_reason": "stop"}],
+                "usage": {"prompt_tokens": 50, "completion_tokens": 3, "ignored": "text"},
+                "timings": {"prompt_ms": 7.5, "predicted_ms": 12.0, "note": "discard"},
+            }).encode()
+            with patch("framework.adapters.model_adapter.urlopen", return_value=io.BytesIO(returned)):
+                result = backend.generate("prompt", "system")
+
+        self.assertEqual(result["usage"], {"prompt_tokens": 50, "completion_tokens": 3})
+        self.assertEqual(result["timings"], {"prompt_ms": 7.5, "predicted_ms": 12.0})
+
     def test_llama_server_rejects_response_still_truncated_after_bounded_retries(self):
         with tempfile.TemporaryDirectory() as directory:
             model = Path(directory) / "model.gguf"
