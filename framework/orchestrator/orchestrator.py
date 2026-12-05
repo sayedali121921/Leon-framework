@@ -345,6 +345,26 @@ class Orchestrator:
                     )
             results.append(output)
             if output["status"] != "ok":
+                completed = [
+                    {
+                        "agent": prior.get("agent"),
+                        "status": prior.get("status"),
+                        "response": str(prior.get("response", ""))[:4_000],
+                    }
+                    for prior in results[:-1]
+                    if prior.get("status") == "ok"
+                ]
+                if completed:
+                    output["partial_results"] = completed
+                    if not str(output.get("response", "")).strip():
+                        rendered = "\n\n".join(
+                            f"{item['agent']} (completed):\n{item['response']}"
+                            for item in completed
+                        )
+                        output["response"] = (
+                            f"Pipeline stopped at {output.get('agent', name)}; earlier completed results are preserved below.\n\n"
+                            + rendered
+                        )
                 break
             if self.state is None:
                 prior_outputs.append(f"{output['agent']}:\n{output['response']}")

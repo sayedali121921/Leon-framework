@@ -85,6 +85,34 @@ class OrchestratorTests(unittest.TestCase):
         self.assertIn("lacked evidence", results[0]["outcome_message"])
         self.assertEqual(writer.calls, 0)
 
+    def test_pipeline_failure_exposes_earlier_completed_results(self) -> None:
+        class FixedAgent:
+            def __init__(self, name, result):
+                self.name = name
+                self.result = result
+                self.allowed_tools = ()
+
+            def run(self, *_args, **_kwargs):
+                return {"agent": self.name, **self.result}
+
+        recon = FixedAgent("recon", {"status": "ok", "response": "Open ports: 80 and 443."})
+        triage = FixedAgent("vuln_triage", {
+            "status": "error", "response": "", "error": "model backend unavailable",
+            "failure_class": "model_backend_error", "review_required": True,
+        })
+        orchestrator = Orchestrator()
+        orchestrator.register_agent(recon)
+        orchestrator.register_agent(triage)
+
+        results = orchestrator.run_pipeline("review scan", ["recon", "vuln_triage"])
+
+        self.assertEqual(len(results), 2)
+        self.assertEqual(results[-1]["status"], "error")
+        self.assertEqual(results[-1]["partial_results"], [{
+            "agent": "recon", "status": "ok", "response": "Open ports: 80 and 443.",
+        }])
+        self.assertIn("Open ports: 80 and 443.", results[-1]["response"])
+
     def test_handoff_context_keeps_tool_evidence_and_bounds_agent_history(self) -> None:
         events = [
             {"sequence": 1, "agent": "old", "event_type": "task_note", "content": "irrelevant" * 500, "metadata": {}},
