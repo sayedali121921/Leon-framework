@@ -333,10 +333,14 @@ def create_app(
             result = {**steps[-1], "pipeline": request["pipeline"], "steps": steps}
             failed_agents = [step.get("agent", "unknown") for step in steps if step.get("status") != "ok"]
             if failed_agents:
+                terminal_step = steps[-1]
                 result.update({
                     "status": "error",
                     "error": "Pipeline analysis failed for: " + ", ".join(failed_agents),
-                    "failure_class": "pipeline_agent_failure",
+                    "failure_class": (
+                        terminal_step.get("failure_class") or "review_required"
+                        if terminal_step.get("review_required") else "pipeline_agent_failure"
+                    ),
                     "failed_agents": failed_agents,
                     "review_required": True,
                 })

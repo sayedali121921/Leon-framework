@@ -235,7 +235,8 @@ class ApiInterfaceTests(unittest.TestCase):
         self.assertEqual(result["result"]["failure_class"], "review_required")
         self.assertTrue(result["result"]["review_required"])
         self.assertTrue(result["result"]["investigation_report"]["steps"][0]["review_required"])
-        self.assertEqual(result["result"]["response"], "Summary prepared.")
+        self.assertEqual(result["result"]["response"], "An uncited assertion.")
+        self.assertEqual(len(result["result"]["steps"]), 1)
 
     def test_simultaneous_task_submissions_cannot_exceed_capacity(self):
         with tempfile.TemporaryDirectory() as directory:

@@ -25,6 +25,66 @@ class OrchestratorTests(unittest.TestCase):
             [tool["function"]["name"] for tool in backend.calls[0]["tools"]], ["parse_nmap"],
         )
 
+    def test_pipeline_stops_after_review_required_evidence_stage(self) -> None:
+        class FixedAgent:
+            def __init__(self, name, result):
+                self.name = name
+                self.result = result
+                self.calls = 0
+                self.allowed_tools = ()
+
+            def run(self, *_args, **_kwargs):
+                self.calls += 1
+                return {"agent": self.name, **self.result}
+
+        recon = FixedAgent("recon", {
+            "status": "ok", "response": "Some scan output is preserved.",
+            "review_required": True, "failure_class": "tool_execution_failed",
+        })
+        writer = FixedAgent("report_writer", {"status": "ok", "response": "report"})
+        orchestrator = Orchestrator()
+        orchestrator.register_agent(recon)
+        orchestrator.register_agent(writer)
+
+        results = orchestrator.run_pipeline("review scan", ["recon", "report_writer"])
+
+        self.assertEqual(len(results), 1)
+        self.assertEqual(results[0]["status"], "error")
+        self.assertTrue(results[0]["review_required"])
+        self.assertEqual(results[0]["failure_class"], "tool_execution_failed")
+        self.assertEqual(recon.calls, 1)
+        self.assertEqual(writer.calls, 0)
+
+    def test_pipeline_stops_on_insufficient_evidence(self) -> None:
+        class FixedAgent:
+            def __init__(self, name, result):
+                self.name = name
+                self.result = result
+                self.calls = 0
+                self.allowed_tools = ()
+
+            def run(self, *_args, **_kwargs):
+                self.calls += 1
+                return {"agent": self.name, **self.result}
+
+        triage = FixedAgent("vuln_triage", {
+            "status": "ok", "response": "Insufficient evidence.",
+            "failure_class": "insufficient_evidence",
+        })
+        writer = FixedAgent("report_writer", {"status": "ok", "response": "report"})
+        orchestrator = Orchestrator()
+        orchestrator.register_agent(triage)
+        orchestrator.register_agent(writer)
+
+        results = orchestrator.run_pipeline("assess scan", ["vuln_triage", "report_writer"])
+
+        self.assertEqual(len(results), 1)
+        self.assertEqual(results[0]["status"], "error")
+        self.assertEqual(results[0]["outcome"], "incomplete")
+        self.assertTrue(results[0]["review_required"])
+        self.assertIn("lacked evidence", results[0]["outcome_message"])
+        self.assertEqual(writer.calls, 0)
+
     def test_handoff_context_keeps_tool_evidence_and_bounds_agent_history(self) -> None:
         events = [
             {"sequence": 1, "agent": "old", "event_type": "task_note", "content": "irrelevant" * 500, "metadata": {}},

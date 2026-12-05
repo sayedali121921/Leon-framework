@@ -331,6 +331,18 @@ class Orchestrator:
                 current_task, name, task_id=task_id, allowed_tools=allowed_tools,
                 disable_tools=disable_tools,
             )
+            needs_review = output.get("review_required") or output.get("failure_class") == "insufficient_evidence"
+            if needs_review and output.get("status") == "ok":
+                output = dict(output)
+                output["status"] = "error"
+                output["review_required"] = True
+                output.setdefault("failure_class", "review_required")
+                if output.get("failure_class") == "insufficient_evidence":
+                    output["outcome"] = "incomplete"
+                    output["outcome_message"] = (
+                        "Stopped because this stage lacked evidence for the next analysis step. "
+                        "Earlier results are preserved for review."
+                    )
             results.append(output)
             if output["status"] != "ok":
                 break
