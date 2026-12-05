@@ -8,7 +8,7 @@ from unittest.mock import Mock, patch
 import time
 
 from fastapi.testclient import TestClient
-from framework.adapters import ModelBackend
+from framework.adapters import ModelBackend, StaticBackend
 from framework.agents import create_role_agent
 from framework.api import create_app
 from framework.orchestrator import Orchestrator
@@ -377,6 +377,61 @@ class TaskScopedExecutionTests(unittest.TestCase):
         self.assertEqual(report["agent_assertions"][0]["classification"], "model_assertion")
         self.assertIn("<tool_output", model.prompts[1])
         self.assertEqual(status["live_tool_unavailable"], {"gobuster": "wordlist is not installed"})
+
+    def test_live_ctf_analyst_receives_only_recon_tools_when_safe_mode_is_off(self):
+        class CtfModel(ModelBackend):
+            def __init__(self):
+                self.calls = []
+
+            def generate(self, prompt, system="", tools=None, keep_alive="5m"):
+                self.calls.append({"prompt": prompt, "tools": tools or []})
+                if len(self.calls) == 1:
+                    return {"content": "", "tool_calls": [{"function": {
+                        "name": "fixture_probe", "arguments": {"target": "192.168.10.8"},
+                    }}]}
+                return {"content": "Recorded the fixture reconnaissance output."}
+
+        exploit_tool = RegisteredTool(
+            name="fixture_exploit", binary_path="/usr/bin/fixture_exploit",
+            argument_template=["{target}"], timeout_seconds=2, idempotent=False,
+            risk_level="exploitation", requires_approval=True,
+        )
+        model = CtfModel()
+        logger = EventLogger(Path(self.tempdir.name) / "ctf-events.db")
+        orchestrator = Orchestrator(logger=logger)
+        orchestrator.register_agent(create_role_agent("recon", StaticBackend("recon"), logger=logger))
+        orchestrator.register_agent(create_role_agent("ctf_analyst", model, logger=logger))
+        task_store = TaskStore(Path(self.tempdir.name) / "ctf-tasks.db")
+        sandbox = Mock()
+        sandbox.run_tool.return_value = subprocess.CompletedProcess([], 0, "fixture scan output", "")
+        with patch.dict("os.environ", {"CYBER_AGENT_ENABLE_LIVE_TOOLS": "1"}), \
+                patch("framework.tools.WSLSandboxRunner", return_value=sandbox), \
+                patch("framework.tools.discover_tool_registry", return_value=ToolDiscoveryResult(
+                    {self.tool.name: self.tool, exploit_tool.name: exploit_tool}, {},
+                )):
+            app = create_app(
+                orchestrator, task_store, expected_token="fixture",
+                verification_scope=TargetScope(allowed_cidrs=["192.168.10.0/24"]),
+            )
+            with TestClient(app) as client:
+                response = client.post("/task", headers={"X-Token": "fixture"}, json={
+                    "task": "Investigate this authorized CTF target", "target": "192.168.10.8",
+                    "agent": "ctf_analyst", "safe_mode": False,
+                })
+                self.assertEqual(response.status_code, 202)
+                task_id = response.json()["task_id"]
+                deadline = time.monotonic() + 5
+                while time.monotonic() < deadline:
+                    record = client.get(f"/task/{task_id}", headers={"X-Token": "fixture"}).json()
+                    if record["status"] in {"completed", "error"}:
+                        break
+                    time.sleep(0.01)
+
+        self.assertEqual(record["status"], "completed", record)
+        self.assertEqual(sandbox.run_tool.call_count, 1)
+        tool_names = [entry["function"]["name"] for entry in model.calls[0]["tools"]]
+        self.assertEqual(tool_names, ["fixture_probe"])
+        self.assertIn("fixture scan output", model.calls[1]["prompt"])
 
     def test_investigation_plan_rejects_forward_dependencies_and_preserves_parallelism(self):
         plan = create_investigation_plan({

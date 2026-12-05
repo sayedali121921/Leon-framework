@@ -289,6 +289,26 @@ def create_app(
             "compatible registered tool when one is available. Never invent credentials, flags, or results, and do "
             "not broaden the stated scope."
         )
+        ctf_analyst = orchestrator.agents.get("ctf_analyst")
+        if ctf_analyst is not None:
+            # Challenge tasks are often routed directly to this analyst. Give it
+            # only non-invasive discovery tools; exploitation tools stay with the
+            # explicitly configured recon workflow and retain their approval gate.
+            ctf_recon_registry = {
+                name: tool for name, tool in live_registry.items()
+                if tool.risk_level == "recon"
+            }
+            ctf_analyst.allowed_tools = tuple(dict.fromkeys((
+                *ctf_analyst.allowed_tools, *ctf_recon_registry,
+            )))
+            ctf_analyst.tool_registry.update(live_dispatcher.model_tool_registry(ctf_recon_registry))
+            ctf_analyst.tool_dispatcher = live_dispatcher
+            ctf_analyst.role_prompt += (
+                " Live-task mode is enabled for CTF analysis: use only the registered reconnaissance tools "
+                "provided in this request to gather evidence inside the stated target scope. Start with the "
+                "fixed-scope service scan; use web discovery only after an HTTP service is observed. "
+                "Do not attempt credentials or exploitation, and never claim a flag without recorded output."
+            )
         if discovery.unavailable:
             unavailable_summary = "; ".join(
                 f"{name}: {reason}" for name, reason in sorted(discovery.unavailable.items())

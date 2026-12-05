@@ -122,6 +122,28 @@ class RetrievalQueryTests(unittest.TestCase):
         self.assertEqual(result["retrieval_query_source"], "deferred_until_scan_evidence")
         self.assertNotIn("citation_validation", result)
 
+    def test_live_ctf_analyst_defers_generic_rag_until_scan_evidence_exists(self) -> None:
+        rag = CaptureRAG()
+        agent = RoleAgent(
+            "ctf_analyst", "Investigate the authorized challenge with registered tools.",
+            StaticBackend("Ready to examine recorded scan output."), rag=rag,
+            allowed_tools=("nmap",), tool_registry={"nmap": {
+                "definition": {"type": "function", "function": {
+                    "name": "nmap", "description": "fixture tool", "parameters": {"type": "object"},
+                }},
+            }},
+        )
+
+        result = agent.run(
+            "Target/scope: 192.168.56.105/32\nTask: Find all flags in this boot-to-root machine.",
+            allowed_tools=("nmap",),
+        )
+
+        self.assertEqual(result["status"], "ok")
+        self.assertEqual(rag.queries, [])
+        self.assertEqual(result["retrieval_query_source"], "deferred_until_scan_evidence")
+        self.assertNotIn("citation_validation", result)
+
     def test_safe_recon_without_scan_output_does_not_retrieve_general_records(self) -> None:
         rag = CaptureRAG()
         agent = RoleAgent("recon", "Interpret supplied scan results.", StaticBackend("No scan data was supplied."), rag=rag)

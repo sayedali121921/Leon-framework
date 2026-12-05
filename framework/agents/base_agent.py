@@ -254,6 +254,11 @@ class RoleAgent:
         if not set(selected_tools).issubset(self.allowed_tools):
             raise ValueError("selected tools must be granted to this agent in configuration")
         defer_retrieval = self.name == "recon" and "nmap" in selected_tools and not retrieval_query
+        defer_ctf_retrieval = (
+            self.name == "ctf_analyst" and bool(selected_tools)
+            and not (retrieval_query and retrieval_query.strip())
+            and not has_scan_or_finding_evidence(task)
+        )
         defer_vulnerability_retrieval = (
             self.name == "vuln_triage"
             and not (retrieval_query and retrieval_query.strip())
@@ -273,6 +278,7 @@ class RoleAgent:
         retrieval_query_source = (
             "prior_tool_evidence" if retrieval_query and retrieval_query.strip()
             else "deferred_until_scan_evidence" if defer_retrieval
+            else "deferred_until_scan_evidence" if defer_ctf_retrieval
             else "deferred_until_vulnerability_evidence" if defer_vulnerability_retrieval
             else "deferred_until_scan_evidence" if defer_recon_retrieval
             else "deferred_until_report_evidence" if defer_report_retrieval
@@ -280,7 +286,7 @@ class RoleAgent:
         )
         retrieval_query_digest = (
             hashlib.sha256(active_retrieval_query.encode("utf-8")).hexdigest()
-            if self.rag and not any((defer_retrieval, defer_vulnerability_retrieval,
+            if self.rag and not any((defer_retrieval, defer_ctf_retrieval, defer_vulnerability_retrieval,
                                      defer_recon_retrieval, defer_report_retrieval)) else None
         )
         model_name = str(getattr(self.model, "model_name", type(self.model).__name__))
@@ -308,7 +314,7 @@ class RoleAgent:
                 )
                 result["review_required"] = True
                 return result
-            if self.rag and not any((defer_retrieval, defer_vulnerability_retrieval, defer_recon_retrieval,
+            if self.rag and not any((defer_retrieval, defer_ctf_retrieval, defer_vulnerability_retrieval, defer_recon_retrieval,
                                      defer_report_retrieval)):
                 snapshot_info = getattr(self.rag, "snapshot_info", None)
                 rag_snapshot = snapshot_info() if callable(snapshot_info) else None
