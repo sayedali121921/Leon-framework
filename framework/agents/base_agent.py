@@ -800,6 +800,7 @@ class RoleAgent:
                 raw = self.model.generate(prompt, system=system, tools=self._tool_definitions(allowed_tools))
         except Exception as exc:
             if self.logger:
+                cause = exc.__cause__ or exc.__context__
                 self.logger.log(
                     f"model:{self.name}", "error",
                     {
@@ -808,6 +809,9 @@ class RoleAgent:
                         "prompt_token_estimate": count_rag_tokens(prompt) + count_rag_tokens(system),
                         "requested_output_tokens": requested_tokens,
                         "error_type": type(exc).__name__,
+                        "error_message": str(exc)[:500],
+                        "cause_type": type(cause).__name__ if cause is not None else None,
+                        "cause_message": str(cause)[:500] if cause is not None else None,
                     }, round((perf_counter() - started) * 1000), task_id,
                 )
             raise

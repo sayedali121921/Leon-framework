@@ -29,6 +29,32 @@ class ToolCallingBackend(ModelBackend):
 
 
 class ModelToolCallTests(unittest.TestCase):
+    def test_model_failure_audit_keeps_bounded_exception_and_cause_details(self) -> None:
+        class FailingBackend(ModelBackend):
+            model_name = "failing-fixture"
+
+            def generate(self, prompt, system="", tools=None, keep_alive="5m"):
+                try:
+                    raise ValueError("backend rejected the structured request")
+                except ValueError as cause:
+                    raise RuntimeError("local model call failed") from cause
+
+        with tempfile.TemporaryDirectory() as directory:
+            logger = EventLogger(Path(directory) / "events.db")
+            agent = create_role_agent("ctf_analyst", FailingBackend(), logger=logger)
+            result = agent.run("private diagnostic prompt", task_id="backend-failure")
+            event = next(
+                item for item in logger.list_recent_events(task_id="backend-failure")
+                if item.component == "model:ctf_analyst" and item.status == "error"
+            )
+
+        self.assertEqual(result["status"], "error")
+        self.assertEqual(event.detail["error_type"], "RuntimeError")
+        self.assertEqual(event.detail["error_message"], "local model call failed")
+        self.assertEqual(event.detail["cause_type"], "ValueError")
+        self.assertEqual(event.detail["cause_message"], "backend rejected the structured request")
+        self.assertNotIn("private diagnostic prompt", json.dumps(event.detail))
+
     def test_model_call_logs_bounded_metrics_without_prompt_or_reasoning_text(self) -> None:
         class MetricsBackend(ModelBackend):
             model_name = "metrics-fixture"
