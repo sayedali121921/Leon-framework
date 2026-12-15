@@ -17,6 +17,7 @@ class LlamaSwapConfigTests(unittest.TestCase):
 
         self.assertIn("\"/usr/local/bin/llama-server\" --model \"/var/lib/project-leon/models/Qwen3-1.7B-Q4_K_M.gguf\"", models["leon-qwen3-1.7b"]["cmd"])
         self.assertIn("-c 8192 -ngl 99", models["leon-whiterabbitneo-7b"]["cmd"])
+        self.assertIn("--reasoning-budget 64", models["leon-whiterabbitneo-7b"]["cmd"])
         self.assertIn("--reasoning-budget 64", models["leon-qwen3-4b-thinking"]["cmd"])
         self.assertTrue(all(model["ttl"] == 600 for model in models.values()))
         self.assertEqual(set(groups), {"models"})
