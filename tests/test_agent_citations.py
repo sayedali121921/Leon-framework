@@ -78,6 +78,30 @@ class AgentCitationTests(unittest.TestCase):
         self.assertEqual(result["retrieval_query_source"], "task")
         self.assertEqual(rag.queries, ["Triage CVE-2025-49704 using the local catalog."])
 
+    def test_vulnerability_triage_recognizes_parsed_nmap_json(self) -> None:
+        class CaptureRAG(InMemoryRAG):
+            def __init__(self):
+                super().__init__(["Apache service hardening guidance"])
+                self.queries = []
+
+            def query(self, text, k=5):
+                self.queries.append(text)
+                return super().query(text, k)
+
+        rag = CaptureRAG()
+        agent = RoleAgent("vuln_triage", "Triage verified findings only.", FixedBackend("No confirmed vulnerability."), rag=rag)
+        task = (
+            "Triage the supplied Nmap scan output: "
+            '{"host_count":1,"hosts":[{"address":"127.0.0.1","ports":'
+            '[{"port":80,"protocol":"tcp","state":"open","service":"http"}]}]}'
+        )
+
+        result = agent.run(task)
+
+        self.assertEqual(result["status"], "ok")
+        self.assertEqual(result["retrieval_query_source"], "task")
+        self.assertEqual(rag.queries, [task])
+
     def test_report_writer_refuses_to_summarize_an_empty_assessment_as_a_finding(self) -> None:
         class CaptureRAG(InMemoryRAG):
             def __init__(self):

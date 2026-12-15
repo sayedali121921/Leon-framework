@@ -161,13 +161,37 @@ def has_vulnerability_triage_evidence(text: str) -> bool:
 
 def has_scan_or_finding_evidence(text: str) -> bool:
     """Recognize concrete security observations, not a bare target or request to assess it."""
-    return any(pattern.search(text) for pattern in (
+    if any(pattern.search(text) for pattern in (
         VULN_TRIAGE_IDENTIFIERS,
         VULN_TRIAGE_EVIDENCE_MARKERS,
         NMAP_OPEN_SERVICE,
         HTTP_RESPONSE_EVIDENCE,
         SCAN_EVIDENCE_MARKERS,
-    ))
+    )):
+        return True
+    decoder = json.JSONDecoder()
+    for match in re.finditer(r"\{", text):
+        try:
+            record, _end = decoder.raw_decode(text, match.start())
+        except json.JSONDecodeError:
+            continue
+        hosts = record.get("hosts") if isinstance(record, dict) else None
+        if not isinstance(hosts, list):
+            continue
+        for host in hosts:
+            if not isinstance(host, dict) or not isinstance(host.get("address"), str):
+                continue
+            ports = host.get("ports")
+            if not isinstance(ports, list):
+                continue
+            if any(
+                isinstance(port, dict)
+                and isinstance(port.get("port"), int) and not isinstance(port.get("port"), bool)
+                and port.get("state") in {"open", "closed", "filtered"}
+                for port in ports
+            ):
+                return True
+    return False
 
 
 def nmap_evidence_retrieval_query(tool_result: dict[str, Any]) -> str | None:
