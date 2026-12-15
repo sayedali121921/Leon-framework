@@ -52,6 +52,15 @@ class LlamaGrammarTests(unittest.TestCase):
         self.assertIn('"0"', confidence_grammar)
         self.assertIn('"1"', confidence_grammar)
 
+    def test_max_items_one_generates_grammar_for_zero_or_one_array_item(self):
+        grammar = schema_to_gbnf({
+            "type": "array", "items": {"type": "string"}, "maxItems": 1,
+        })
+
+        self.assertIn('"[" ws (', grammar)
+        self.assertIn(')? ws "]"', grammar)
+        self.assertNotIn('ws "," ws', grammar)
+
     def test_llama_server_receives_generated_grammar_and_schema_valid_json(self):
         schema = {
             "type": "object", "properties": {"response": {"type": "string"}},
@@ -196,6 +205,7 @@ class LlamaGrammarTests(unittest.TestCase):
         self.assertEqual(backend.options["num_predict"], 2048)
         self.assertIn("tool_calls", backend.schema["properties"])
         self.assertIn("oneOf", backend.schema["properties"]["tool_calls"]["items"])
+        self.assertEqual(backend.schema["properties"]["tool_calls"]["maxItems"], 1)
 
 
 if __name__ == "__main__":

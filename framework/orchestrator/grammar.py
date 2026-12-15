@@ -41,6 +41,8 @@ def schema_to_gbnf(schema: dict[str, Any]) -> str:
             return JSON_SCHEMA_PRIMITIVE_GBNF_RULES[kind]
         if kind == "array":
             item = build_grammar_rule(node.get("items", {}))
+            if node.get("maxItems") == 1:
+                return f'"[" ws ({item})? ws "]"'
             return f'"[" ws ({item} (ws "," ws {item})*)? ws "]"'
         if kind == "object":
             properties = node.get("properties", {})

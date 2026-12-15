@@ -609,6 +609,7 @@ class RoleAgent:
             properties["tool_calls"] = {
                 "type": "array",
                 "items": {"oneOf": variants},
+                "maxItems": 1,
             }
             required.append("tool_calls")
         schema = {"type": "object", "properties": properties, "required": required, "additionalProperties": False}
