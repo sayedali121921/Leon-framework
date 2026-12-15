@@ -5,6 +5,7 @@ from pathlib import Path
 
 from framework.adapters import InMemoryRAG, StaticBackend
 from framework.agents import RoleAgent, create_role_agent
+from framework.agents.base_agent import nmap_evidence_retrieval_query
 from framework.orchestrator import EventLogger, Orchestrator
 from framework.orchestrator.orchestrator import _nmap_evidence_retrieval_query
 
@@ -143,6 +144,76 @@ class RetrievalQueryTests(unittest.TestCase):
         self.assertEqual(rag.queries, [])
         self.assertEqual(result["retrieval_query_source"], "deferred_until_scan_evidence")
         self.assertNotIn("citation_validation", result)
+
+    def test_live_ctf_analyst_retrieves_after_successful_scan_result(self) -> None:
+        events: list[str] = []
+
+        class SequentialModel:
+            model_name = "fixture-model"
+
+            def __init__(self):
+                self.calls: list[dict[str, object]] = []
+
+            def generate(self, prompt, system="", tools=None, keep_alive="5m"):
+                events.append("model")
+                self.calls.append({"prompt": prompt, "tools": tools or []})
+                if len(self.calls) == 1:
+                    return {"content": "", "tool_calls": [{"function": {
+                        "name": "nmap", "arguments": {"target": "192.168.56.105"},
+                    }}]}
+                return {"content": "Scan reviewed with local context [archive-source:fixture-1]."}
+
+        class ScanDispatcher:
+            sandbox = None
+
+            def invoke(self, tool_name, payload, allowed_tools, task_id=None):
+                events.append("scan")
+                return {
+                    "tool": tool_name,
+                    "returncode": 0,
+                    "timed_out": False,
+                    "output_limited": False,
+                    "parsed_output": {"hosts": [{"ports": [{
+                        "port": 80, "state": "open", "service": "http",
+                        "product": "Apache httpd", "version": "2.4.49",
+                    }]}]},
+                }
+
+        class RecordingRAG(FixtureEvidenceRAG):
+            def query(self, text: str, k: int = 5) -> list[str]:
+                events.append("rag")
+                return super().query(text, k)
+
+        rag = RecordingRAG("Apache guidance [archive-source:fixture-1].")
+        model = SequentialModel()
+        agent = RoleAgent(
+            "ctf_analyst", "Investigate the authorized challenge with registered tools.",
+            model, rag=rag, allowed_tools=("nmap",), tool_dispatcher=ScanDispatcher(),
+            tool_registry={"nmap": {
+                "definition": {"type": "function", "function": {
+                    "name": "nmap", "description": "fixture tool", "parameters": {
+                        "type": "object", "properties": {"target": {"type": "string"}},
+                    },
+                }},
+            }},
+        )
+
+        result = agent.run(
+            "Target/scope: 192.168.56.105/32\nTask: Investigate this authorized lab target.",
+            allowed_tools=("nmap",),
+        )
+
+        self.assertEqual(events, ["model", "scan", "rag", "model"])
+        self.assertEqual(rag.queries, ["Apache httpd 2.4.49"])
+        self.assertIn("Apache guidance", str(model.calls[1]["prompt"]))
+        self.assertEqual(result["retrieval_query_source"], "post_tool_evidence")
+        self.assertEqual(result["citation_validation"]["status"], "valid")
+        self.assertEqual(
+            nmap_evidence_retrieval_query({"tool": "nmap", "result": {
+                "returncode": 1, "parsed_output": {"hosts": []},
+            }}),
+            None,
+        )
 
     def test_safe_recon_without_scan_output_does_not_retrieve_general_records(self) -> None:
         rag = CaptureRAG()

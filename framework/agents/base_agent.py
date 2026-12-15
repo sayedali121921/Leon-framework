@@ -170,6 +170,42 @@ def has_scan_or_finding_evidence(text: str) -> bool:
     ))
 
 
+def nmap_evidence_retrieval_query(tool_result: dict[str, Any]) -> str | None:
+    """Build a retrieval query only from a successful parsed Nmap result."""
+    if tool_result.get("tool") != "nmap":
+        return None
+    result = tool_result.get("result")
+    if (
+        not isinstance(result, dict)
+        or result.get("execution_status") == "failed"
+        or result.get("timed_out")
+        or result.get("output_limited")
+        or result.get("returncode") != 0
+    ):
+        return None
+    parsed = result.get("parsed_output")
+    hosts = parsed.get("hosts") if isinstance(parsed, dict) else None
+    if not isinstance(hosts, list):
+        return None
+    facts: list[str] = []
+    for host in hosts:
+        if not isinstance(host, dict):
+            continue
+        ports = host.get("ports", [])
+        if not isinstance(ports, list):
+            continue
+        for port in ports:
+            if not isinstance(port, dict) or str(port.get("state", "")).casefold() != "open":
+                continue
+            product = str(port.get("product", "")).strip()
+            version = str(port.get("version", "")).strip()
+            service = str(port.get("service", "")).strip()
+            identity = " ".join(value for value in (product, version) if value) or service
+            if identity and identity not in facts:
+                facts.append(identity)
+    return " ".join(facts)[:500] or None
+
+
 def _rag_is_available(source: RetrievalSource | None) -> bool:
     if source is None:
         return False
@@ -289,6 +325,28 @@ class RoleAgent:
             if self.rag and not any((defer_retrieval, defer_ctf_retrieval, defer_vulnerability_retrieval,
                                      defer_recon_retrieval, defer_report_retrieval)) else None
         )
+        ctf_retrieval_attempted = False
+
+        def retrieve_ctf_scan_context(results: list[dict[str, Any]]) -> None:
+            nonlocal context, retrieved_documents, rag_snapshot, retrieval_query_source
+            nonlocal retrieval_query_digest, ctf_retrieval_attempted
+            if self.name != "ctf_analyst" or not defer_ctf_retrieval or ctf_retrieval_attempted or not self.rag:
+                return
+            query = next((
+                candidate for record in results
+                if (candidate := nmap_evidence_retrieval_query(record))
+            ), None)
+            if query is None:
+                return
+            ctf_retrieval_attempted = True
+            snapshot_info = getattr(self.rag, "snapshot_info", None)
+            rag_snapshot = snapshot_info() if callable(snapshot_info) else None
+            retrieved_documents, _cache_hit = self._retrieve_rag_documents(query)
+            retrieval_query_source = "post_tool_evidence"
+            retrieval_query_digest = hashlib.sha256(query.encode("utf-8")).hexdigest()
+            context += "\n\nRelevant local snapshot context retrieved from scan evidence:\n"
+            context += "\n---\n".join(retrieved_documents)
+
         model_name = str(getattr(self.model, "model_name", type(self.model).__name__))
         seen_tool_calls: set[str] = set()
         try:
@@ -322,7 +380,12 @@ class RoleAgent:
                 retrieved_documents, _cache_hit = self._retrieve_rag_documents(query_text)
                 context = "\n\nRelevant local snapshot context:\n" + "\n---\n".join(retrieved_documents)
             initial_tool_requests = tool_requests or []
-            tool_context = self._execute_tool_requests(initial_tool_requests, selected_tools, task_id=task_id, seen_calls=seen_tool_calls)
+            initial_tool_results: list[dict[str, Any]] = []
+            tool_context = self._execute_tool_requests(
+                initial_tool_requests, selected_tools, task_id=task_id,
+                seen_calls=seen_tool_calls, result_records=initial_tool_results,
+            )
+            retrieve_ctf_scan_context(initial_tool_results)
             attempted_tool_names = {
                 request.get("tool") for request in initial_tool_requests
                 if isinstance(request, dict) and isinstance(request.get("tool"), str)
@@ -362,8 +425,10 @@ class RoleAgent:
                 available_tools = tuple(name for name in selected_tools if name not in attempted_tool_names)
                 attempted_tool_names.add(tool_name)
                 try:
+                    tool_results: list[dict[str, Any]] = []
                     result_context = self._execute_tool_requests(
-                        requests, available_tools, task_id=task_id, seen_calls=seen_tool_calls,
+                        requests, available_tools, task_id=task_id,
+                        seen_calls=seen_tool_calls, result_records=tool_results,
                     )
                 except ValueError as exc:
                     if "repeated identical tool call blocked" not in str(exc):
@@ -386,6 +451,7 @@ class RoleAgent:
                     break
                 if not result_context:
                     break
+                retrieve_ctf_scan_context(tool_results)
                 accumulated_tool_context += "\n" + result_context
                 if requests[0].get("tool") not in available_tools:
                     denied_prompt = self._build_bounded_prompt(
@@ -549,6 +615,7 @@ class RoleAgent:
         allowed_tools: Sequence[str] | None = None,
         task_id: str | None = None,
         seen_calls: set[str] | None = None,
+        result_records: list[dict[str, Any]] | None = None,
     ) -> str:
         if not requests:
             return ""
@@ -651,6 +718,8 @@ class RoleAgent:
                     tool_name, "error" if execution_failed else "ok", {"result": result}, started, task_id,
                 )
                 results.append({"tool": tool_name, "result": result})
+                if result_records is not None:
+                    result_records.append({"tool": tool_name, "result": result})
                 break
         return "\n".join(wrap_tool_output(item["tool"], item) for item in results)
 
