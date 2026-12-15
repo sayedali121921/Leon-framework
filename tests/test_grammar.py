@@ -4,6 +4,7 @@ import hashlib
 import tempfile
 import unittest
 from pathlib import Path
+from urllib.error import HTTPError
 from unittest.mock import patch
 
 from framework.adapters import LlamaServerBackend, ModelBackendError
@@ -12,6 +13,23 @@ from framework.orchestrator.grammar import schema_to_gbnf
 
 
 class LlamaGrammarTests(unittest.TestCase):
+    def test_llama_server_error_preserves_bounded_server_message_without_request(self):
+        with tempfile.TemporaryDirectory() as directory:
+            model = Path(directory) / "model.gguf"
+            model.write_bytes(b"fixture")
+            backend = LlamaServerBackend(
+                "http://127.0.0.1:8080", "small-local", directory,
+                model_path=model, model_sha256=hashlib.sha256(b"fixture").hexdigest(),
+            )
+            error = HTTPError(
+                "http://127.0.0.1:8080/v1/chat/completions", 500, "Internal Server Error", {},
+                io.BytesIO(b'{"error":{"message":"decode failed: ErrorOutOfDeviceMemory"}}'),
+            )
+            with patch("framework.adapters.model_adapter.urlopen", side_effect=error):
+                with self.assertRaisesRegex(ModelBackendError, "ErrorOutOfDeviceMemory") as raised:
+                    backend.generate("private prompt must not appear", "private system prompt")
+        self.assertNotIn("private prompt", str(raised.exception))
+
     def test_schema_generates_rules_for_required_properties_and_enum_values(self):
         schema = {
             "type": "object",

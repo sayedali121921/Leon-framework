@@ -116,7 +116,20 @@ class LlamaServerBackend(ModelBackend):
         try:
             with urlopen(request, timeout=self.timeout) as response:
                 result = json.loads(response.read().decode("utf-8"))
-        except (OSError, URLError, HTTPError, ValueError) as exc:
+        except HTTPError as exc:
+            # Preserve the server's bounded error message for diagnosis while
+            # never echoing request messages, headers, or the raw response.
+            try:
+                body = json.loads(exc.read(4096).decode("utf-8"))
+            except (OSError, UnicodeDecodeError, ValueError):
+                body = None
+            server_error = body.get("error") if isinstance(body, Mapping) else None
+            server_message = server_error.get("message") if isinstance(server_error, Mapping) else None
+            detail = f"HTTP {exc.code}: {exc.reason}"
+            if isinstance(server_message, str) and server_message.strip():
+                detail += f"; server: {server_message.strip()[:400]}"
+            raise ModelBackendError(f"llama-server request failed for {self.model_name}: {detail}") from exc
+        except (OSError, URLError, ValueError) as exc:
             raise ModelBackendError(f"llama-server request failed for {self.model_name}: {exc}") from exc
         choices = result.get("choices") if isinstance(result, dict) else None
         message = choices[0].get("message") if isinstance(choices, list) and choices else None
