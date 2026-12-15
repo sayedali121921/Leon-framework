@@ -5,8 +5,6 @@ from __future__ import annotations
 from pathlib import Path, PureWindowsPath
 from typing import Any
 
-import psutil
-
 from framework.config import AppConfig
 
 
@@ -37,16 +35,7 @@ def render_swap_config(
     if set(config.model_paths) != set(config.models) or set(config.model_hashes) != set(config.models):
         raise ValueError("llama-swap config requires a local path and SHA256 for every model alias")
     unique: dict[str, dict[str, Any]] = {}
-    core: set[str] = set()
-    heavy: set[str] = set()
-    # On lower-memory systems keep only the orchestrator resident. At 32 GB,
-    # the additional cleaner residency avoids repeated swaps without crowding
-    # the heavier reasoning/coder model group.
-    if total_ram_gb is None:
-        total_ram_gb = psutil.virtual_memory().total / (1024 ** 3)
-    core_aliases = {"orchestrator"}
-    if total_ram_gb >= 32 and "cleaner" in config.models:
-        core_aliases.add("cleaner")
+    members: set[str] = set()
     for alias, model_id in config.models.items():
         context = config.model_contexts.get(alias, 8192)
         ngl = config.model_ngl.get(alias, 99)
@@ -57,20 +46,20 @@ def render_swap_config(
         reasoning_budget = config.model_reasoning_budgets.get(alias)
         if reasoning_budget is not None:
             command += f" --reasoning-budget {reasoning_budget}"
-        current = {"cmd": command, "ttl": 0 if alias in core_aliases else 600}
+        current = {"cmd": command, "ttl": 600}
         if model_id in unique and unique[model_id]["cmd"] != command:
             raise ValueError(f"model id {model_id} has conflicting path or runtime settings")
         unique[model_id] = current
-        (core if alias in core_aliases else heavy).add(model_id)
-    # A model shared by a core and heavy alias belongs to core, the resident set.
-    heavy -= core
-    groups: dict[str, dict[str, Any]] = {}
-    if core:
-        groups["core"] = {"persistent": True, "swap": False, "exclusive": False, "members": sorted(core)}
-    if heavy:
-        # Heavy and auxiliary models swap with one another while the single
-        # orchestrator model remains resident.
-        groups["heavy"] = {"swap": True, "exclusive": False, "members": sorted(heavy)}
+        members.add(model_id)
+    # Vulkan device memory is not predicted by host RAM. Keep exactly one model
+    # resident so the persistent orchestrator cannot crowd out an agent model.
+    groups = {
+        "models": {
+            "swap": True,
+            "exclusive": True,
+            "members": sorted(members),
+        }
+    }
     return {
         "models": unique,
         "routing": {"router": {"use": "group", "settings": {"groups": groups}}},
