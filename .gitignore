@@ -5,6 +5,8 @@ __pycache__/
 .env.*
 *.token
 *.log
+*_log.txt
+*_logs.txt
 *.gguf
 *.ggml
 *.safetensors
