@@ -91,11 +91,32 @@ class ApiInterfaceTests(unittest.TestCase):
             "detail": {"event": "model_call", "agent": "vuln_triage"}, "latency_ms": 2400,
         }), "Vuln Triage finished a model response in 2.4s.")
 
-    def test_live_tools_fail_fast_off_windows(self):
-        with self.assertRaisesRegex(RuntimeError, "Windows with the provisioned Kali WSL sandbox"):
-            _validate_live_tools_platform("posix")
+    def test_live_tools_platform_selects_windows_or_native_linux(self):
+        self.assertEqual(_validate_live_tools_platform("nt"), "windows")
+        self.assertEqual(_validate_live_tools_platform("linux"), "linux")
+        with self.assertRaisesRegex(RuntimeError, "Windows with Kali WSL or a native Linux sandbox"):
+            _validate_live_tools_platform("darwin")
 
-        self.assertIsNone(_validate_live_tools_platform("nt"))
+    def test_live_api_startup_selects_native_linux_sandbox(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            logger = EventLogger(root / "events.db")
+            orchestrator = Orchestrator(logger=logger)
+            orchestrator.register_agent(create_role_agent("recon", StaticBackend("ready"), logger=logger))
+            store = TaskStore(root / "tasks.db")
+            discovery = type("Discovery", (), {"available": {}, "unavailable": {}})()
+            with patch.dict("os.environ", {"CYBER_AGENT_ENABLE_LIVE_TOOLS": "1"}), \
+                    patch("framework.api.main.sys.platform", "linux"), \
+                    patch("framework.tools.LinuxSandboxRunner") as linux_runner, \
+                    patch("framework.tools.discover_tool_registry", return_value=discovery) as discover:
+                app = create_app(
+                    orchestrator, store, expected_token="fixture",
+                    verification_scope=TargetScope(allowed_cidrs=["192.168.10.0/24"]),
+                )
+
+            self.assertTrue(app.state.live_tools_enabled)
+            linux_runner.assert_called_once_with()
+            discover.assert_called_once_with(platform="linux")
 
     def make_stub_app(self, root: Path, runner, verification_scope=None):
         logger = EventLogger(root / "events.db")

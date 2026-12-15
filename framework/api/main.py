@@ -7,6 +7,7 @@ from datetime import UTC, datetime
 import os
 from pathlib import Path
 import secrets
+import sys
 import threading
 import uuid
 from collections import deque
@@ -28,11 +29,14 @@ from framework.tools.scope import (
 )
 
 
-def _validate_live_tools_platform(platform_name: str) -> None:
-    if platform_name != "nt":
-        raise RuntimeError(
-            "registered live tools currently require Windows with the provisioned Kali WSL sandbox"
-        )
+def _validate_live_tools_platform(platform_name: str) -> str:
+    if platform_name in {"nt", "win32"}:
+        return "windows"
+    if platform_name.startswith("linux"):
+        return "linux"
+    raise RuntimeError(
+        "registered live tools require Windows with Kali WSL or a native Linux sandbox"
+    )
 
 
 class SlidingWindowRateLimiter:
@@ -250,17 +254,22 @@ def create_app(
     app.state.live_tools_enabled = os.environ.get("CYBER_AGENT_ENABLE_LIVE_TOOLS") == "1"
     app.state.live_tool_unavailable = {}
     if app.state.live_tools_enabled:
-        _validate_live_tools_platform(os.name)
+        live_platform = _validate_live_tools_platform(sys.platform)
         if orchestrator.state is None:
             raise RuntimeError("live tools require a durable orchestrator task-state store")
         if not active_verification_scope.allowed_cidrs:
             raise RuntimeError("live tools require a non-empty target-scope allowlist")
-        from framework.tools import LiveToolDispatcher, RegisteredToolExecutor, WSLSandboxRunner, discover_tool_registry
+        from framework.tools import (
+            LinuxSandboxRunner, LiveToolDispatcher, RegisteredToolExecutor,
+            WSLSandboxRunner, discover_tool_registry,
+        )
 
-        discovery = discover_tool_registry()
+        discovery = discover_tool_registry(platform=live_platform)
         live_registry = discovery.available
         app.state.live_tool_unavailable = discovery.unavailable
-        live_sandbox = WSLSandboxRunner()
+        live_sandbox = (
+            WSLSandboxRunner() if live_platform == "windows" else LinuxSandboxRunner()
+        )
         live_executor = RegisteredToolExecutor(
             live_registry,
             orchestrator.state,

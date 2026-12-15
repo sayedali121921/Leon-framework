@@ -33,7 +33,7 @@ class PlatformInvocation(BaseModel):
 
     model_config = ConfigDict(extra="forbid", frozen=True)
 
-    backend: Literal["wsl"]
+    backend: Literal["linux", "wsl"]
     distro: str | None = Field(default=None, min_length=1, pattern=r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
     binary_path: str = Field(min_length=1)
 
@@ -46,7 +46,7 @@ class PlatformInvocation(BaseModel):
             or path.parts[:2] != ("/", "usr")
             or any(char in value for char in "\x00\r\n")
         ):
-            raise ValueError("WSL binary_path must be an absolute path below /usr")
+            raise ValueError("platform binary_path must be an absolute path below /usr")
         return value
 
 
@@ -66,7 +66,7 @@ class RegisteredTool(BaseModel):
     required_files: list[str] = Field(default_factory=list)
     argument_defaults: dict[str, str] = Field(default_factory=dict)
     platform_invocations: dict[str, PlatformInvocation] = Field(default_factory=dict)
-    execution_backend: Literal["host", "wsl"] = "host"
+    execution_backend: Literal["host", "linux", "wsl"] = "host"
     execution_distro: str | None = None
 
     @field_validator("binary_path")
@@ -231,6 +231,29 @@ def discover_tool_registry(
             )
         invocation = tool.platform_invocations.get(selected_platform)
         if invocation is not None:
+            if invocation.backend == "linux":
+                resolved = resolver(invocation.binary_path)
+                if resolved is None or not Path(resolved).is_file():
+                    unavailable[tool.name] = (
+                        f"requires native Linux binary {invocation.binary_path!r}, "
+                        "but it was not found on this system"
+                    )
+                    continue
+                if Path(resolved).resolve() != Path(invocation.binary_path).resolve():
+                    raise ToolRegistryError(
+                        "native Linux binary resolver returned a path different from the configured path"
+                    )
+                missing_files = [path for path in tool.required_files if not local_file_resolver(path)]
+                if missing_files:
+                    unavailable[tool.name] = (
+                        "requires readable Linux file(s): " + ", ".join(missing_files)
+                    )
+                    continue
+                resolved_tools[tool.name] = tool.model_copy(update={
+                    "binary_path": str(Path(resolved).resolve()),
+                    "execution_backend": "linux",
+                })
+                continue
             remote_resolver = wsl_binary_resolver or _resolve_wsl_binary
             candidates = list(dict.fromkeys(
                 ([invocation.distro] if invocation.distro else []) + distro_names

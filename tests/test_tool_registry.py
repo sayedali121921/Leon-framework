@@ -12,13 +12,14 @@ from framework.tools.registry import (
 
 class ToolRegistryTests(unittest.TestCase):
     def test_loads_registered_tools_and_resolves_their_binaries(self):
-        tools = load_tool_registry(
-            platform="linux", binary_resolver=lambda _name: sys.executable,
-            required_file_resolver=lambda _path: True,
-        )
+        with patch.object(Path, "is_file", return_value=True):
+            tools = load_tool_registry(
+                platform="linux", binary_resolver=lambda path: path,
+                required_file_resolver=lambda _path: True,
+            )
 
         self.assertEqual(set(tools), {"nmap", "gobuster", "nikto", "hydra", "hydra_wp_login"})
-        self.assertTrue(all(Path(tool.binary_path).is_file() for tool in tools.values()))
+        self.assertTrue(all(tool.execution_backend == "linux" for tool in tools.values()))
         self.assertEqual(tools["nmap"].risk_level, "recon")
         self.assertTrue(tools["nmap"].idempotent)
         self.assertFalse(tools["nmap"].requires_approval)
@@ -81,10 +82,11 @@ class ToolRegistryTests(unittest.TestCase):
             load_tool_registry(platform="linux", binary_resolver=lambda _name: None)
 
     def test_discovery_keeps_available_tools_and_reports_each_missing_binary(self):
-        def resolve(binary_name):
-            return sys.executable if binary_name == "nmap" else None
+        def resolve(binary_path):
+            return binary_path if binary_path == "/usr/bin/nmap" else None
 
-        result = discover_tool_registry(platform="linux", binary_resolver=resolve)
+        with patch.object(Path, "is_file", return_value=True):
+            result = discover_tool_registry(platform="linux", binary_resolver=resolve)
 
         self.assertEqual(set(result.available), {"nmap"})
         self.assertEqual(set(result.unavailable), {"gobuster", "nikto", "hydra", "hydra_wp_login"})
@@ -130,11 +132,12 @@ class ToolRegistryTests(unittest.TestCase):
         self.assertTrue(all(distro == "Ubuntu" for distro, _ in checked))
 
     def test_discovery_reports_missing_tool_prerequisite_without_hiding_other_tools(self):
-        result = discover_tool_registry(
-            platform="linux",
-            binary_resolver=lambda _name: sys.executable,
-            required_file_resolver=lambda _path: False,
-        )
+        with patch.object(Path, "is_file", return_value=True):
+            result = discover_tool_registry(
+                platform="linux",
+                binary_resolver=lambda path: path,
+                required_file_resolver=lambda _path: False,
+            )
 
         self.assertEqual(set(result.available), {"nmap", "nikto", "hydra", "hydra_wp_login"})
         self.assertIn("gobuster", result.unavailable)
