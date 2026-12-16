@@ -182,6 +182,24 @@ class LlamaGrammarTests(unittest.TestCase):
         payloads = [json.loads(call.args[0].data) for call in open_url.call_args_list]
         self.assertEqual([payload["max_tokens"] for payload in payloads], [1024, 2048])
 
+    def test_llama_server_retry_reserves_context_for_large_post_tool_prompts(self):
+        with tempfile.TemporaryDirectory() as directory:
+            model = Path(directory) / "model.gguf"
+            model.write_bytes(b"fixture")
+            backend = LlamaServerBackend(
+                "http://127.0.0.1:8080", "small-local", directory, num_ctx=8192,
+                model_path=model, model_sha256=hashlib.sha256(b"fixture").hexdigest(),
+            )
+            partial = json.dumps({"choices": [{"message": {"content": "partial"}, "finish_reason": "length"}]}).encode()
+            complete = json.dumps({"choices": [{"message": {"content": "complete"}, "finish_reason": "stop"}]}).encode()
+            prompt = "word " * 4773
+            with patch("framework.adapters.model_adapter.urlopen", side_effect=[io.BytesIO(partial), io.BytesIO(complete)]) as open_url:
+                result = backend._request(prompt, "", options={"num_predict": 2048})
+        payloads = [json.loads(call.args[0].data) for call in open_url.call_args_list]
+        self.assertEqual(result["content"], "complete")
+        self.assertEqual(payloads[0]["max_tokens"], 2048)
+        self.assertEqual(payloads[1]["max_tokens"], 8192 - 4773 - 512)
+
     def test_agent_tool_turn_uses_structured_schema_and_parses_arguments(self):
         class GrammarBackend:
             supports_grammar = True
@@ -202,7 +220,7 @@ class LlamaGrammarTests(unittest.TestCase):
         agent = create_role_agent("log_analyst", backend, allowed_tools=("parse_log",))
         parsed = agent._generate_constrained("inspect", "system", ("parse_log",))
         self.assertEqual(parsed["tool_calls"][0]["function"]["arguments"], {"path": "events.log"})
-        self.assertEqual(backend.options["num_predict"], 2048)
+        self.assertEqual(backend.options["num_predict"], 1024)
         self.assertIn("tool_calls", backend.schema["properties"])
         self.assertIn("oneOf", backend.schema["properties"]["tool_calls"]["items"])
         self.assertEqual(backend.schema["properties"]["tool_calls"]["maxItems"], 1)

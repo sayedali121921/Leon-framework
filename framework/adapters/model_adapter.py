@@ -11,6 +11,8 @@ from typing import Any
 from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
 
+from framework.token_estimation import count_rag_tokens
+
 
 class ModelBackendError(RuntimeError):
     """An unavailable or malformed model backend response."""
@@ -39,6 +41,7 @@ class LlamaServerBackend(ModelBackend):
     DEFAULT_MAX_OUTPUT_TOKENS = 1024
     MAX_OUTPUT_TOKENS = 4096
     MAX_RECOVERY_ATTEMPTS = 2
+    CONTEXT_OUTPUT_RESERVE = 512
 
     def __init__(self, base_url: str, model_name: str, grammar_dir: str = "data/grammars",
                  timeout: float = 120.0, num_ctx: int = 8192,
@@ -96,7 +99,17 @@ class LlamaServerBackend(ModelBackend):
                  _recovery_attempt: int = 0) -> dict[str, Any]:
         self._verify_model_pin()
         generation = options or {}
-        max_output_tokens = min(self.MAX_OUTPUT_TOKENS, max(self.DEFAULT_MAX_OUTPUT_TOKENS, self.num_ctx // 2))
+        prompt_tokens = count_rag_tokens(prompt) + count_rag_tokens(system)
+        context_output_budget = self.num_ctx - prompt_tokens - self.CONTEXT_OUTPUT_RESERVE
+        if context_output_budget < 128:
+            raise ModelBackendError(
+                "model prompt leaves no safe output budget within the configured context window"
+            )
+        max_output_tokens = min(
+            self.MAX_OUTPUT_TOKENS,
+            max(self.DEFAULT_MAX_OUTPUT_TOKENS, self.num_ctx // 2),
+            context_output_budget,
+        )
         requested_output_tokens = int(generation.get("num_predict", self.DEFAULT_MAX_OUTPUT_TOKENS))
         payload: dict[str, Any] = {
             "model": self.model_name,

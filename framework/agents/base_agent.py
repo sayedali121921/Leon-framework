@@ -16,6 +16,7 @@ from typing import TYPE_CHECKING, Any, Protocol
 
 from framework.adapters.model_adapter import ModelBackend, ModelBackendError
 from framework.prompts import render_prompt
+from framework.token_estimation import count_rag_tokens
 from framework.agents.response_checks import inspect_response_semantics, is_obviously_incomplete_response
 from framework.knowledge.archive_adapter import validate_source_citations
 from framework.tools.dispatcher import ToolAccessDenied
@@ -135,11 +136,6 @@ SCAN_EVIDENCE_MARKERS = re.compile(
     r"(?im)^\s*(?:provided\s+)?(?:scan\s+(?:results?|output)|observed\s+(?:host|service|port)|"
     r"service\s+version|http\s+response)\s*[:=]\s*\S"
 )
-
-
-def count_rag_tokens(text: str) -> int:
-    """Conservative tokenizer-independent count used for a bounded retrieval budget."""
-    return len(re.findall(r"\w{1,4}|[^\w\s]", text, flags=re.UNICODE))
 
 
 def truncate_rag_chunk(text: str, max_tokens: int) -> str:
@@ -618,7 +614,12 @@ class RoleAgent:
             prompt += "\n\nAvailable tools and exact argument schemas:\n" + json.dumps(
                 definitions, ensure_ascii=False, sort_keys=True,
             )
-        call_options: dict[str, Any] = {"options": {"temperature": 0, "num_predict": 2048}}
+        call_options: dict[str, Any] = {
+            "options": {
+                "temperature": 0,
+                "num_predict": int(getattr(self.model, "DEFAULT_MAX_OUTPUT_TOKENS", 1024)),
+            }
+        }
         if getattr(self.model, "supports_grammar", False):
             call_options.update({"grammar_name": self.name, "grammar_file": self.grammar_file})
         result = self.model.generate_structured(prompt, system, schema, **call_options)
@@ -803,9 +804,7 @@ class RoleAgent:
         """Call the backend and persist bounded diagnostics without prompt/reasoning text."""
         started = perf_counter()
         prompt_digest = hashlib.sha256(f"{system}\0{prompt}".encode("utf-8")).hexdigest()
-        requested_tokens = 2048 if getattr(self.model, "supports_grammar", False) else int(
-            getattr(self.model, "DEFAULT_MAX_OUTPUT_TOKENS", 1024)
-        )
+        requested_tokens = int(getattr(self.model, "DEFAULT_MAX_OUTPUT_TOKENS", 1024))
         if self.logger:
             self.logger.log(
                 f"model:{self.name}", "ok",
