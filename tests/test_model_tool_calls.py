@@ -5,7 +5,7 @@ from pathlib import Path
 from typing import Any
 from unittest.mock import patch
 
-from framework.adapters import ModelBackend, PythonFallbackSandbox
+from framework.adapters import ModelBackend, ModelBackendError, PythonFallbackSandbox
 from framework.agents import create_role_agent
 from framework.agents.base_agent import TOOL_DEFINITIONS
 from framework.tools import ToolDispatcher
@@ -29,6 +29,66 @@ class ToolCallingBackend(ModelBackend):
 
 
 class ModelToolCallTests(unittest.TestCase):
+    def test_model_failure_audit_keeps_bounded_exception_and_cause_details(self) -> None:
+        class FailingBackend(ModelBackend):
+            model_name = "failing-fixture"
+
+            def generate(self, prompt, system="", tools=None, keep_alive="5m"):
+                try:
+                    raise ValueError("backend rejected the structured request")
+                except ValueError as cause:
+                    raise ModelBackendError("local model call failed") from cause
+
+        with tempfile.TemporaryDirectory() as directory:
+            logger = EventLogger(Path(directory) / "events.db")
+            agent = create_role_agent("ctf_analyst", FailingBackend(), logger=logger)
+            result = agent.run("private diagnostic prompt", task_id="backend-failure")
+            event = next(
+                item for item in logger.list_recent_events(task_id="backend-failure")
+                if item.component == "model:ctf_analyst" and item.status == "error"
+            )
+
+        self.assertEqual(result["status"], "error")
+        self.assertEqual(event.detail["error_type"], "ModelBackendError")
+        self.assertEqual(event.detail["error_message"], "local model call failed")
+        self.assertEqual(event.detail["cause_type"], "ValueError")
+        self.assertEqual(event.detail["cause_message"], "backend rejected the structured request")
+        self.assertIn("Traceback (most recent call last)", event.detail["traceback"])
+        self.assertIn("ModelBackendError: local model call failed", event.detail["traceback"])
+        self.assertIn("ValueError: backend rejected the structured request", event.detail["traceback"])
+        self.assertNotIn("private diagnostic prompt", json.dumps(event.detail))
+
+    def test_model_call_logs_bounded_metrics_without_prompt_or_reasoning_text(self) -> None:
+        class MetricsBackend(ModelBackend):
+            model_name = "metrics-fixture"
+
+            def generate(self, prompt, system="", tools=None, keep_alive="5m"):
+                return {
+                    "content": "A concise answer.", "finish_reason": "stop",
+                    "reasoning_content": "private reasoning must not be logged",
+                    "usage": {"prompt_tokens": 42, "completion_tokens": 5, "unexpected": "text"},
+                }
+
+        with tempfile.TemporaryDirectory() as directory:
+            logger = EventLogger(Path(directory) / "events.db")
+            agent = create_role_agent("recon", MetricsBackend(), logger=logger)
+            result = agent.run("private prompt text", task_id="metrics-task")
+            events = logger.list_recent_events(task_id="metrics-task")
+
+        model_event = next(event for event in events if event.component == "model:recon")
+        start_event = next(event for event in events if event.detail.get("event") == "model_call_started")
+        self.assertEqual(result["status"], "ok")
+        self.assertEqual(start_event.detail["agent"], "recon")
+        self.assertEqual(start_event.detail["model"], "metrics-fixture")
+        self.assertNotIn("private prompt text", json.dumps(start_event.detail))
+        self.assertEqual(model_event.detail["event"], "model_call")
+        self.assertEqual(model_event.detail["model"], "metrics-fixture")
+        self.assertEqual(model_event.detail["finish_reason"], "stop")
+        self.assertTrue(model_event.detail["hidden_reasoning_present"])
+        self.assertEqual(model_event.detail["usage"], {"prompt_tokens": 42, "completion_tokens": 5})
+        self.assertNotIn("private prompt text", json.dumps(model_event.detail))
+        self.assertNotIn("private reasoning must not be logged", json.dumps(model_event.detail))
+
     def test_model_can_choose_a_followup_tool_after_reading_the_first_result(self) -> None:
         class SequentialBackend(ModelBackend):
             def __init__(self):
@@ -59,6 +119,33 @@ class ModelToolCallTests(unittest.TestCase):
         self.assertEqual(invoke.call_count, 2)
         self.assertIn("<tool_output", backend.calls[1])
         self.assertIn("<tool_output", backend.calls[2])
+
+    def test_model_cannot_repeat_a_tool_with_different_arguments(self) -> None:
+        class RepeatingBackend(ModelBackend):
+            def __init__(self):
+                self.calls = []
+
+            def generate(self, prompt, system="", tools=None, keep_alive="5m"):
+                self.calls.append({"prompt": prompt, "tools": tools or []})
+                request = {"function": {"name": "parse_nmap", "arguments": {"xml": f"<nmaprun>{len(self.calls)}</nmaprun>"}}}
+                if len(self.calls) <= 2:
+                    return {"content": "", "tool_calls": [request]}
+                return {"content": "One scan was parsed; no further scan was run."}
+
+        backend = RepeatingBackend()
+        dispatcher = ToolDispatcher(PythonFallbackSandbox())
+        agent = create_role_agent(
+            "recon", backend, allowed_tools=("parse_nmap",),
+            sandbox=PythonFallbackSandbox(), tool_dispatcher=dispatcher,
+        )
+        with patch.object(dispatcher, "invoke", return_value={"parser": "python", "host_count": 0, "hosts": []}) as invoke:
+            result = agent.run("review the scan")
+
+        self.assertEqual(result["status"], "ok")
+        self.assertEqual(invoke.call_count, 1)
+        self.assertEqual(backend.calls[1]["tools"], [])
+        self.assertEqual(backend.calls[2]["tools"], [])
+        self.assertIn("already been attempted once", backend.calls[2]["prompt"])
 
     def test_agent_executes_only_declared_model_tool_calls_in_the_sandbox(self) -> None:
         backend = ToolCallingBackend()

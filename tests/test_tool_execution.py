@@ -97,7 +97,7 @@ class RegisteredToolExecutorTests(unittest.TestCase):
             idempotent=True,
             risk_level="recon",
             requires_approval=False,
-        ).model_copy(update={"execution_backend": "wsl"})
+        ).model_copy(update={"execution_backend": "wsl", "execution_distro": "kali-test"})
         scope = TargetScope(allowed_cidrs=["192.168.56.0/24"])
         executor = RegisteredToolExecutor(
             {"nmap": nmap}, self.state, execution_enabled=True,
@@ -114,6 +114,7 @@ class RegisteredToolExecutorTests(unittest.TestCase):
             timeout_seconds=17,
             allowed_cidrs=["192.168.56.0/24"],
             binary_path="ignored-host-binary",
+            distro="kali-test",
         )
 
     def test_unregistered_tool_is_rejected_and_logged_before_execution(self):
@@ -143,7 +144,7 @@ class RegisteredToolExecutorTests(unittest.TestCase):
         )
         executor = RegisteredToolExecutor(
             {"nmap": nmap}, self.state, execution_enabled=True, runner=runner,
-            target_scope=TargetScope(allowed_cidrs=["127.0.0.0/8"]),
+            target_scope=TargetScope(allowed_cidrs=["127.0.0.1/32"]),
         )
 
         with self.assertRaisesRegex(ToolExecutionError, "were rejected"):
@@ -234,7 +235,7 @@ class RegisteredToolExecutorTests(unittest.TestCase):
         )
         executor = RegisteredToolExecutor(
             {"nmap": nmap}, self.state, execution_enabled=True, runner=runner,
-            target_scope=TargetScope(allowed_cidrs=["127.0.0.0/8"]),
+            target_scope=TargetScope(allowed_cidrs=["127.0.0.1/32"]),
         )
 
         result = executor.execute("task-7", "nmap", ["-oX", "-", "127.0.0.1"])

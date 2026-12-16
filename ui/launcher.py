@@ -196,7 +196,17 @@ class SetupBridge:
             raise RuntimeError("The pinned llama-server and llama-swap runtime are not installed. Fix both system checks, then continue.")
         config_dir = Path(os.environ.get("CYBER_AGENT_CONFIG_DIR", Path(__file__).parents[1] / "framework" / "config"))
         from framework.config import load_config
+        from framework.llama_swap import write_swap_config
+        from framework.system_check import _read_llama_runtime_selection
+
         app_config = load_config(config_dir, "local")
+        runtime_selection = _read_llama_runtime_selection(self.root)
+        write_swap_config(
+            app_config,
+            server_binary,
+            config,
+            runtime_backend=str(runtime_selection["variant"]),
+        )
         parsed = urlparse(app_config.llama_server_url)
         listen = f"{parsed.hostname or '127.0.0.1'}:{parsed.port or 8080}"
         self.swap_api_url = f"http://{listen}"
@@ -340,7 +350,7 @@ def main() -> Any:
         except (OSError, RuntimeError):
             # The setup screen receives the plain-language runtime error and can retry.
             pass
-    window = webview.create_window("Project Leon Framework", connection.base_url + "/", width=1100, height=750, min_size=(760, 520), js_api=bridge)
+    window = webview.create_window("Project Leon Framework", connection.base_url + "/", width=1100, height=750, min_size=(360, 480), js_api=bridge)
     bridge.attach_window(window)
     if server is not None:
         window.events.closed += lambda: (setattr(server, "should_exit", True), bridge.stop_runtime())

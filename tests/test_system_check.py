@@ -67,12 +67,28 @@ class SystemCheckTests(unittest.TestCase):
             "",
         )
         with patch("framework.system_check.shutil.which", return_value=None), \
-                patch("framework.system_check.subprocess.run", return_value=result):
+                patch("framework.system_check.subprocess.run", return_value=result), \
+                patch("framework.onboarding.read_gpu_memory_capacity_gb", return_value=8.0):
             gpu = detect_gpu_hardware()
         self.assertEqual(gpu.vendor, "amd")
         self.assertEqual(gpu.name, "Radeon RX 580 Series")
+        self.assertEqual(gpu.vram_gb, 8.0)
         self.assertEqual(select_llama_server_variant(gpu, vulkan_available=True), "vulkan")
         self.assertEqual(select_llama_server_variant(gpu, vulkan_available=False), "cpu")
+
+    def test_amd_vram_uses_selected_adapter_when_windows_reports_hybrid_graphics(self):
+        result = CompletedProcess(
+            ["powershell.exe"], 0,
+            '[{"Name":"Intel UHD Graphics 630","AdapterCompatibility":"Intel Corporation"},'
+            '{"Name":"Radeon RX 580 Series","AdapterCompatibility":"Advanced Micro Devices, Inc."}]',
+            "",
+        )
+        with patch("framework.system_check.shutil.which", return_value=None), \
+                patch("framework.system_check.subprocess.run", return_value=result), \
+                patch("framework.onboarding.read_gpu_memory_capacity_gb", return_value=8.0) as read_capacity:
+            gpu = detect_gpu_hardware()
+        self.assertEqual(gpu, GPUDevice("amd", "Radeon RX 580 Series", 8.0))
+        read_capacity.assert_called_once_with("Radeon RX 580 Series")
 
     def test_no_gpu_selects_cpu_even_when_vulkan_is_available(self):
         result = CompletedProcess(["powershell.exe"], 0, "", "")

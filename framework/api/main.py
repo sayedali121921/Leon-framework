@@ -7,6 +7,7 @@ from datetime import UTC, datetime
 import os
 from pathlib import Path
 import secrets
+import sys
 import threading
 import uuid
 from collections import deque
@@ -14,7 +15,8 @@ from collections.abc import Callable, Mapping, Sequence
 from time import monotonic
 from typing import Any, Literal
 
-from framework.api.approval import ApprovalGate, ApprovalUnavailable, TaskRejected
+from framework.api.approval import ApprovalGate, ApprovalUnavailable, TaskInterrupted, TaskRejected
+from framework.api.task_outcomes import classify_task_outcome
 from framework.orchestrator import Orchestrator, TaskStore, UnknownAgent
 from framework.orchestrator.investigation import (
     create_investigation_plan,
@@ -25,6 +27,16 @@ from framework.tools.scope import (
     TargetScope, TargetScopeError, current_task_target_scope,
     load_target_scope, task_target_scope,
 )
+
+
+def _validate_live_tools_platform(platform_name: str) -> str:
+    if platform_name in {"nt", "win32"}:
+        return "windows"
+    if platform_name.startswith("linux"):
+        return "linux"
+    raise RuntimeError(
+        "registered live tools require Windows with Kali WSL or a native Linux sandbox"
+    )
 
 
 class SlidingWindowRateLimiter:
@@ -86,6 +98,12 @@ def format_task_activity_message(event: Mapping[str, Any]) -> str:
         "task_queued": "Task queued.",
         "task_started": "Task started.",
         "task_completed": "Task finished.",
+        "agent_started": f"{str(detail.get('agent') or 'Agent').replace('_', ' ').title()} started working.",
+        "agent_completed": f"{str(detail.get('agent') or 'Agent').replace('_', ' ').title()} finished ({event.get('status', 'unknown')}).",
+        "model_call_started": f"{str(detail.get('agent') or 'Agent').replace('_', ' ').title()} is analyzing the current evidence with {detail.get('model') or 'the configured model'}.",
+        "model_call": f"{str(detail.get('agent') or 'Agent').replace('_', ' ').title()} finished a model response in {float(event.get('latency_ms') or 0) / 1000:.1f}s.",
+        "tool_started": f"Running {str(detail.get('tool') or 'analysis tool')}.",
+        "tool_completed": f"{str(detail.get('tool') or 'Analysis tool')} finished in {float(event.get('latency_ms') or 0) / 1000:.1f}s.",
         "approval_required": "This task is waiting for your approval.",
         "approval_granted": "Approval received. The task is continuing.",
         "approval_rejected": "The approval request was rejected.",
@@ -98,6 +116,14 @@ def format_task_activity_message(event: Mapping[str, Any]) -> str:
     if component.startswith("router"):
         return "Selecting the best agent for this task."
     if component.startswith("tool") or "tool" in str(detail.get("event", "")):
+        if event.get("status") == "error":
+            tool_name = component.split(":", 1)[1] if ":" in component else "tool"
+            tool_result = detail.get("result") if isinstance(detail.get("result"), Mapping) else {}
+            if tool_result.get("execution_status") == "failed":
+                diagnostic = str(tool_result.get("diagnostic") or "").strip()
+                suffix = f": {diagnostic[:180]}" if diagnostic else ""
+                return f"{tool_name.title()} did not run successfully{suffix}. The agent can continue with another tool."
+            return f"{tool_name.title()} failed. Open Advanced details for the reason."
         return "A permitted analysis tool is running."
     if event.get("status") == "error":
         return "An analysis step could not be completed."
@@ -207,6 +233,8 @@ def create_app(
     configured_pipelines = {name: tuple(stages) for name, stages in (pipelines or {}).items()}
     fallback_events: deque[dict[str, Any]] = deque(maxlen=10_000)
     event_lock = threading.Lock()
+    stream_ticket_lock = threading.Lock()
+    stream_tickets: dict[str, float] = {}
 
     def publish(task_id: str, event_type: str, raw: dict[str, Any], message: str | None = None) -> None:
         detail = {"event": event_type, "message": message or format_task_activity_message({"detail": {"event": event_type}}), **raw}
@@ -224,15 +252,24 @@ def create_app(
     approval_gate = ApprovalGate(task_store, publish)
     app.state.approval_gate = approval_gate
     app.state.live_tools_enabled = os.environ.get("CYBER_AGENT_ENABLE_LIVE_TOOLS") == "1"
+    app.state.live_tool_unavailable = {}
     if app.state.live_tools_enabled:
+        live_platform = _validate_live_tools_platform(sys.platform)
         if orchestrator.state is None:
             raise RuntimeError("live tools require a durable orchestrator task-state store")
         if not active_verification_scope.allowed_cidrs:
             raise RuntimeError("live tools require a non-empty target-scope allowlist")
-        from framework.tools import LiveToolDispatcher, RegisteredToolExecutor, WSLSandboxRunner, load_tool_registry
+        from framework.tools import (
+            LinuxSandboxRunner, LiveToolDispatcher, RegisteredToolExecutor,
+            WSLSandboxRunner, discover_tool_registry,
+        )
 
-        live_registry = load_tool_registry()
-        live_sandbox = WSLSandboxRunner()
+        discovery = discover_tool_registry(platform=live_platform)
+        live_registry = discovery.available
+        app.state.live_tool_unavailable = discovery.unavailable
+        live_sandbox = (
+            WSLSandboxRunner() if live_platform == "windows" else LinuxSandboxRunner()
+        )
         live_executor = RegisteredToolExecutor(
             live_registry,
             orchestrator.state,
@@ -256,8 +293,40 @@ def create_app(
         recon.role_prompt += (
             " Live-task mode is enabled: inspect the stated target using one registered tool call at a time, "
             "read each result before choosing a next action, and stop for human approval when the tool requests it. "
-            "Never invent credentials, flags, or results. Do not broaden the stated scope."
+            "If a tool result reports execution_status=failed, treat it as a recoverable execution issue and not as "
+            "evidence; do not repeat the same invocation. Continue from successful prior results and try a different "
+            "compatible registered tool when one is available. Never invent credentials, flags, or results, and do "
+            "not broaden the stated scope."
         )
+        ctf_analyst = orchestrator.agents.get("ctf_analyst")
+        if ctf_analyst is not None:
+            # Challenge tasks are often routed directly to this analyst. Give it
+            # only non-invasive discovery tools; exploitation tools stay with the
+            # explicitly configured recon workflow and retain their approval gate.
+            ctf_recon_registry = {
+                name: tool for name, tool in live_registry.items()
+                if tool.risk_level == "recon"
+            }
+            ctf_analyst.allowed_tools = tuple(dict.fromkeys((
+                *ctf_analyst.allowed_tools, *ctf_recon_registry,
+            )))
+            ctf_analyst.tool_registry.update(live_dispatcher.model_tool_registry(ctf_recon_registry))
+            ctf_analyst.tool_dispatcher = live_dispatcher
+            ctf_analyst.role_prompt += (
+                " Live-task mode is enabled for CTF analysis: use only the registered reconnaissance tools "
+                "provided in this request to gather evidence inside the stated target scope. Start with the "
+                "fixed-scope service scan; use web discovery only after an HTTP service is observed. "
+                "Do not attempt credentials or exploitation, and never claim a flag without recorded output."
+            )
+        if discovery.unavailable:
+            unavailable_summary = "; ".join(
+                f"{name}: {reason}" for name, reason in sorted(discovery.unavailable.items())
+            )
+            recon.role_prompt += (
+                " Startup tool preflight found unavailable catalog tools: " + unavailable_summary
+                + ". Do not call unavailable tools; use another registered compatible tool if possible, "
+                "and state when a useful approach was skipped because its prerequisite is missing."
+            )
         app.state.live_tool_registry = live_registry
 
     if limiter:
@@ -272,6 +341,18 @@ def create_app(
         if x_token is None or not secrets.compare_digest(x_token.encode("utf-8"), token.encode("utf-8")):
             raise HTTPException(status_code=401, detail="invalid token")
 
+    @app.post("/stream-ticket")
+    def create_stream_ticket(_: None = Depends(verify_token)) -> dict[str, str]:
+        """Issue a short-lived, single-use credential for browser WebSocket auth."""
+        now = monotonic()
+        ticket = secrets.token_urlsafe(32)
+        with stream_ticket_lock:
+            for value, expires_at in list(stream_tickets.items()):
+                if expires_at <= now:
+                    del stream_tickets[value]
+            stream_tickets[ticket] = now + 30
+        return {"ticket": ticket}
+
     def default_runner(request: dict[str, Any], task_id: str, checkpoint: Callable[..., None]) -> dict[str, Any]:
         prompt = f"Target/scope: {request['target']}\nPreset: {request.get('preset') or 'general'}\n\nTask: {request['task']}"
         disable_tools = request.get("safe_mode", True)
@@ -280,7 +361,24 @@ def create_app(
                 prompt, configured_pipelines[request["pipeline"]], task_id, disable_tools,
                 first_agent_tools=request.get("tools"),
             )
-            return {**steps[-1], "pipeline": request["pipeline"], "steps": steps}
+            result = {**steps[-1], "pipeline": request["pipeline"], "steps": steps}
+            failed_agents = [step.get("agent", "unknown") for step in steps if step.get("status") != "ok"]
+            if failed_agents:
+                terminal_step = steps[-1]
+                result.update({
+                    "status": "error",
+                    "error": "Pipeline analysis failed for: " + ", ".join(failed_agents),
+                    "failure_class": (
+                        terminal_step.get("failure_class") or "review_required"
+                        if terminal_step.get("review_required") else "pipeline_agent_failure"
+                    ),
+                    "failed_agents": failed_agents,
+                    "review_required": True,
+                })
+            elif any(step.get("review_required") for step in steps):
+                result["review_required"] = True
+                result.setdefault("failure_class", "review_required")
+            return result
         if request.get("agents"):
             steps = orchestrator.dispatch_parallel(prompt, request["agents"], task_id, disable_tools)
             result = {**steps[-1], "parallel_agents": request["agents"], "steps": steps}
@@ -308,8 +406,15 @@ def create_app(
     def execute_task_in_scope(task_id: str, request: TaskRequest) -> None:
         task_store.update(task_id, "running")
         publish(task_id, "task_started", {"target": request.target}, "Task started.")
+        request_data = request.model_dump()
+        if (
+            request_data.get("preset") == "web"
+            and not any(request_data.get(key) for key in ("agent", "pipeline", "agents"))
+            and "scan_triage_report" in configured_pipelines
+        ):
+            request_data["pipeline"] = "scan_triage_report"
         plan = create_investigation_plan(
-            request.model_dump(), configured_pipelines,
+            request_data, configured_pipelines,
             current_task_target_scope(active_verification_scope).allowed_cidrs,
         )
         if orchestrator.state:
@@ -326,7 +431,7 @@ def create_app(
             })
 
         try:
-            result = runner(request.model_dump(), task_id, approval_gate.checkpoint)
+            result = runner(request_data, task_id, approval_gate.checkpoint)
             verification_results = []
             for check in request.verifications:
                 try:
@@ -376,6 +481,17 @@ def create_app(
             )
             result["investigation_report"] = report
             record_plan_status(report["status"], steps=report["steps"])
+            task_events = orchestrator.state.list_recent_task_state_events(task_id) if orchestrator.state else []
+            result["tool_availability"] = {
+                "available": sorted(getattr(app.state, "live_tool_registry", {})),
+                "unavailable": dict(app.state.live_tool_unavailable),
+            }
+            outcome = classify_task_outcome(
+                request_data, result, task_events,
+                live_tools_enabled=app.state.live_tools_enabled,
+                unavailable_tools=app.state.live_tool_unavailable,
+            )
+            result.update(outcome)
             review_required = bool(result.get("review_required"))
             failed = result.get("status") == "error" or review_required
             if review_required and result.get("status") != "error":
@@ -383,31 +499,62 @@ def create_app(
                 result.setdefault("failure_class", "review_required")
             status = "error" if failed else "completed"
             task_store.update(task_id, status, result)
-            publish(task_id, "task_completed", {"status": status}, "Task finished." if not failed else "Task finished with an error.")
+            publish(task_id, "task_completed", {"status": status, **outcome}, outcome["outcome_message"])
         except TaskRejected:
             record_plan_status("rejected", "human approval was rejected")
-            task_store.update(task_id, "rejected", {"status": "rejected", "error": "human approval was rejected"})
-            publish(task_id, "task_rejected", {}, "Task stopped because approval was rejected.")
+            rejected = {
+                "status": "rejected", "outcome": "blocked",
+                "outcome_message": "Stopped because the requested tool was not approved.",
+                "error": "human approval was rejected",
+            }
+            task_store.update(task_id, "rejected", rejected)
+            publish(task_id, "task_rejected", {"outcome": "blocked"}, rejected["outcome_message"])
+        except TaskInterrupted:
+            result = {
+                "status": "error",
+                "outcome": "failed",
+                "outcome_message": "Task interrupted during service shutdown; review is required before retrying.",
+                "failure_class": "interrupted_requires_review",
+                "error": "Task execution was interrupted during service shutdown and requires review.",
+            }
+            record_plan_status("interrupted", result["error"])
+            task_store.update(task_id, "error", result)
+            publish(task_id, "task_interrupted", result, result["outcome_message"])
         except TimeoutError:
             record_plan_status("timed_out", "approval timed out")
             try:
-                task_store.update(task_id, "timed_out", {"status": "timed_out", "error": "approval timed out"})
+                timeout = {
+                    "status": "timed_out", "outcome": "blocked",
+                    "outcome_message": "Stopped because approval was not received in time.",
+                    "error": "approval timed out",
+                }
+                task_store.update(task_id, "timed_out", timeout)
             except ValueError:
                 pass
-            publish(task_id, "task_timed_out", {}, "Task stopped because approval timed out.")
+            publish(task_id, "task_timed_out", {"outcome": "blocked"}, "Stopped because approval was not received in time.")
         except UnknownAgent:
             record_plan_status("failed", "unknown agent")
-            result = {"status": "error", "response": "", "error": "unknown_agent"}
+            result = {
+                "status": "error", "outcome": "failed",
+                "outcome_message": "The selected agent is unavailable.",
+                "response": "", "error": "unknown_agent",
+            }
             task_store.update(task_id, "error", result)
-            publish(task_id, "task_error", {"error": "unknown_agent"}, "The selected agent is unavailable.")
+            publish(task_id, "task_error", {"error": "unknown_agent", "outcome": "failed"}, result["outcome_message"])
         except Exception as exc:
             record_plan_status("failed", type(exc).__name__)
             logger = getattr(orchestrator, "logger", None)
             if logger:
                 logger.log("api", "error", {"error_type": type(exc).__name__}, task_id=task_id)
-            result = {"status": "error", "response": "", "error": "internal processing error"}
+            result = {
+                "status": "error", "outcome": "failed",
+                "outcome_message": "The task failed during internal processing. Open Advanced details for the error category.",
+                "response": "", "error": "internal processing error",
+            }
             task_store.update(task_id, "error", result)
-            publish(task_id, "task_error", {"error_type": type(exc).__name__}, "The task failed. Open advanced details for the recorded error.")
+            publish(task_id, "task_error", {
+                "error_type": type(exc).__name__, "outcome": "failed",
+            }, result["outcome_message"])
 
     def execute_task(task_id: str, request: TaskRequest) -> None:
         try:
@@ -436,10 +583,14 @@ def create_app(
             except Exception as exc:
                 try:
                     task_store.update(record["task_id"], "error", {
-                        "status": "error", "failure_class": "task_worker_error",
+                        "status": "error", "outcome": "failed",
+                        "outcome_message": "The queued task could not be started. Open Advanced details for the error category.",
+                        "failure_class": "task_worker_error",
                         "error": "queued task could not be processed",
                     })
-                    publish(record["task_id"], "task_error", {"error_type": type(exc).__name__})
+                    publish(record["task_id"], "task_error", {
+                        "error_type": type(exc).__name__, "outcome": "failed",
+                    }, "The queued task could not be started. Open Advanced details for the error category.")
                 except Exception:
                     pass
 
@@ -470,6 +621,7 @@ def create_app(
         finally:
             app.state.task_shutdown.set()
             app.state.task_wakeup.set()
+            approval_gate.interrupt_pending()
             _done, pending = await asyncio.wait(workers, timeout=10)
             if pending:
                 logger = getattr(orchestrator, "logger", None)
@@ -550,7 +702,13 @@ def create_app(
             record = task_store.get_task(task_id)
         except KeyError:
             raise HTTPException(status_code=404, detail="task not found") from None
-        return {key: record[key] for key in ("task_id", "created_at", "updated_at", "status")}
+        payload = record.get("result") or {}
+        return {
+            key: record[key] for key in ("task_id", "created_at", "updated_at", "status")
+        } | {
+            "outcome": payload.get("outcome"),
+            "outcome_message": payload.get("outcome_message"),
+        }
 
     @app.get("/task/{task_id}")
     def task_result(task_id: str, _: None = Depends(verify_token)) -> dict[str, Any]:
@@ -592,15 +750,14 @@ def create_app(
         active = orchestrator.get_runtime_status() if hasattr(orchestrator, "get_runtime_status") else {"active_tasks": []}
         running = []
         now = datetime.now(UTC)
-        for record in task_store.list_tasks(limit=1000):
-            if record["status"] not in {"queued", "running", "pending_approval"}:
-                continue
+        pending_approvals = approval_gate.list_pending_approvals()
+        for record in task_store.list_active_tasks():
             created = datetime.fromisoformat(record["created_at"])
             running.append({
                 "task_id": record["task_id"], "status": record["status"],
                 "elapsed_seconds": max(0.0, (now - created).total_seconds()),
                 "target": (record.get("request") or {}).get("target"),
-                "approval": approval_gate.list_pending_approvals().get(record["task_id"]),
+                "approval": pending_approvals.get(record["task_id"]),
             })
         active_tasks = active.get("active_tasks", [])
         return {
@@ -612,6 +769,8 @@ def create_app(
             "agents": sorted(orchestrator.agents),
             "agent_tools": {name: list(agent.allowed_tools) for name, agent in sorted(orchestrator.agents.items())},
             "pipelines": sorted(configured_pipelines),
+            "live_tools_enabled": app.state.live_tools_enabled,
+            "live_tool_unavailable": app.state.live_tool_unavailable,
             "degraded_embeddings": os.environ.get("CYBER_AGENT_EMBEDDING_MODE") == "hash",
         }
 
@@ -629,6 +788,8 @@ def create_app(
                 "task_id": record["task_id"], "description": request_data.get("task", ""),
                 "target": request_data.get("target", ""), "preset": request_data.get("preset"),
                 "status": record["status"], "result": payload.get("response", payload.get("error")),
+                "outcome": payload.get("outcome", "completed" if record["status"] == "completed" else "failed"),
+                "outcome_message": payload.get("outcome_message", ""),
                 "created_at": record["created_at"], "time_taken_seconds": max(0.0, (ended - started).total_seconds()),
             })
         return result
@@ -651,9 +812,12 @@ def create_app(
         ]}
 
     @app.websocket("/stream")
-    async def stream(websocket: WebSocket, task_id: str | None = None, token_query: str | None = None):
-        supplied = token_query or websocket.query_params.get("token")
-        if supplied is None or not secrets.compare_digest(supplied.encode("utf-8"), token.encode("utf-8")):
+    async def stream(websocket: WebSocket, task_id: str | None = None):
+        supplied = websocket.query_params.get("ticket")
+        now = monotonic()
+        with stream_ticket_lock:
+            expires_at = stream_tickets.pop(supplied, None) if supplied else None
+        if expires_at is None or expires_at <= now:
             await websocket.close(code=4401, reason="authentication required")
             return
         await websocket.accept()

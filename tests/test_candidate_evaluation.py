@@ -42,6 +42,71 @@ class CandidateEvaluationTests(unittest.TestCase):
         self.assertIsNone(report["precision"])
         self.assertEqual(report["status"], "candidate_reference_probe_not_gold")
 
+    def test_reports_parent_match_separately_from_chunk_reference_match(self) -> None:
+        commit = "b" * 40
+        question = {
+            "question": "question about one template",
+            "domain": "domain one",
+            "expected_source_repository": "Nuclei-Templates",
+            "expected_document_or_topic": {
+                "source_relative_path": "http/example.yaml",
+                "document_or_chunk_id": "template-example-http-1",
+                "parent_document_id": "template-example",
+            },
+        }
+        source_records = [{
+            "repository": "Nuclei-Templates",
+            "record": {
+                "source_relative_path": "http/example.yaml",
+                "document_id": "template-example",
+                "chunk_id": "template-example-http-1",
+            },
+        }]
+        parent_document = (
+            f"[archive-source:Nuclei-Templates:http/example.yaml#template-example@{commit}]"
+        )
+
+        report = evaluate_candidate_retrieval(
+            [question], source_records, lambda _query, _k: [parent_document],
+            source_commits={"Nuclei-Templates": commit},
+        )
+
+        self.assertEqual(report["recall_against_candidate_references"]["5"], 0.0)
+        self.assertEqual(report["parent_document_matches_at_k"]["5"], 1)
+        self.assertEqual(report["recall_against_parent_documents"]["5"], 1.0)
+        self.assertEqual(report["expected_parent_document_present_in_curated_slice"], 1)
+
+    def test_parent_match_requires_expected_path_and_parent_id(self) -> None:
+        commit = "c" * 40
+        question = {
+            "question": "question about one template",
+            "domain": "domain one",
+            "expected_source_repository": "Nuclei-Templates",
+            "expected_document_or_topic": {
+                "source_relative_path": "http/example.yaml",
+                "document_or_chunk_id": "template-example-http-1",
+                "parent_document_id": "template-example",
+            },
+        }
+        source_records = [{
+            "repository": "Nuclei-Templates",
+            "record": {
+                "source_relative_path": "http/example.yaml",
+                "document_id": "template-example",
+                "chunk_id": "template-example-http-1",
+            },
+        }]
+        sibling_document = (
+            f"[archive-source:Nuclei-Templates:http/example.yaml#different-parent@{commit}]"
+        )
+
+        report = evaluate_candidate_retrieval(
+            [question], source_records, lambda _query, _k: [sibling_document],
+            source_commits={"Nuclei-Templates": commit},
+        )
+
+        self.assertEqual(report["parent_document_matches_at_k"]["5"], 0)
+
 
 if __name__ == "__main__":
     unittest.main()

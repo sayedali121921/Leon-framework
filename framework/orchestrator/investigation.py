@@ -108,6 +108,8 @@ def finalize_investigation_report(
             "review_required": bool(stage.get("review_required")),
             "failure_class": stage.get("failure_class"),
             "rag_snapshot": stage.get("rag_snapshot"),
+            "retrieval_query_source": stage.get("retrieval_query_source"),
+            "retrieval_query_sha256": stage.get("retrieval_query_sha256"),
             "citation_validation": citation_validation,
         })
         response = stage.get("response")
@@ -122,6 +124,8 @@ def finalize_investigation_report(
             citation_records.append({
                 "agent": stage_name,
                 "status": citation_validation.get("status"),
+                "validation_type": citation_validation.get("validation_type", "citation_membership_only"),
+                "claim_entailment": citation_validation.get("claim_entailment", "not_assessed"),
                 "retrieved_citations": citation_validation.get("retrieved_citations", []),
                 "cited_citations": citation_validation.get("cited_citations", []),
                 "unknown_citations": citation_validation.get("unknown_citations", []),

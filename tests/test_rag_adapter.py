@@ -3,6 +3,7 @@ from unittest.mock import patch
 
 from framework.adapters import InMemoryRAG
 from framework.adapters.rag_adapter import ChromaRAG, RAGError, UnavailableRAG
+from framework.knowledge.archive_adapter import validate_source_citations
 
 
 class InMemoryRAGTests(unittest.TestCase):
@@ -42,6 +43,72 @@ class ChromaRAGIdentifierTests(unittest.TestCase):
             ["CISA KEV CVE-2021-44228 Apache Log4j2"],
         )
         self.assertEqual(rag.collection.requested, ["CVE-2021-44228"])
+
+    def test_legacy_cve_and_attack_records_receive_snapshot_citations(self) -> None:
+        fixtures = (
+            (
+                "cve_db", "CVE-2021-44228", "cisa-kev-2026-12-01",
+                "CISA KEV", "cisa-kev", {"cve": "CVE-2021-44228", "source": "CISA KEV"},
+            ),
+            (
+                "mitre_attack", "T1059.004", "mitre-attack-20.1-with-analytics",
+                "MITRE ATT&CK Enterprise",
+                "mitre-att-ck-enterprise",
+                {"external_id": "T1059.004", "source": "MITRE ATT&CK Enterprise", "version": "20.1"},
+            ),
+        )
+        for collection_name, identifier, snapshot_version, source, source_token, metadata in fixtures:
+            with self.subTest(collection=collection_name):
+                expected_citation = (
+                    f"[snapshot-source:{collection_name}:{source_token}"
+                    f"#{identifier}@{snapshot_version}]"
+                )
+
+                class Collection:
+                    def get(self, ids, include):
+                        self.include = include
+                        return {"documents": [f"{source} record {identifier}"], "metadatas": [metadata]}
+
+                    def query(self, **kwargs):
+                        raise AssertionError("an exact identifier should not use vector search")
+
+                rag = ChromaRAG.__new__(ChromaRAG)
+                rag.collection = Collection()
+                rag.collection_name = collection_name
+                rag._active_manifest = {"version": snapshot_version}
+
+                documents = rag.query(f"Explain {identifier}")
+
+                self.assertIn("metadatas", rag.collection.include)
+                self.assertIn(expected_citation, documents[0])
+                self.assertEqual(
+                    validate_source_citations(expected_citation, documents)["status"],
+                    "valid",
+                )
+
+    def test_legacy_source_without_external_id_uses_its_stable_snapshot_record_id(self) -> None:
+        citation = "[snapshot-source:cve_db:microsoft-security-blog#record-17@cve-snapshot-v3]"
+
+        class Collection:
+            def get(self, ids, include):
+                return {
+                    "ids": ["record-17"],
+                    "documents": ["Microsoft Security Blog advisory without a CVE field"],
+                    "metadatas": [{"source": "Microsoft Security Blog"}],
+                }
+
+            def query(self, **kwargs):
+                raise AssertionError("an exact identifier should not use vector search")
+
+        rag = ChromaRAG.__new__(ChromaRAG)
+        rag.collection = Collection()
+        rag.collection_name = "cve_db"
+        rag._active_manifest = {"version": "cve-snapshot-v3"}
+
+        documents = rag.query("Find CVE-2025-12345 context")
+
+        self.assertIn(citation, documents[0])
+        self.assertEqual(validate_source_citations(citation, documents)["status"], "valid")
 
     def test_kev_record_marks_primary_membership_separately_from_cross_references(self) -> None:
         record = (

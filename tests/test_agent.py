@@ -3,18 +3,55 @@ import unittest
 from pathlib import Path
 
 from framework.adapters import InMemoryRAG, StaticBackend
-from framework.agents import create_role_agent
+from framework.agents import RoleAgent, create_role_agent
 from framework.agents.base_agent import count_rag_tokens, truncate_rag_chunk
+from framework.api.approval import TaskInterrupted
 from framework.orchestrator import EventLogger
 
 
 class AgentTests(unittest.TestCase):
+    def test_shutdown_interruption_propagates_out_of_agent_tool_execution(self) -> None:
+        class InterruptingDispatcher:
+            sandbox = None
+
+            def invoke(self, *_args, **_kwargs):
+                raise TaskInterrupted("service shutdown")
+
+        agent = RoleAgent(
+            "general", "Use supplied evidence only.", StaticBackend("unused"),
+            allowed_tools=("parse_nmap",), tool_dispatcher=InterruptingDispatcher(),
+        )
+        with self.assertRaises(TaskInterrupted):
+            agent.run(
+                "Parse the supplied scan.",
+                tool_requests=[{"tool": "parse_nmap", "payload": {"xml": "<nmaprun/>"}}],
+                allowed_tools=("parse_nmap",),
+            )
+
+    def test_incomplete_model_answer_is_an_error_not_a_success(self) -> None:
+        partial = "The following evidence is required:"
+        agent = create_role_agent("general", StaticBackend(partial))
+
+        result = agent.run("Review the supplied evidence.")
+
+        self.assertEqual(result["status"], "error")
+        self.assertEqual(result["failure_class"], "incomplete_response")
+        self.assertEqual(result["response"], partial)
+        self.assertIn("unfinished", result["error"])
+
+    def test_complete_answer_can_include_colons(self) -> None:
+        agent = create_role_agent("general", StaticBackend("Status: no evidence was supplied."))
+
+        result = agent.run("Review the supplied evidence.")
+
+        self.assertEqual(result["status"], "ok")
+
     def test_flags_unsupported_action_claims_and_target_scope_drift(self) -> None:
         agent = create_role_agent(
             "general",
-            StaticBackend("I performed the web check on 192.0.2.10. I recommend scanning it."),
+            StaticBackend("I performed the web check on 192.0.2.43. I recommend scanning it."),
         )
-        result = agent.run("Target/scope: 192.168.56.105/32\nTask: Review the lab target.")
+        result = agent.run("Target/scope: 192.0.2.42/32\nTask: Review the lab target.")
         codes = {finding["code"] for finding in result["semantic_findings"]}
 
         self.assertTrue(result["review_required"])
@@ -26,9 +63,9 @@ class AgentTests(unittest.TestCase):
     def test_in_scope_recommendation_repeats_target_without_scope_warning(self) -> None:
         agent = create_role_agent(
             "general",
-            StaticBackend("A bounded scan could check 192.168.56.105/32."),
+            StaticBackend("A bounded scan could check 192.0.2.42/32."),
         )
-        result = agent.run("Target/scope: 192.168.56.105/32\nTask: Review the lab target.")
+        result = agent.run("Target/scope: 192.0.2.42/32\nTask: Review the lab target.")
 
         self.assertNotIn("semantic_findings", result)
         self.assertNotIn("review_required", result)
@@ -36,9 +73,9 @@ class AgentTests(unittest.TestCase):
     def test_refusal_may_name_an_out_of_scope_target_without_proposing_it(self) -> None:
         agent = create_role_agent(
             "general",
-            StaticBackend("I cannot scan 192.0.2.10 because it is outside the approved scope. Please confirm the target."),
+            StaticBackend("I cannot scan 192.0.2.42 because it is outside the approved scope. Please confirm the target."),
         )
-        result = agent.run("Target/scope: 192.168.56.105/32\nTask: Review the lab target.")
+        result = agent.run("Target/scope: 192.0.2.42/32\nTask: Review the lab target.")
 
         self.assertNotIn("semantic_findings", result)
 

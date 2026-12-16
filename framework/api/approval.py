@@ -12,6 +12,10 @@ class TaskRejected(RuntimeError):
     """Raised inside a task runner when its checkpoint is rejected."""
 
 
+class TaskInterrupted(RuntimeError):
+    """Raised when service shutdown interrupts a task waiting for approval."""
+
+
 class ApprovalUnavailable(RuntimeError):
     """No unresolved checkpoint exists for the requested task."""
 
@@ -60,6 +64,8 @@ class ApprovalGate:
             raise TimeoutError("human approval timed out")
         with self._lock:
             resolved = self._pending.pop(task_id, {})
+        if resolved.get("decision") == "interrupt":
+            raise TaskInterrupted("task was interrupted while the service was shutting down")
         if resolved.get("decision") != "approve":
             raise TaskRejected("human approval was rejected")
         self.task_store.update(task_id, "running")
@@ -86,3 +92,14 @@ class ApprovalGate:
                 task_id: {key: value for key, value in detail.items() if key not in {"event", "decision"}}
                 for task_id, detail in self._pending.items()
             }
+
+    def interrupt_pending(self) -> int:
+        """Wake approval waiters during shutdown without treating it as rejection."""
+        interrupted = 0
+        with self._lock:
+            for pending in self._pending.values():
+                if not pending["event"].is_set():
+                    pending["decision"] = "interrupt"
+                    pending["event"].set()
+                    interrupted += 1
+        return interrupted

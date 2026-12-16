@@ -2,7 +2,7 @@
 
 ## Evaluation set
 
-`retrieval_questions.jsonl` contains source-grounded questions with seven single-source questions per taxonomy domain (105 total), plus five cross-document questions (110 total after topicality review). Every expected source includes repository, title/topic, source-relative path, and a stable document/chunk or dataset ID. `expected_answer_points` includes concise source evidence taken from the actual catalog record; it is a rubric aid, not a prewritten assistant answer. Review the evidence snippets before using any question as a strict gold-label.
+`retrieval_questions.jsonl` contains source-grounded questions with seven single-source questions per taxonomy domain (105 total), plus five cross-document questions (110 total after topicality review). Every expected source includes repository, title/topic, source-relative path, a stable document/chunk or dataset ID, and `parent_document_id` resolved from the pinned source record. Keep the chunk ID and parent document ID distinct: either may be the retrieval unit depending on the index. `expected_answer_points` includes concise source evidence taken from the actual catalog record; it is a rubric aid, not a prewritten assistant answer. Archive-reference resolution does not establish relevance; review the evidence snippets before using any question as a strict gold label.
 
 Do not leak the evidence/rubric field into the query. Evaluate the question field alone. The set mixes semantic, exact-keyword, code, structured lookup, interpretation, and cross-document tasks. Cross-document entries use arrays in `expected_source_repository` and `expected_document_or_topic`. Some expected sources are deliberately type-specific (for example, CVE and dataset rows).
 
@@ -11,6 +11,7 @@ Do not leak the evidence/rubric field into the query. Evaluate the question fiel
 For each question, retrieve the top K unique records after collapse-by-parent, while retaining the original ranked rows for analysis.
 
 - **Recall@K:** fraction of questions with at least one expected source document/topic in the top K. Also report source-set recall when a question has multiple valid complementary sources.
+- **Parent-document match:** a diagnostic match requiring repository, source path, and the expected `parent_document_id`. Report separately from exact document/chunk-ID matches; it does not establish chunk relevance or entailment.
 - **MRR:** mean reciprocal rank of the first relevant result: `1 / rank`; zero if none appears in the tested cutoff.
 - **Precision@K:** relevant results among the top K divided by K. Use judged relevant/partially relevant/not relevant labels; do not count every chunk from one parent as separate relevant evidence.
 - **Source correctness:** fraction of returned records with accurate repository, relative path, commit, document/chunk ID, and content hash resolvable back to the source catalog.

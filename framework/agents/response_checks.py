@@ -29,6 +29,16 @@ _AUTHORIZATION_REQUEST = re.compile(
 )
 
 
+def is_obviously_incomplete_response(response: str) -> bool:
+    """Catch answers that visibly stop before a clause or list is complete."""
+    text = response.rstrip()
+    if not text:
+        return False
+    if text.endswith((":", ",", ";", "—", "–")):
+        return True
+    return text.count("```") % 2 == 1
+
+
 def _network(value: str) -> ipaddress.IPv4Network | ipaddress.IPv6Network | None:
     try:
         try:

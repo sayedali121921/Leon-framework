@@ -30,7 +30,17 @@ class LiveToolDispatcher:
         for name, tool in registry.items():
             placeholders = [item[1:-1] for item in tool.argument_template if item.startswith("{") and item.endswith("}")]
             properties = {
-                key: {"type": "string", "description": f"{key} value for the registered {name} invocation"}
+                key: {
+                    "type": "string",
+                    "description": (
+                        (
+                            "HTTP(S) URL or bare in-scope host for the registered Nikto invocation"
+                            if name == "nikto" and key == "target"
+                            else f"{key} value for the registered {name} invocation"
+                        )
+                        + (f"; configured default: {tool.argument_defaults[key]}" if key in tool.argument_defaults else "")
+                    ),
+                }
                 for key in placeholders
             }
             approval = " Human approval is required before execution." if tool.requires_approval else ""
@@ -42,7 +52,7 @@ class LiveToolDispatcher:
                     "parameters": {
                         "type": "object",
                         "properties": properties,
-                        "required": placeholders,
+                        "required": [key for key in placeholders if key not in tool.argument_defaults],
                         "additionalProperties": False,
                     },
                 },
@@ -69,34 +79,55 @@ class LiveToolDispatcher:
         if not isinstance(payload, dict):
             raise ToolExecutionError("live tool payload must be an object")
 
-        expected = {
+        placeholders = {
             item[1:-1]
             for item in tool.argument_template
             if item.startswith("{") and item.endswith("}")
         }
-        if set(payload) != expected:
+        required = placeholders - set(tool.argument_defaults)
+        if (
+            not required.issubset(payload)
+            or not set(payload).issubset(placeholders)
+            or any(payload[key] != tool.argument_defaults[key] for key in payload if key in tool.argument_defaults)
+        ):
             raise ToolExecutionError("live tool payload keys do not match its registered argument template")
         arguments: list[str] = []
         for item in tool.argument_template:
             if item.startswith("{") and item.endswith("}"):
-                value = payload[item[1:-1]]
+                placeholder = item[1:-1]
+                value = payload.get(placeholder, tool.argument_defaults.get(placeholder))
                 if not isinstance(value, str):
                     raise ToolExecutionError("live tool argument values must be strings")
                 arguments.append(value)
             else:
                 arguments.append(item)
         result = self.executor.execute(task_id, tool_name, arguments)
-        if result.get("timed_out") or result.get("returncode") != 0:
-            reason = "timeout" if result.get("timed_out") else "nonzero_exit"
+        if result.get("timed_out") or result.get("output_limited") or result.get("returncode") != 0:
+            reason = (
+                "timeout" if result.get("timed_out")
+                else "output_limited" if result.get("output_limited")
+                else "nonzero_exit"
+            )
             self.executor.state_store.append_task_state_event(task_id, "tool_execution_failed", {
                 "tool": tool_name,
                 "reason": reason,
                 "returncode": result.get("returncode"),
                 "timed_out": bool(result.get("timed_out")),
+                "output_limited": bool(result.get("output_limited")),
             })
-            raise ToolExecutionError(
-                f"registered tool {tool_name!r} {reason.replace('_', ' ')}; its output is not analysis evidence"
-            )
+            # A process-level failure is recoverable: return a diagnostic to the
+            # agent so it can choose another registered approach. Keep the raw
+            # process output in the durable execution event, but never pass it as
+            # findings or successful tool output.
+            return {
+                "tool": tool_name,
+                "execution_status": "failed",
+                "failure_reason": reason,
+                "returncode": result.get("returncode"),
+                "timed_out": bool(result.get("timed_out")),
+                "output_limited": bool(result.get("output_limited")),
+                "diagnostic": str(result.get("stderr") or result.get("stdout") or "")[:600],
+            }
         if tool.output_parser and not result.get("timed_out") and result.get("returncode") == 0:
             from .registry import OUTPUT_PARSERS
 

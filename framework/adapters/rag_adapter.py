@@ -7,6 +7,7 @@ import os
 import re
 import sqlite3
 import hashlib
+import threading
 from abc import ABC, abstractmethod
 from pathlib import Path
 from collections.abc import Mapping
@@ -162,6 +163,52 @@ class ChromaRAG(RAGSource):
         except Exception as exc:
             raise RAGError(f"Could not build the separate reduced hash index from {source_name!r}: {exc}") from exc
 
+    def _enrich_snapshot_citations(
+        self,
+        documents: list[str | None],
+        metadatas: list[dict[str, object] | None] | None,
+        record_ids: list[str | None] | None = None,
+    ) -> list[str]:
+        """Attach traceable snapshot citations to legacy CVE and ATT&CK records."""
+        enriched: list[str] = []
+        for index, raw_document in enumerate(documents):
+            if raw_document is None:
+                continue
+            document = str(raw_document)
+            metadata = metadatas[index] if metadatas and index < len(metadatas) else None
+            if not isinstance(metadata, Mapping) or re.search(r"\[(?:archive|snapshot)-source:", document):
+                enriched.append(document)
+                continue
+
+            source = str(metadata.get("source") or "")
+            identifier = ""
+            if source in {"CISA KEV", "Microsoft Security Blog"}:
+                candidate = str(metadata.get("cve") or "").upper()
+                if re.fullmatch(r"CVE-\d{4}-\d{4,8}", candidate):
+                    identifier = candidate
+            elif source == "MITRE ATT&CK Enterprise":
+                candidate = str(metadata.get("external_id") or metadata.get("stix_id") or "")
+                if re.fullmatch(r"(?:TA|T|M|G|S)\d{3,4}(?:\.\d{3})?|attack-pattern--[0-9a-f-]{36}", candidate, re.IGNORECASE):
+                    identifier = candidate
+            if not identifier and source in {"CISA KEV", "Microsoft Security Blog", "MITRE ATT&CK Enterprise"}:
+                candidate = str(record_ids[index] or "") if record_ids and index < len(record_ids) else ""
+                if re.fullmatch(r"[A-Za-z0-9._:-]{1,200}", candidate):
+                    identifier = candidate
+
+            manifest = getattr(self, "_active_manifest", {})
+            version = str(manifest.get("version") or "") if isinstance(manifest, Mapping) else ""
+            collection_name = str(getattr(self, "collection_name", "") or "")
+            if not identifier or not version or not collection_name:
+                enriched.append(document)
+                continue
+
+            collection = re.sub(r"[^A-Za-z0-9._-]+", "-", collection_name).strip("-_")
+            source_token = re.sub(r"[^A-Za-z0-9._-]+", "-", source).strip("-_").lower()
+            version_token = re.sub(r"[^A-Za-z0-9._+-]+", "-", version).strip("-_")
+            citation = f"[snapshot-source:{collection}:{source_token}#{identifier}@{version_token}]"
+            enriched.append(f"{document}\nSource citation: {citation}")
+        return enriched
+
     def query(self, text: str, k: int = 5) -> list[str]:
         if not text.strip():
             return []
@@ -178,21 +225,28 @@ class ChromaRAG(RAGSource):
             identifiers = re.findall(r"\b(?:CVE-\d{4}-\d{4,8}|(?:T|M|DET)\d{3,4}(?:\.\d{3})?)\b", text, re.IGNORECASE)
             matched: list[str] = []
             for identifier in identifiers:
-                exact = self.collection.get(ids=[identifier.upper()], include=["documents"])
+                exact = self.collection.get(ids=[identifier.upper()], include=["documents", "metadatas"])
                 documents = exact.get("documents") or []
-                if documents and documents[0] is not None:
-                    document = str(documents[0])
+                metadatas = exact.get("metadatas") or []
+                record_ids = exact.get("ids") or []
+                enriched = self._enrich_snapshot_citations(documents, metadatas, record_ids)
+                if enriched:
+                    document = enriched[0]
                     if document not in matched:
                         matched.append(document)
                     if asks_for_detection and identifier.upper().startswith("T") and k > 1:
                         related = self.collection.get(
                             where={"record_type": "x-mitre-analytic"},
                             where_document={"$contains": f"Related ATT&CK techniques: {identifier.upper()}"},
-                            include=["documents"],
-                        ).get("documents") or []
+                            include=["documents", "metadatas"],
+                        )
+                        related_documents = related.get("documents") or []
+                        related_metadatas = related.get("metadatas") or []
                         matched.extend(
-                            str(analytic) for analytic in related
-                            if analytic is not None and str(analytic) not in matched
+                            analytic for analytic in self._enrich_snapshot_citations(
+                                related_documents, related_metadatas, related.get("ids") or [],
+                            )
+                            if analytic not in matched
                         )
             # Curated source aliases (for example, a vendor campaign name) are
             # authoritative labels, so resolve them before approximate vector search.
@@ -200,18 +254,21 @@ class ChromaRAG(RAGSource):
                 exact_alias = self.collection.get(where={"alias": alias}, include=["documents", "metadatas"])
                 documents = exact_alias.get("documents") or []
                 if documents:
-                    matched.extend(
-                        str(document) for document in documents
-                        if document is not None and str(document) not in matched
-                    )
                     metadata = exact_alias.get("metadatas") or []
+                    matched.extend(
+                        document for document in self._enrich_snapshot_citations(
+                            documents, metadata, exact_alias.get("ids") or [],
+                        )
+                        if document not in matched
+                    )
                     related_ids = str(metadata[0].get("related_cves", "")).split(",") if metadata else []
                     related_ids = [identifier.strip().upper() for identifier in related_ids if identifier.strip()]
                     if related_ids:
-                        related = self.collection.get(ids=related_ids, include=["documents"]).get("documents") or []
+                        related = self.collection.get(ids=related_ids, include=["documents", "metadatas"])
                         matched.extend(
-                            str(document) for document in related
-                            if document is not None and str(document) not in matched
+                            document for document in self._enrich_snapshot_citations(
+                                related.get("documents") or [], related.get("metadatas") or [], related.get("ids") or [],
+                            ) if document not in matched
                         )
             if matched:
                 return [_annotate_kev_membership(document) for document in matched[:k]]
@@ -239,6 +296,8 @@ class ChromaRAG(RAGSource):
                 query_options["query_embeddings"] = query_embedding
                 results = self.collection.query(**query_options)
                 documents = results.get("documents", [[]])[0]
+                metadatas = results.get("metadatas", [[]])[0]
+                record_ids = results.get("ids", [[]])[0]
                 if asks_for_detection:
                     technique_candidates = _select_relevant_documents(
                         text, [str(document) for document in documents if document is not None]
@@ -250,9 +309,13 @@ class ChromaRAG(RAGSource):
                         analytics = self.collection.get(
                             where={"record_type": "x-mitre-analytic"},
                             where_document={"$contains": f"Related ATT&CK techniques: {technique_id}"},
-                            include=["documents"],
-                        ).get("documents") or []
-                        documents = [primary] + [str(document) for document in analytics if document is not None]
+                            include=["documents", "metadatas"],
+                        )
+                        documents = [primary] + self._enrich_snapshot_citations(
+                            analytics.get("documents") or [], analytics.get("metadatas") or [], analytics.get("ids") or [],
+                        )
+                        metadatas = [None] * len(documents)
+                        record_ids = [None] * len(documents)
                     elif primary:
                         documents = [primary]
                     else:
@@ -262,9 +325,11 @@ class ChromaRAG(RAGSource):
                 query_options["query_embeddings"] = query_embedding
                 results = self.collection.query(**query_options)
                 documents = results.get("documents", [[]])[0]
+                metadatas = results.get("metadatas", [[]])[0]
+                record_ids = results.get("ids", [[]])[0]
         except Exception as exc:
             raise RAGError(f"local Chroma query failed: {exc}") from exc
-        candidates = [str(document) for document in documents if document is not None]
+        candidates = self._enrich_snapshot_citations(documents, metadatas, record_ids)
         relevant = _select_relevant_documents(text, candidates)
         return [_annotate_kev_membership(document) for document in relevant[:k]]
 
@@ -317,17 +382,22 @@ class StructuredJSONLRAG(RAGSource):
     """
 
     _TERMS = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.:/-]{1,}")
-    _INDEX_FIELDS = (
-        "source_record_id", "source_chunk_id", "source_document_id", "document_title",
-        "title", "template_id", "edb_id", "cve_id", "cve_ids", "source_path",
-        "source_relative_path", "topic", "tags", "severity", "platform",
+    _IDENTIFIERS = re.compile(r"\b(?:CVE-\d{4}-\d{4,8}|(?:T|M|DET)\d{3,4}(?:\.\d{3})?)\b", re.IGNORECASE)
+    # Only stable identifiers and paths use insertion-order exact lookup. Natural
+    # language fields belong to FTS so their relevance is ranked by BM25.
+    _EXACT_FIELDS = (
+        "source_record_id", "source_chunk_id", "source_document_id", "canonical_source_id",
+        "template_id", "edb_id", "cve_id", "cve_ids", "source_path", "source_relative_path",
     )
 
     def __init__(self, jsonl_path: str | Path) -> None:
         self.path = Path(jsonl_path)
         if not self.path.is_file():
             raise RAGError(f"structured RAG catalog does not exist: {self.path}")
-        self._db = sqlite3.connect(":memory:")
+        # The API constructs agents during startup, then serves retrieval from
+        # worker threads. Share this immutable in-memory index safely there.
+        self._db = sqlite3.connect(":memory:", check_same_thread=False)
+        self._query_lock = threading.Lock()
         try:
             self._db.execute("CREATE TABLE records (row_id INTEGER PRIMARY KEY, record_id TEXT NOT NULL, document TEXT NOT NULL)")
             self._db.execute("CREATE VIRTUAL TABLE record_search USING fts5(document, tokenize='unicode61 remove_diacritics 2')")
@@ -355,14 +425,22 @@ class StructuredJSONLRAG(RAGSource):
                 record_id = record["id"]
                 self._db.execute("INSERT INTO records(row_id, record_id, document) VALUES (?, ?, ?)", (self._count, record_id, doc))
                 self._db.execute("INSERT INTO record_search(rowid, document) VALUES (?, ?)", (self._count, doc))
-                for field in self._INDEX_FIELDS:
+                for field in self._EXACT_FIELDS:
                     value = metadata.get(field)
                     if value is None:
                         continue
-                    for item in re.split(r"[,;\s]+", str(value)):
-                        normalized = item.strip().casefold()
-                        if len(normalized) >= 3:
-                            self._exact.setdefault(normalized, []).append(record_id)
+                    values = value if isinstance(value, (list, tuple, set)) else (value,)
+                    for raw_item in values:
+                        item_text = str(raw_item)
+                        exact_values = [item_text, *self._IDENTIFIERS.findall(item_text)]
+                        for item in exact_values:
+                            normalized = item.strip().casefold()
+                            if len(normalized) >= 3:
+                                self._exact.setdefault(normalized, []).append(record_id)
+                        for item in re.split(r"[,;\s]+", item_text):
+                            normalized = item.strip().casefold()
+                            if len(normalized) >= 3:
+                                self._exact.setdefault(normalized, []).append(record_id)
         self._db.commit()
         self._version = digest.hexdigest()
         self._documents_by_id = {
@@ -375,8 +453,9 @@ class StructuredJSONLRAG(RAGSource):
         if k < 1:
             raise ValueError("k must be positive")
         terms = list(dict.fromkeys(term.casefold() for term in self._TERMS.findall(text)))
+        identifiers = {item.casefold() for item in self._IDENTIFIERS.findall(text)}
         exact_ids: list[str] = []
-        for term in terms:
+        for term in dict.fromkeys((*terms, *identifiers)):
             exact_ids.extend(self._exact.get(term, ()))
         selected: list[str] = []
         seen: set[str] = set()
@@ -386,15 +465,21 @@ class StructuredJSONLRAG(RAGSource):
                 selected.append(self._documents_by_id[record_id])
                 if len(selected) >= k:
                     return selected
+        # Once a stable identifier resolves, adding broad FTS matches can fill
+        # the remaining slots with unrelated records that merely share common
+        # words from the surrounding question (for example, "catalog evidence").
+        if identifiers and selected:
+            return selected
         if not terms:
             return selected
         match = " OR ".join('"' + term.replace('"', '""') + '"' for term in terms[:24])
-        rows = self._db.execute(
-            "SELECT records.record_id, records.document FROM record_search "
-            "JOIN records ON records.row_id = record_search.rowid "
-            "WHERE record_search MATCH ? ORDER BY bm25(record_search) LIMIT ?",
-            (match, max(k * 5, 20)),
-        ).fetchall()
+        with self._query_lock:
+            rows = self._db.execute(
+                "SELECT records.record_id, records.document FROM record_search "
+                "JOIN records ON records.row_id = record_search.rowid "
+                "WHERE record_search MATCH ? ORDER BY bm25(record_search) LIMIT ?",
+                (match, max(k * 5, 20)),
+            ).fetchall()
         for record_id, document in rows:
             if record_id not in seen:
                 seen.add(record_id)

@@ -91,11 +91,16 @@ def test_api_rejects_real_agent_checkpoint_without_fallback_or_execution(tmp_pat
         wait_for({"pending_approval"})
         rejected = client.post(f"/reject/{task_id}", headers=headers)
         assert rejected.status_code == 200
-        assert rejected.json()["status"] == "rejected"
+        assert rejected.json() == {"task_id": task_id, "status": "rejected"}
         record = wait_for({"completed", "error", "rejected", "timed_out"})
 
     assert record["status"] == "rejected"
-    assert record["result"] == {"status": "rejected", "error": "human approval was rejected"}
+    assert record["result"] == {
+        "status": "rejected",
+        "error": "human approval was rejected",
+        "outcome": "blocked",
+        "outcome_message": "Stopped because the requested tool was not approved.",
+    }
     sandbox.run_tool.assert_not_called()
     assert not fallback_model.calls
     if mode == "pipeline":

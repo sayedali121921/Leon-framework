@@ -170,7 +170,7 @@ Run `agentctl --help` or `agentctl <command> --help` for the installed command h
 
 | Command | Purpose |
 |---|---|
-| `agentctl run --target SCOPE --task TEXT [--preset web\|crypto\|pwn\|forensics] [--allow-tools] [--wait]` | Submit a task. `--allow-tools` exposes only that agent's configured offline parser tools; it does not enable live scanning. |
+| `agentctl run --target SCOPE --task TEXT [--preset web\|crypto\|pwn\|forensics] [--allow-tools] [--wait]` | Submit a task. `--allow-tools` disables Safe Mode for the request; registered live tools still require the service opt-in, agent grants, target scope, and any required approval. |
 | `agentctl status [--json]` | Show backend health/resources and active tasks. |
 | `agentctl history [--last N] [--target SCOPE]` | List recent saved tasks. |
 | `agentctl approve TASK_ID` / `agentctl reject TASK_ID` | Resolve a currently pending human checkpoint. |
@@ -188,16 +188,16 @@ agentctl logs $TaskId
 agentctl approve $TaskId
 ```
 
-Expected output is task-specific. A submission prints `Task submitted: <id>`; with `--wait`, the CLI prints status updates and then `Task completed.` or an approval instruction. Exit codes implemented by the CLI are 0 for successful command/completion, 2 for a terminal task error/rejection/timeout, and 3 when a task reaches an approval checkpoint while waiting. Click usage/input failures use Click's error exit behavior. Approval checkpoints are supported by the API and clients, but the currently shipped parser-only workflow does not normally invoke a consequential-action approval.
+Expected output is task-specific. A submission prints `Task submitted: <id>`; with `--wait`, the CLI prints status updates and then `Task completed.` or an approval instruction. Exit codes implemented by the CLI are 0 for successful command/completion, 2 for a terminal task error/rejection/timeout, and 3 when a task reaches an approval checkpoint while waiting. Click usage/input failures use Click's error exit behavior. Registered exploitation-class tools can pause at an API approval checkpoint; approval rejection is terminal.
 
 ## Safety features
 
-- **Tool allowlist:** the YAML registry and dispatcher accept only `parse_nmap`, `parse_log`, and `parse_pcap`. These parse supplied files; no shell, scanner, or exploit tool is registered. The command policy runs a fixed Python parser worker with bounded inputs and timeouts.
-- **Target/scope input checks:** API and CLI/TUI reject blank, wildcard, and unrestricted scope strings. This is input validation, not a live-target CIDR/IP allowlist. Because shipped tools do not contact a target, there is no active network target policy to enforce yet.
-- **Human approval:** API checkpoint endpoints and GUI/TUI/CLI actions can approve or reject a task waiting at a checkpoint. The GUI/TUI show a decision dialog; CLI uses `agentctl approve TASK_ID` or `agentctl reject TASK_ID`. No active target operation currently invokes this gate.
-- **Safe Mode:** API requests default to Safe Mode, which withholds tool schemas. GUI and TUI start with Safe Mode on; the CLI only exposes configured tools when passed `--allow-tools`. Current tools are offline parsers. Turning Safe Mode off does not add tools or enable target access.
+- **Tool allowlist:** supplied-file parsers are separate from the opt-in registered-tool path. The registry contains fixed Nmap, Gobuster, Nikto, and Hydra command templates; arbitrary shell commands are not exposed. Registered live-tool execution currently requires Windows with the provisioned Kali WSL sandbox; startup fails clearly on other operating systems.
+- **Target scope:** the configured operator IP/CIDR allowlist is narrowed by each task's IP/CIDR target. Descriptive targets grant no network scope, and the executor rejects hostnames. This is enforced at execution time, not only validated as input.
+- **Human approval:** API checkpoint endpoints and GUI/TUI/CLI actions can approve or reject a task waiting at a checkpoint. Exploitation-class registered tools require approval; rejection is terminal. The GUI/TUI show a decision dialog; CLI uses `agentctl approve TASK_ID` or `agentctl reject TASK_ID`.
+- **Safe Mode:** API requests default to Safe Mode, which withholds tool schemas. GUI and TUI start with Safe Mode on; the CLI only exposes configured tools when passed `--allow-tools`. Disabling Safe Mode does not bypass tool grants, target scope, or approval requirements.
 - **Untrusted content and verification:** supplied files, tool output, and retrieved text are treated as untrusted. Code checks parser output structure; it cannot verify behavior of a remote target.
-- **Parser isolation:** parser subprocesses have bounded paths/timeouts and run under the service user's account. They are not a full OS sandbox and share that user's permissions. Broader VM/container isolation for router/tool execution is not implemented.
+- **Execution isolation:** parser subprocesses have bounded paths/timeouts and run under the service user's account. Registered live tools use the Kali WSL adapter with fail-closed egress controls and a 1 MiB combined stdout/stderr cap per invocation. CPU, memory, and process-count quotas are not enforced. See [the threat model](docs/THREAT_MODEL.md).
 - **API exposure:** API tokens are required; the default bind is loopback and configuration rejects public/wildcard addresses. For TUI over SSH, use a specific trusted private/VPN interface and protect the static token. Do not expose the API publicly.
 
 ## Configuration and local data
@@ -226,11 +226,11 @@ By default, task state (`tasks.db`), event/evaluation trace data (`eval_logs.db`
 
 ## Known limitations and verification status
 
-- **Scope:** file-analysis only. No active network scanning or exploitation tool is shipped. The docs describe active pentest work as not yet implemented, not a permanent project pivot.
+- **Scope:** file analysis is available by default. An opt-in registered-tool path supports bounded reconnaissance and approval-gated exploitation-class tools, but this is not an autonomous exploitation workflow and a successful end-to-end CTF investigation has not been demonstrated.
 - **Models:** small local models can hallucinate, miss novel attack paths, or mishandle adversarial input. Human review remains necessary; the project has no current human-comparison benchmark result.
 - **llama-swap:** config generation and packaged setup are present; runtime core/heavy group eviction remains unverified on real hardware.
 - **Constrained decoding:** code generates/sends schema and grammar-related constraints, but end-to-end GBNF constrained decoding against the live configured model is unverified.
-- **RAG:** Nomic embedding code and scoped collections exist, but a real persistent Chroma index/query round trip with ranked-result validation remains unverified. The development `local.yaml` and packaged setup also use different expected Nomic model locations; check the path for your deployment.
+- **RAG:** local persistent Chroma snapshots and structured FTS retrieval have been exercised, including a controlled replay from a saved scan observation. The 110-question candidate probe remains weak and its expected references have not been independently reviewed; citation membership does not establish that a source supports a claim. A fresh-machine index build and broad retrieval quality remain unverified.
 - **Hash embeddings:** explicit degraded hash retrieval is available with a separate collection and reduced retrieval quality. Its CPU-incompatibility fallback path has simulated-failure coverage only, not testing on incompatible physical hardware.
 - **Interfaces:** FastAPI and client code are present. A real PyWebView desktop launch and a real SSH TUI session remain unverified. A standalone backend/API smoke test on a fresh machine is also outstanding.
 - **Packaging:** no packaged executable build recipe/spec or fresh-machine install has been completed.

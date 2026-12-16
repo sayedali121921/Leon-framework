@@ -54,6 +54,8 @@ model_contexts:
 # Reserve generation room for a visible answer from the Qwen Thinking model.
 model_reasoning_budgets:
   reasoner: 64
+  # Keep constrained CTF tool-call JSON from spending the request on unbounded hidden reasoning.
+  coder: 64
 
 compaction_model: cleaner
 compaction_interval: 15

@@ -78,7 +78,10 @@ class APIClient:
         except ImportError as exc:
             raise APIUnavailable("Live events need the websocket client dependency; reinstall the interface extras.") from exc
         url = self.connection.websocket_url + "/stream"
-        params = {"token": self.connection.token}
+        ticket = self._send_api_request("POST", "/stream-ticket").get("ticket")
+        if not isinstance(ticket, str) or not ticket:
+            raise APIUnavailable("The backend did not issue a WebSocket access ticket.")
+        params = {"ticket": ticket}
         if task_id:
             params["task_id"] = task_id
         try:

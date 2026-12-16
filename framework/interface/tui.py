@@ -34,7 +34,7 @@ def build_app():
     except ImportError as exc:
         raise RuntimeError("TUI support requires `pip install .[tui]`.") from exc
 
-    class ApprovalScreen(ModalScreen[str | None]):
+    class ApprovalScreen(ModalScreen[tuple[str, str] | None]):
         BINDINGS = [Binding("y", "approve", "Approve"), Binding("n", "reject", "Reject"), Binding("escape", "reject", "Reject")]
 
         def __init__(self, task_id: str, description: str, risk: str, idempotent: bool):
@@ -44,6 +44,7 @@ def build_app():
         def compose(self) -> ComposeResult:
             with Vertical(id="approval-box"):
                 yield Label("Approval required", id="approval-title")
+                yield Static(f"Task ID: {self.task_id}", id="approval-task-id")
                 yield Static(self.description, id="approval-description")
                 yield Static(f"Risk: {self.risk} · Idempotent: {'yes' if self.idempotent else 'no'}")
                 yield Static("Press y to approve or n to reject. Other input is blocked.")
@@ -52,10 +53,10 @@ def build_app():
                     yield Button("Reject (n)", id="reject", variant="error")
 
         def action_approve(self) -> None:
-            self.dismiss("approve")
+            self.dismiss((self.task_id, "approve"))
 
         def action_reject(self) -> None:
-            self.dismiss("reject")
+            self.dismiss((self.task_id, "reject"))
 
         @on(Button.Pressed, "#approve")
         def approve_button(self) -> None:
@@ -75,19 +76,32 @@ def build_app():
                 yield Static("Select a task to reopen its logs. Press Escape to return.")
 
     class CyberAgentTUI(App):
-        TITLE = "Project Leon Framework"
+        TITLE = "LEON / FIELD CONSOLE"
         CSS = """
-        Screen { layout: vertical; }
-        #status { height: 3; border: round $primary; padding: 0 1; }
-        #logs { height: 1fr; border: round $secondary; }
-        #form { height: auto; border: round $primary; padding: 0 1; }
+        Screen { layout: vertical; background: #101820; color: #e8eef2; }
+        Header { background: #172630; color: #e8eef2; }
+        Footer { background: #172630; color: #a8b7bf; }
+        #brand { height: 1; padding-left: 1; color: #58d6c3; text-style: bold; }
+        #status { height: 3; margin: 0 1; border: round #38505b; padding: 0 1; background: #172630; color: #e8eef2; }
+        #activity { height: 2; margin: 0 1; border: round #31594f; padding: 0 1; background: #152923; color: #c8f2e8; }
+        #logs { height: 1fr; min-height: 4; margin: 0 1; border: round #2b414b; padding: 0 1; background: #111d25; color: #dce6eb; scrollbar-color: #45616c; }
+        #form { height: auto; margin: 0 1; border: round #38505b; padding: 0 1; background: #172630; }
         #target, #preset { width: 1fr; }
-        #task { height: 4; }
+        #target, #preset, #task { background: #101820; color: #e8eef2; border: round #405762; }
+        #task { height: 3; }
         #form-row { height: 3; }
-        #notice { height: 1; color: $warning; }
-        #approval-box { width: 70%; height: auto; max-height: 80%; margin: 4 0; padding: 1 2; border: thick $warning; background: $surface; align: center middle; }
-        #approval-title { text-style: bold; color: $warning; }
-        #history-title { text-style: bold; }
+        #notice { height: 1; padding-left: 2; color: #f0c477; }
+        Button { min-width: 16; border: none; background: #263c46; color: #e8eef2; }
+        Button:focus { border: tall #58d6c3; }
+        Button.-primary { background: #278f83; color: #071c1a; text-style: bold; }
+        Button.-success { background: #25766c; color: #f3fffc; text-style: bold; }
+        Button.-warning { background: #775a2d; color: #fff4dc; text-style: bold; }
+        Button.-error { background: #754344; color: #fff0ef; text-style: bold; }
+        #approval-box { width: 80%; height: auto; max-height: 85%; margin: 2 0; padding: 1 2; border: thick #f0c477; background: #1b2b34; align: center middle; }
+        #approval-title { text-style: bold; color: #f0c477; }
+        #approval-task-id { color: #58d6c3; text-style: bold; }
+        #approval-description { color: #e8eef2; }
+        #history-title { text-style: bold; color: #58d6c3; }
         """
         BINDINGS = [
             Binding("d", "toggle_details", "Raw details"),
@@ -105,11 +119,14 @@ def build_app():
             self._stream_thread: threading.Thread | None = None
             self._stop = threading.Event()
             self._pending_task: str | None = None
+            self._approval_sent: set[str] = set()
 
         def compose(self) -> ComposeResult:
             yield Header()
+            yield Static("LEON  /  FIELD CONSOLE  ·  Local security workspace", id="brand")
             yield Static("Connecting to backend…", id="status")
-            yield Static("Safe Mode: ON · d toggles raw event details · h opens history · s changes safety mode", id="notice")
+            yield Static("No task selected. Submit a task or open one from history.", id="activity")
+            yield Static("SAFE MODE ON | d details | h history | s safety mode | Ctrl+C quit", id="notice")
             yield RichLog(id="logs", wrap=True, markup=False, highlight=False)
             with Vertical(id="form"):
                 with Horizontal(id="form-row"):
@@ -143,8 +160,11 @@ def build_app():
                     for event in self.client.stream_task_events(self.task_id):
                         if self._stop.is_set():
                             break
+                        if not self.task_id or event.get("task_id") != self.task_id:
+                            continue
                         self.call_from_thread(self._set_stream_state, "Live")
                         self.call_from_thread(self._append, f"{event.get('timestamp', '')}  {event.get('message', 'Task activity recorded.')}", event.get("raw"))
+                        self.call_from_thread(self._set_activity, event.get("message", "Task activity recorded."))
                         if event.get("type") == "approval_required":
                             self.call_from_thread(self._refresh_status)
                 except Exception:
@@ -156,7 +176,7 @@ def build_app():
         def _set_stream_state(self, state: str) -> None:
             try:
                 label = self.query_one("#notice", Static)
-                label.update(f"Safe Mode: {'ON' if self.safe_mode else 'OFF'} · Live feed: {state} · d raw details · h history · s safety mode")
+                label.update("SAFE MODE " + ("ON" if self.safe_mode else "OFF") + " | Live feed: " + state + " | d details | h history | s safety")
             except Exception:
                 pass
 
@@ -177,9 +197,17 @@ def build_app():
                     elif not status.get("degraded_embeddings"):
                         self.call_from_thread(self._set_stream_state, "Live" if self._stream_thread and self._stream_thread.is_alive() else "Reconnecting…")
                     self.call_from_thread(self._set_status, text)
-                    pending = next((task for task in running if task.get("status") == "pending_approval" and task.get("approval")), None)
-                    if pending and self._pending_task != pending["task_id"]:
-                        self._pending_task = pending["task_id"]
+                    pending_tasks = [
+                        task for task in running
+                        if task.get("status") == "pending_approval" and task.get("approval")
+                    ]
+                    pending_ids = {str(task["task_id"]) for task in pending_tasks}
+                    self._approval_sent.intersection_update(pending_ids)
+                    pending = next(
+                        (task for task in pending_tasks if str(task["task_id"]) not in self._approval_sent),
+                        None,
+                    )
+                    if pending and self._pending_task is None:
                         self.call_from_thread(self._show_approval, pending)
                 except APIUnavailable as exc:
                     self.call_from_thread(self._set_status, f"Backend unavailable: {exc}")
@@ -190,24 +218,41 @@ def build_app():
         def _set_status(self, text: str) -> None:
             self.query_one("#status", Static).update(text)
 
-        def _show_approval(self, task: dict[str, Any]) -> None:
-            approval = task.get("approval") or {}
-            self.task_id = task["task_id"]
-            self.push_screen(ApprovalScreen(self.task_id, str(approval.get("description", "Review this task step.")), str(approval.get("risk", "unknown")), approval.get("idempotent") is True), self._approval_result)
+        def _set_activity(self, text: str) -> None:
+            self.query_one("#activity", Static).update(f"Current activity: {text}")
 
-        def _approval_result(self, decision: str | None) -> None:
-            task_id = self._pending_task
-            if not task_id or not decision:
+        def _show_approval(self, task: dict[str, Any]) -> None:
+            if self._pending_task is not None:
                 return
+            approval = task.get("approval") or {}
+            task_id = str(task["task_id"])
+            self.task_id = task_id
+            self._pending_task = task_id
+            self.push_screen(ApprovalScreen(task_id, str(approval.get("description", "Review this task step.")), str(approval.get("risk", "unknown")), approval.get("idempotent") is True), self._approval_result)
+
+        def _approval_result(self, decision: tuple[str, str] | None) -> None:
+            if not decision:
+                return
+            task_id, action = decision
             def request():
                 try:
-                    result = self.client.approve_task(task_id) if decision == "approve" else self.client.reject_task(task_id)
-                    self.call_from_thread(self._append, f"Checkpoint {result.get('status')}; task {task_id}.")
+                    result = self.client.approve_task(task_id) if action == "approve" else self.client.reject_task(task_id)
+                    self.call_from_thread(self._finish_approval, task_id, f"Checkpoint {result.get('status')}; task {task_id}.", True)
                 except APIUnavailable as exc:
-                    self.call_from_thread(self._append, f"Approval could not be sent: {exc}")
-                finally:
-                    self._pending_task = None
+                    self.call_from_thread(self._finish_approval, task_id, f"Approval could not be sent: {exc}", False)
+                except Exception as exc:
+                    self.call_from_thread(self._finish_approval, task_id, f"Approval failed: {exc}", False)
             threading.Thread(target=request, name="agenttui-approval", daemon=True).start()
+
+        def _finish_approval(self, task_id: str, message: str, accepted: bool) -> None:
+            self._append(message)
+            if accepted:
+                self._approval_sent.add(task_id)
+            else:
+                self._approval_sent.discard(task_id)
+            if self._pending_task == task_id:
+                self._pending_task = None
+            self._refresh_status()
 
         @on(Button.Pressed, "#submit")
         def submit_task(self) -> None:
@@ -221,6 +266,8 @@ def build_app():
                     preset = ""
                 result = self.client.submit_task(description, target, str(preset) or None, self.safe_mode)
                 self.task_id = result["task_id"]
+                self.query_one("#logs", RichLog).clear()
+                self._set_activity("Task submitted; waiting for the first progress event.")
                 self._append(f"Task submitted: {self.task_id}")
                 self._refresh_status()
             except (ValueError, APIUnavailable) as exc:
@@ -267,6 +314,8 @@ def build_app():
             self.query_one("#logs", RichLog).clear()
             for event in events:
                 self._append(f"{event.get('timestamp', '')}  {event.get('message', 'Task activity recorded.')}", event.get("raw"))
+            if events:
+                self._set_activity(events[-1].get("message", "Task activity recorded."))
 
         def action_toggle_details(self) -> None:
             self.details = not self.details
@@ -327,8 +376,8 @@ def main() -> None:
     args = parser.parse_args()
     try:
         connection = load_connection(host=args.host, port=args.port, token=args.token)
-        app = build_app(connection)
-        app().run()
+        app = build_app()
+        app(connection).run()
     except (ValueError, APIUnavailable, RuntimeError) as exc:
         raise SystemExit(str(exc)) from exc
 

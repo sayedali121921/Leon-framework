@@ -53,6 +53,7 @@ class WSLSandboxRunner:
         timeout_seconds: int,
         allowed_cidrs: Sequence[str],
         binary_path: str | None = None,
+        distro: str | None = None,
     ) -> subprocess.CompletedProcess[str]:
         """Run a tool in WSL and return its captured process result."""
         payload: dict[str, Any] = {
@@ -64,7 +65,7 @@ class WSLSandboxRunner:
         }
         if binary_path is not None:
             payload["binary_path"] = binary_path
-        return self._invoke(payload, timeout_seconds, [tool_name, *arguments])
+        return self._invoke(payload, timeout_seconds, [tool_name, *arguments], distro=distro)
 
     def run_generated_code(
         self,
@@ -99,6 +100,8 @@ class WSLSandboxRunner:
         payload: dict[str, Any],
         timeout_seconds: int,
         result_args: Sequence[str],
+        *,
+        distro: str | None = None,
     ) -> subprocess.CompletedProcess[str]:
         if not shutil.which(self.wsl_executable):
             raise WSLSandboxError(f"WSL executable {self.wsl_executable!r} was not found")
@@ -108,9 +111,18 @@ class WSLSandboxRunner:
         if len(encoded_request) > 1_000_000:
             raise ValueError("sandbox request exceeds the 1 MiB limit")
 
+        selected_distro = distro or self.distro
+        if (
+            not selected_distro
+            or selected_distro.startswith("-")
+            or any(char.isspace() for char in selected_distro)
+            or "\x00" in selected_distro
+        ):
+            raise ValueError("WSL distro name must be a single non-option value")
+
         command = [
             self.wsl_executable,
-            "-d", self.distro,
+            "-d", selected_distro,
             "-u", "root",
             "--", "/usr/bin/python3", "-I", self.helper_path,
         ]
@@ -141,15 +153,18 @@ class WSLSandboxRunner:
             )
             returncode = int(response["returncode"])
             timed_out = bool(response["timed_out"])
+            output_limited = bool(response.get("output_limited", False))
         except (ValueError, TypeError, KeyError, json.JSONDecodeError) as exc:
             raise WSLSandboxError("WSL sandbox helper returned an invalid result") from exc
         if timed_out:
             raise subprocess.TimeoutExpired(
                 list(result_args), timeout_seconds, output=stdout, stderr=stderr
             )
-        return subprocess.CompletedProcess(
+        completed_result = subprocess.CompletedProcess(
             args=list(result_args),
             returncode=returncode,
             stdout=stdout,
             stderr=stderr,
         )
+        completed_result.output_limited = output_limited
+        return completed_result

@@ -8,7 +8,7 @@ from unittest.mock import Mock, patch
 import time
 
 from fastapi.testclient import TestClient
-from framework.adapters import ModelBackend
+from framework.adapters import ModelBackend, StaticBackend
 from framework.agents import create_role_agent
 from framework.api import create_app
 from framework.orchestrator import Orchestrator
@@ -21,10 +21,16 @@ from framework.orchestrator.investigation import (
 from framework.orchestrator.task_state import TaskStateStore
 from framework.tools.execution import RegisteredToolExecutor, ToolExecutionError
 from framework.tools.live_dispatcher import LiveToolDispatcher
-from framework.tools.registry import RegisteredTool
+from framework.tools.registry import RegisteredTool, ToolDiscoveryResult
 from framework.tools.scope import (
     TargetScope, TargetScopeError, current_task_target_scope, task_target_scope,
 )
+
+
+def _completed_with_output_limit():
+    completed = subprocess.CompletedProcess([], -9, "partial", "")
+    completed.output_limited = True
+    return completed
 
 
 class TaskScopedExecutionTests(unittest.TestCase):
@@ -70,21 +76,92 @@ class TaskScopedExecutionTests(unittest.TestCase):
                 executor.execute("scope-reject", self.tool.name, ["192.168.10.20"])
         sandbox.run_tool.assert_not_called()
 
-    def test_nonzero_exit_is_an_execution_failure_not_model_evidence(self):
+    def test_preflighted_wordlist_is_a_fixed_optional_argument(self):
+        tool = RegisteredTool(
+            name="gobuster", binary_path="/usr/bin/gobuster",
+            argument_template=["dir", "-u", "{url}", "-w", "{wordlist}"],
+            argument_defaults={"wordlist": "/usr/share/dirb/wordlists/common.txt"},
+            required_files=["/usr/share/dirb/wordlists/common.txt"],
+            timeout_seconds=5, idempotent=True, risk_level="recon", requires_approval=False,
+        )
+        observed = []
+        executor = RegisteredToolExecutor(
+            {tool.name: tool}, self.state, execution_enabled=True,
+            runner=lambda argv, **_kwargs: (observed.append(argv) or subprocess.CompletedProcess(argv, 0, "ok", "")),
+            target_scope=TargetScope(allowed_cidrs=["192.168.10.0/24"]),
+        )
+        dispatcher = LiveToolDispatcher(executor, {tool.name: tool})
+        schema = dispatcher.model_tool_registry({tool.name: tool})[tool.name]["definition"]["function"]["parameters"]
+        self.assertEqual(schema["required"], ["url"])
+        with task_target_scope(TargetScope(allowed_cidrs=["192.168.10.0/24"])):
+            dispatcher.invoke(tool.name, {"url": "http://192.168.10.9"}, [tool.name], task_id="wordlist-default")
+        self.assertEqual(observed[0][-1], "/usr/share/dirb/wordlists/common.txt")
+
+    def test_nikto_accepts_a_web_url_only_when_its_host_is_in_task_scope(self):
+        tool = RegisteredTool(
+            name="nikto", binary_path="/usr/bin/nikto",
+            argument_template=["-host", "{target}"], timeout_seconds=5,
+            idempotent=True, risk_level="recon", requires_approval=False,
+        )
+        calls = []
+        executor = RegisteredToolExecutor(
+            {tool.name: tool}, self.state, execution_enabled=True,
+            runner=lambda argv, **_kwargs: (
+                calls.append(argv) or subprocess.CompletedProcess(argv, 0, "ok", "")
+            ),
+            target_scope=TargetScope(allowed_cidrs=["192.168.10.0/24"]),
+        )
+        dispatcher = LiveToolDispatcher(executor, {tool.name: tool})
+        url = "http://192.168.10.9:8080/login"
+
+        with task_target_scope(TargetScope(allowed_cidrs=["192.168.10.9/32"])):
+            dispatcher.invoke(tool.name, {"target": url}, [tool.name], task_id="nikto-url")
+
+        self.assertEqual(calls[0][-1], url)
+
+    def test_nikto_url_cannot_escape_task_scope(self):
+        tool = RegisteredTool(
+            name="nikto", binary_path="/usr/bin/nikto",
+            argument_template=["-host", "{target}"], timeout_seconds=5,
+            idempotent=True, risk_level="recon", requires_approval=False,
+        )
+        calls = []
+        executor = RegisteredToolExecutor(
+            {tool.name: tool}, self.state, execution_enabled=True,
+            runner=lambda argv, **_kwargs: (
+                calls.append(argv) or subprocess.CompletedProcess(argv, 0, "ok", "")
+            ),
+            target_scope=TargetScope(allowed_cidrs=["192.168.10.0/24"]),
+        )
+        dispatcher = LiveToolDispatcher(executor, {tool.name: tool})
+
+        with task_target_scope(TargetScope(allowed_cidrs=["192.168.10.9/32"])):
+            with self.assertRaisesRegex(ToolExecutionError, "outside the configured CIDR"):
+                dispatcher.invoke(
+                    tool.name, {"target": "http://192.168.10.10/login"},
+                    [tool.name], task_id="nikto-outside-task",
+                )
+
+        self.assertEqual(calls, [])
+
+    def test_nonzero_exit_is_returned_for_recovery_without_becoming_evidence(self):
         executor, _sandbox = self.executor(
             lambda **kwargs: subprocess.CompletedProcess([], 2, "partial", "command failed"),
         )
         dispatcher = LiveToolDispatcher(executor, {self.tool.name: self.tool})
         with task_target_scope(TargetScope(allowed_cidrs=["192.168.10.0/24"])):
-            with self.assertRaisesRegex(ToolExecutionError, "nonzero exit"):
-                dispatcher.invoke(
-                    self.tool.name, {"target": "192.168.10.9"}, [self.tool.name], task_id="exit-task",
-                )
+            result = dispatcher.invoke(
+                self.tool.name, {"target": "192.168.10.9"}, [self.tool.name], task_id="exit-task",
+            )
+        self.assertEqual(result["execution_status"], "failed")
+        self.assertEqual(result["failure_reason"], "nonzero_exit")
+        self.assertEqual(result["diagnostic"], "command failed")
+        self.assertNotIn("stdout", result)
         events = self.state.list_recent_task_state_events("exit-task")
         failure = next(event for event in events if event["kind"] == "tool_execution_failed")
         self.assertEqual(failure["detail"]["returncode"], 2)
 
-    def test_timeout_is_an_execution_failure(self):
+    def test_timeout_is_returned_for_recovery_without_tool_output(self):
         executor, _sandbox = self.executor(
             lambda **kwargs: subprocess.CompletedProcess([], None, "partial", "",),
         )
@@ -94,13 +171,103 @@ class TaskScopedExecutionTests(unittest.TestCase):
             "tool": self.tool.name, "returncode": None, "stdout": "partial",
             "stderr": "", "timed_out": True,
         }):
-            with self.assertRaisesRegex(ToolExecutionError, "timeout"):
-                dispatcher.invoke(
-                    self.tool.name, {"target": "192.168.10.9"}, [self.tool.name], task_id="timeout-task",
-                )
+            result = dispatcher.invoke(
+                self.tool.name, {"target": "192.168.10.9"}, [self.tool.name], task_id="timeout-task",
+            )
+        self.assertEqual(result["execution_status"], "failed")
+        self.assertEqual(result["failure_reason"], "timeout")
+        self.assertEqual(result["diagnostic"], "partial")
+        self.assertNotIn("stdout", result)
         events = self.state.list_recent_task_state_events("timeout-task")
         failure = next(event for event in events if event["kind"] == "tool_execution_failed")
         self.assertEqual(failure["detail"]["reason"], "timeout")
+
+    def test_output_limit_is_returned_for_recovery_without_tool_output(self):
+        executor, _sandbox = self.executor(
+            lambda **kwargs: _completed_with_output_limit(),
+        )
+        dispatcher = LiveToolDispatcher(executor, {self.tool.name: self.tool})
+        with task_target_scope(TargetScope(allowed_cidrs=["192.168.10.0/24"])):
+            result = dispatcher.invoke(
+                self.tool.name, {"target": "192.168.10.9"},
+                [self.tool.name], task_id="output-limit-task",
+            )
+        self.assertEqual(result["execution_status"], "failed")
+        self.assertEqual(result["failure_reason"], "output_limited")
+        self.assertNotIn("stdout", result)
+        events = self.state.list_recent_task_state_events("output-limit-task")
+        failure = next(event for event in events if event["kind"] == "tool_execution_failed")
+        self.assertEqual(failure["detail"]["reason"], "output_limited")
+
+    def test_agent_uses_alternate_registered_tool_after_recoverable_failure(self):
+        class SequentialModel(ModelBackend):
+            def __init__(self):
+                self.calls = 0
+                self.prompts = []
+
+            def generate(self, prompt, system="", tools=None, keep_alive="5m"):
+                self.calls += 1
+                self.prompts.append(prompt)
+                if self.calls == 1:
+                    return {"content": "", "tool_calls": [{"function": {
+                        "name": "gobuster", "arguments": {
+                            "url": "http://192.168.10.9", "wordlist": "/missing/common.txt",
+                        },
+                    }}]}
+                if self.calls == 2:
+                    self.assert_tool_failure_visible(prompt)
+                    return {"content": "", "tool_calls": [{"function": {
+                        "name": "nikto", "arguments": {"target": "192.168.10.9"},
+                    }}]}
+                return {"content": "Gobuster lacked its wordlist; Nikto completed."}
+
+            @staticmethod
+            def assert_tool_failure_visible(prompt):
+                if '"execution_status": "failed"' not in prompt or "nonzero_exit" not in prompt:
+                    raise AssertionError("the agent did not receive the recoverable tool failure")
+
+        gobuster = RegisteredTool(
+            name="gobuster", binary_path="/usr/bin/gobuster",
+            argument_template=["{url}", "{wordlist}"], timeout_seconds=5,
+            idempotent=True, risk_level="recon", requires_approval=False,
+        )
+        nikto = RegisteredTool(
+            name="nikto", binary_path="/usr/bin/nikto",
+            argument_template=["{target}"], timeout_seconds=5,
+            idempotent=True, risk_level="recon", requires_approval=False,
+        )
+        calls = []
+
+        def run(argv, **_kwargs):
+            calls.append(argv[0])
+            if argv[0] == gobuster.binary_path:
+                return subprocess.CompletedProcess(argv, 1, "", "wordlist does not exist")
+            return subprocess.CompletedProcess(argv, 0, "nikto fixture result", "")
+
+        registry = {"gobuster": gobuster, "nikto": nikto}
+        executor = RegisteredToolExecutor(
+            registry, self.state, execution_enabled=True, runner=run,
+            target_scope=TargetScope(allowed_cidrs=["192.168.10.0/24"]),
+        )
+        dispatcher = LiveToolDispatcher(executor, registry)
+        model = SequentialModel()
+        logger = EventLogger(Path(self.tempdir.name) / "agent-events.sqlite3")
+        agent = create_role_agent(
+            "recon", model, logger=logger, allowed_tools=tuple(registry),
+            tool_registry=dispatcher.model_tool_registry(registry), tool_dispatcher=dispatcher,
+        )
+        with task_target_scope(TargetScope(allowed_cidrs=["192.168.10.0/24"])):
+            result = agent.run("Inspect 192.168.10.9", task_id="fallback-task")
+
+        self.assertEqual(calls, [gobuster.binary_path, nikto.binary_path], result)
+        self.assertEqual(model.calls, 3)
+        self.assertIn("Nikto completed", result["response"])
+        state_events = self.state.list_recent_task_state_events("fallback-task")
+        self.assertTrue(any(event["kind"] == "tool_execution_failed" for event in state_events))
+        self.assertTrue(any(
+            event["kind"] == "tool_execution" and event["detail"].get("tool") == "nikto"
+            for event in state_events
+        ), state_events)
 
     def test_parser_failure_has_its_own_audit_outcome(self):
         parsed_tool = self.tool.model_copy(update={"output_parser": "parse_nmap_xml"})
@@ -211,7 +378,9 @@ class TaskScopedExecutionTests(unittest.TestCase):
         verified_file.write_text("fixture", encoding="utf-8")
         with patch.dict("os.environ", {"CYBER_AGENT_ENABLE_LIVE_TOOLS": "1"}), \
                 patch("framework.tools.WSLSandboxRunner", return_value=sandbox), \
-                patch("framework.tools.load_tool_registry", return_value={self.tool.name: self.tool}):
+                patch("framework.tools.discover_tool_registry", return_value=ToolDiscoveryResult(
+                    {self.tool.name: self.tool}, {"gobuster": "wordlist is not installed"},
+                )):
             app = create_app(
                 orchestrator, state_store, expected_token="fixture",
                 verification_scope=TargetScope(allowed_cidrs=["192.168.10.0/24"]),
@@ -231,6 +400,7 @@ class TaskScopedExecutionTests(unittest.TestCase):
                         break
                     time.sleep(0.01)
                 self.assertEqual(record["status"], "completed", record)
+                status = client.get("/status", headers={"X-Token": "fixture"}).json()
                 outside = client.post("/task", headers={"X-Token": "fixture"}, json={
                     "task": "Review an out-of-scope fixture", "target": "192.168.11.0/24",
                     "agent": "recon", "safe_mode": False,
@@ -253,6 +423,62 @@ class TaskScopedExecutionTests(unittest.TestCase):
         self.assertEqual(report["tool_evidence"][0]["kind"], "tool_execution")
         self.assertEqual(report["agent_assertions"][0]["classification"], "model_assertion")
         self.assertIn("<tool_output", model.prompts[1])
+        self.assertEqual(status["live_tool_unavailable"], {"gobuster": "wordlist is not installed"})
+
+    def test_live_ctf_analyst_receives_only_recon_tools_when_safe_mode_is_off(self):
+        class CtfModel(ModelBackend):
+            def __init__(self):
+                self.calls = []
+
+            def generate(self, prompt, system="", tools=None, keep_alive="5m"):
+                self.calls.append({"prompt": prompt, "tools": tools or []})
+                if len(self.calls) == 1:
+                    return {"content": "", "tool_calls": [{"function": {
+                        "name": "fixture_probe", "arguments": {"target": "192.168.10.8"},
+                    }}]}
+                return {"content": "Recorded the fixture reconnaissance output."}
+
+        exploit_tool = RegisteredTool(
+            name="fixture_exploit", binary_path="/usr/bin/fixture_exploit",
+            argument_template=["{target}"], timeout_seconds=2, idempotent=False,
+            risk_level="exploitation", requires_approval=True,
+        )
+        model = CtfModel()
+        logger = EventLogger(Path(self.tempdir.name) / "ctf-events.db")
+        orchestrator = Orchestrator(logger=logger)
+        orchestrator.register_agent(create_role_agent("recon", StaticBackend("recon"), logger=logger))
+        orchestrator.register_agent(create_role_agent("ctf_analyst", model, logger=logger))
+        task_store = TaskStore(Path(self.tempdir.name) / "ctf-tasks.db")
+        sandbox = Mock()
+        sandbox.run_tool.return_value = subprocess.CompletedProcess([], 0, "fixture scan output", "")
+        with patch.dict("os.environ", {"CYBER_AGENT_ENABLE_LIVE_TOOLS": "1"}), \
+                patch("framework.tools.WSLSandboxRunner", return_value=sandbox), \
+                patch("framework.tools.discover_tool_registry", return_value=ToolDiscoveryResult(
+                    {self.tool.name: self.tool, exploit_tool.name: exploit_tool}, {},
+                )):
+            app = create_app(
+                orchestrator, task_store, expected_token="fixture",
+                verification_scope=TargetScope(allowed_cidrs=["192.168.10.0/24"]),
+            )
+            with TestClient(app) as client:
+                response = client.post("/task", headers={"X-Token": "fixture"}, json={
+                    "task": "Investigate this authorized CTF target", "target": "192.168.10.8",
+                    "agent": "ctf_analyst", "safe_mode": False,
+                })
+                self.assertEqual(response.status_code, 202)
+                task_id = response.json()["task_id"]
+                deadline = time.monotonic() + 5
+                while time.monotonic() < deadline:
+                    record = client.get(f"/task/{task_id}", headers={"X-Token": "fixture"}).json()
+                    if record["status"] in {"completed", "error"}:
+                        break
+                    time.sleep(0.01)
+
+        self.assertEqual(record["status"], "completed", record)
+        self.assertEqual(sandbox.run_tool.call_count, 1)
+        tool_names = [entry["function"]["name"] for entry in model.calls[0]["tools"]]
+        self.assertEqual(tool_names, ["fixture_probe"])
+        self.assertIn("fixture scan output", model.calls[1]["prompt"])
 
     def test_investigation_plan_rejects_forward_dependencies_and_preserves_parallelism(self):
         plan = create_investigation_plan({
@@ -281,6 +507,11 @@ class TaskScopedExecutionTests(unittest.TestCase):
         report = finalize_investigation_report(plan, {
             "agent": "recon", "status": "ok", "response": "Possible issue, not confirmed.",
             "verification_results": [{"check": "port_open", "passed": False}],
+            "citation_validation": {
+                "status": "valid", "validation_type": "citation_membership_only",
+                "claim_entailment": "not_assessed", "retrieved_citations": ["[archive-source:fixture]"],
+                "cited_citations": ["[archive-source:fixture]"], "unknown_citations": [],
+            },
         }, [{
             "event_id": "tool-event", "kind": "tool_execution_error",
             "detail": {"tool": "fixture_probe", "error": "FileNotFoundError: missing"},
@@ -289,6 +520,7 @@ class TaskScopedExecutionTests(unittest.TestCase):
         self.assertEqual(report["verified_findings"], [])
         self.assertEqual(report["checks_not_passed"][0]["classification"], "not_verified")
         self.assertEqual(report["tool_evidence"][0]["error_type"], "FileNotFoundError")
+        self.assertEqual(report["retrieval_provenance"][0]["claim_entailment"], "not_assessed")
 
 
 if __name__ == "__main__":

@@ -1,8 +1,9 @@
+import json
 import tempfile
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import Mock, patch
+from unittest.mock import MagicMock, Mock, patch
 
 from framework.interface.connection import APIConnection
 from framework.system_check import SystemCheckResult
@@ -48,6 +49,47 @@ class UILauncherTests(unittest.TestCase):
         self.assertIn('"key": "cpu"', script)
         self.assertIn('"status": "checking"', script)
 
+    def test_start_runtime_regenerates_stale_swap_config_before_launch(self):
+        import yaml
+
+        config_dir = Path(__file__).parents[1] / "framework" / "config"
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            binary_dir = root / "bin"
+            config_path = root / "config" / "llama-swap.yaml"
+            binary_dir.mkdir(parents=True)
+            config_path.parent.mkdir(parents=True)
+            (binary_dir / "llama-swap.exe").touch()
+            (binary_dir / "llama-server.exe").touch()
+            (root / "config" / "llama-runtime.json").write_text(
+                json.dumps({"variant": "vulkan"}), encoding="utf-8"
+            )
+            config_path.write_text("models: {stale: {cmd: stale}}\n", encoding="utf-8")
+            process = Mock()
+            process.poll.return_value = None
+
+            def launch(command, **_kwargs):
+                self.assertEqual(command[0], str(binary_dir / "llama-swap.exe"))
+                generated = yaml.safe_load(config_path.read_text(encoding="utf-8"))
+                groups = generated["routing"]["router"]["settings"]["groups"]
+                self.assertEqual(set(groups), {"models"})
+                self.assertTrue(groups["models"]["swap"])
+                self.assertTrue(groups["models"]["exclusive"])
+                return process
+
+            response = MagicMock()
+            response.__enter__.return_value.status = 200
+            with patch.dict("os.environ", {"CYBER_AGENT_CONFIG_DIR": str(config_dir)}), \
+                    patch("ui.launcher.subprocess.Popen", side_effect=launch) as popen, \
+                    patch("ui.launcher.urlopen", return_value=response):
+                bridge = SetupBridge(APIConnection("http://127.0.0.1:8000", "token"), False, root)
+                bridge.start_runtime()
+
+            popen.assert_called_once()
+            self.assertTrue(config_path.read_text(encoding="utf-8").startswith(
+                "# Project Leon llama.cpp backend: vulkan\n"
+            ))
+
     def test_shell_uses_shared_backend_page_and_bridge(self):
         class Event:
             def __iadd__(self, handler):
@@ -63,6 +105,7 @@ class UILauncherTests(unittest.TestCase):
             self.assertEqual(main(), 0)
         args, kwargs = fake_webview.create_window.call_args
         self.assertEqual(args[1], "http://127.0.0.1:8000/")
+        self.assertEqual(kwargs["min_size"], (360, 480))
         self.assertIsInstance(kwargs["js_api"], SetupBridge)
         fake_webview.start.assert_called_once_with()
 

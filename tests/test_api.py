@@ -9,9 +9,10 @@ from unittest.mock import patch
 
 from click.testing import CliRunner
 from fastapi.testclient import TestClient
+from starlette.websockets import WebSocketDisconnect
 
-from framework.adapters import StaticBackend
-from framework.api import create_app
+from framework.adapters import InMemoryRAG, StaticBackend
+from framework.api.main import _validate_live_tools_platform, create_app, format_task_activity_message
 from framework.orchestrator import EventLogger, Orchestrator, TaskStore
 from framework.agents import create_role_agent
 from framework.interface.api_client import APIClient
@@ -72,6 +73,51 @@ class ApiRecoveryTests(unittest.TestCase):
 
 
 class ApiInterfaceTests(unittest.TestCase):
+    def test_activity_messages_describe_agent_and_tool_progress(self):
+        self.assertEqual(format_task_activity_message({
+            "detail": {"event": "agent_started", "agent": "vuln_triage"},
+        }), "Vuln Triage started working.")
+        self.assertEqual(format_task_activity_message({
+            "detail": {"event": "tool_started", "tool": "nmap"},
+        }), "Running nmap.")
+        self.assertEqual(format_task_activity_message({
+            "detail": {"event": "tool_completed", "tool": "nmap"},
+            "latency_ms": 1540,
+        }), "nmap finished in 1.5s.")
+        self.assertEqual(format_task_activity_message({
+            "detail": {"event": "model_call_started", "agent": "vuln_triage", "model": "fixture-model"},
+        }), "Vuln Triage is analyzing the current evidence with fixture-model.")
+        self.assertEqual(format_task_activity_message({
+            "detail": {"event": "model_call", "agent": "vuln_triage"}, "latency_ms": 2400,
+        }), "Vuln Triage finished a model response in 2.4s.")
+
+    def test_live_tools_platform_selects_windows_or_native_linux(self):
+        self.assertEqual(_validate_live_tools_platform("nt"), "windows")
+        self.assertEqual(_validate_live_tools_platform("linux"), "linux")
+        with self.assertRaisesRegex(RuntimeError, "Windows with Kali WSL or a native Linux sandbox"):
+            _validate_live_tools_platform("darwin")
+
+    def test_live_api_startup_selects_native_linux_sandbox(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            logger = EventLogger(root / "events.db")
+            orchestrator = Orchestrator(logger=logger)
+            orchestrator.register_agent(create_role_agent("recon", StaticBackend("ready"), logger=logger))
+            store = TaskStore(root / "tasks.db")
+            discovery = type("Discovery", (), {"available": {}, "unavailable": {}})()
+            with patch.dict("os.environ", {"CYBER_AGENT_ENABLE_LIVE_TOOLS": "1"}), \
+                    patch("framework.api.main.sys.platform", "linux"), \
+                    patch("framework.tools.LinuxSandboxRunner") as linux_runner, \
+                    patch("framework.tools.discover_tool_registry", return_value=discovery) as discover:
+                app = create_app(
+                    orchestrator, store, expected_token="fixture",
+                    verification_scope=TargetScope(allowed_cidrs=["192.168.10.0/24"]),
+                )
+
+            self.assertTrue(app.state.live_tools_enabled)
+            linux_runner.assert_called_once_with()
+            discover.assert_called_once_with(platform="linux")
+
     def make_stub_app(self, root: Path, runner, verification_scope=None):
         logger = EventLogger(root / "events.db")
         store = TaskStore(root / "tasks.db")
@@ -183,6 +229,41 @@ class ApiInterfaceTests(unittest.TestCase):
 
             self.assertEqual(denied.status_code, 403)
             self.assertEqual(received[0]["tools"], ["parse_nmap"])
+
+    def test_pipeline_propagates_review_required_from_an_intermediate_agent(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            orchestrator = Orchestrator(logger=EventLogger(root / "events.db"))
+            citation = "[archive-source:ExampleRepo:guides/example.md#record-1@0123456789abcdef0123456789abcdef01234567]"
+            source = f"review supplied local evidence {citation}"
+            orchestrator.register_agent(create_role_agent(
+                "general", StaticBackend("An uncited assertion."), rag=InMemoryRAG([source]),
+            ))
+            orchestrator.register_agent(create_role_agent("planner", StaticBackend("Summary prepared.")))
+            store = TaskStore(root / "tasks.db")
+            app = create_app(
+                orchestrator, store, expected_token="test-token",
+                pipelines={"review": ["general", "planner"]},
+            )
+            headers = {"X-Token": "test-token"}
+
+            with TestClient(app) as client:
+                submitted = client.post("/task", headers=headers, json={
+                    "task": "Review the supplied local evidence.", "target": "local fixture", "pipeline": "review",
+                })
+                self.assertEqual(submitted.status_code, 202)
+                task_id = submitted.json()["task_id"]
+                deadline = time.monotonic() + 3
+                while time.monotonic() < deadline and store.get_task(task_id)["status"] in {"queued", "running"}:
+                    time.sleep(0.01)
+                result = store.get_task(task_id)
+
+        self.assertEqual(result["status"], "error", result)
+        self.assertEqual(result["result"]["failure_class"], "review_required")
+        self.assertTrue(result["result"]["review_required"])
+        self.assertTrue(result["result"]["investigation_report"]["steps"][0]["review_required"])
+        self.assertEqual(result["result"]["response"], "An uncited assertion.")
+        self.assertEqual(len(result["result"]["steps"]), 1)
 
     def test_simultaneous_task_submissions_cannot_exceed_capacity(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -371,8 +452,11 @@ class ApiInterfaceTests(unittest.TestCase):
                 script = client.get("/assets/app.js")
                 missing = client.get("/assets/unknown.js")
             self.assertEqual(page.status_code, 200)
-            self.assertIn("FIRST RUN", page.text)
+            self.assertIn('id="setup"', page.text)
+            self.assertIn("Project Leon", page.text)
+            self.assertIn("tool-capability", page.text)
             self.assertEqual(script.status_code, 200)
+            self.assertIn("live_tools_enabled", script.text)
             self.assertIn("setupCheckUpdate", script.text)
             self.assertIn("check.status === 'checking'", script.text)
             self.assertIn("list.querySelectorAll('p')", script.text)
@@ -397,18 +481,93 @@ class ApiInterfaceTests(unittest.TestCase):
                 while time.monotonic() < deadline and client.get(f"/task/{task_id}", headers={"X-Token": "test-token"}).json()["status"] not in {"completed", "error"}:
                     time.sleep(0.01)
                 status = client.get("/status", headers={"X-Token": "test-token"}).json()
+                task_status = client.get(f"/task/{task_id}/status", headers={"X-Token": "test-token"}).json()
                 history = client.get("/history", headers={"X-Token": "test-token"}).json()
                 logs = client.get(f"/history/{task_id}/logs", headers={"X-Token": "test-token"}).json()
-                with client.websocket_connect(f"/stream?token=test-token&task_id={task_id}") as socket:
+                ticket_response = client.post("/stream-ticket", headers={"X-Token": "test-token"})
+                self.assertEqual(ticket_response.status_code, 200)
+                ticket = ticket_response.json()["ticket"]
+                with client.websocket_connect(f"/stream?ticket={ticket}&task_id={task_id}") as socket:
                     event = socket.receive_json()
+                with self.assertRaises(WebSocketDisconnect):
+                    with client.websocket_connect(f"/stream?ticket={ticket}&task_id={task_id}"):
+                        pass
 
             self.assertEqual(received[0]["target"], "app.lab.local")
             self.assertEqual(status["running_tasks"], [])
             self.assertEqual(history[0]["task_id"], task_id)
             self.assertEqual(history[0]["result"], "stub result")
+            self.assertEqual(history[0]["outcome"], "preview_only")
+            self.assertIn("Safe Mode", history[0]["outcome_message"])
+            self.assertEqual(task_status["outcome"], "preview_only")
             self.assertTrue(logs["events"])
             self.assertIsInstance(event["message"], str)
             self.assertIn("raw", event)
+
+    def test_websocket_stream_ticket_requires_api_token(self):
+        with tempfile.TemporaryDirectory() as directory:
+            app, _ = self.make_stub_app(Path(directory), lambda *_: {"status": "ok"})
+            with TestClient(app) as client:
+                response = client.post("/stream-ticket")
+        self.assertEqual(response.status_code, 401)
+
+    def test_shutdown_interrupts_pending_approval_and_marks_task_for_review(self):
+        with tempfile.TemporaryDirectory() as directory:
+            app, store = self.make_stub_app(
+                Path(directory),
+                lambda request, task_id, checkpoint: (
+                    checkpoint(task_id, "approved operation", "high", False)
+                    or {"status": "ok", "response": "should not run"}
+                ),
+            )
+            client = TestClient(app)
+            client.__enter__()
+            try:
+                submitted = client.post("/task", headers={"X-Token": "test-token"}, json={
+                    "task": "wait for approval", "target": "lab.local",
+                })
+                self.assertEqual(submitted.status_code, 202)
+                task_id = submitted.json()["task_id"]
+                deadline = time.monotonic() + 2
+                while time.monotonic() < deadline and store.get_task(task_id)["status"] != "pending_approval":
+                    time.sleep(0.01)
+                self.assertEqual(store.get_task(task_id)["status"], "pending_approval")
+            finally:
+                client.__exit__(None, None, None)
+            record = store.get_task(task_id)
+        self.assertEqual(record["status"], "error")
+        self.assertEqual(record["result"]["failure_class"], "interrupted_requires_review")
+
+    def test_web_preset_uses_scan_pipeline_and_reports_live_tool_gate(self):
+        with tempfile.TemporaryDirectory() as directory:
+            received = []
+
+            def runner(request, _task_id, _checkpoint):
+                received.append(request)
+                return {"status": "ok", "agent": "report_writer", "response": "Local fixture report."}
+
+            root = Path(directory)
+            orchestrator = Orchestrator(logger=EventLogger(root / "events.db"))
+            store = TaskStore(root / "tasks.db")
+            app = create_app(
+                orchestrator, store, expected_token="test-token", task_runner=runner,
+                pipelines={"scan_triage_report": ("recon", "vuln_triage", "report_writer")},
+            )
+            with TestClient(app) as client:
+                submitted = client.post("/task", headers={"X-Token": "test-token"}, json={
+                    "task": "Review the web service", "target": "app.lab.local", "preset": "web",
+                })
+                self.assertEqual(submitted.status_code, 202)
+                task_id = submitted.json()["task_id"]
+                deadline = time.monotonic() + 2
+                while time.monotonic() < deadline and store.get_task(task_id)["status"] not in {"completed", "error"}:
+                    time.sleep(0.01)
+                task_result = store.get_task(task_id)["result"]
+                status = client.get("/status", headers={"X-Token": "test-token"}).json()
+
+        self.assertEqual(received[0]["pipeline"], "scan_triage_report")
+        self.assertEqual(task_result["investigation_report"]["route_kind"], "pipeline")
+        self.assertFalse(status["live_tools_enabled"])
 
     def test_checkpoint_holds_runner_until_approval_and_blocks_unsafe_auto_approval(self):
         with tempfile.TemporaryDirectory() as directory:

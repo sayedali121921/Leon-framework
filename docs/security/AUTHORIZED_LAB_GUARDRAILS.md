@@ -6,7 +6,7 @@ Project Leon is intended for authorized CTF competitions, isolated labs, and sec
 
 The shipped agent team includes planning, CTF challenge analysis, reconnaissance summarization, vulnerability triage, log analysis, threat context, code review, and reporting. The local CTF analyst can reason over supplied challenge descriptions, source, and outputs.
 
-Built-in tool execution is currently limited to offline parsers for Nmap XML, logs, and PCAP. No built-in tool starts a scan or exploit. The target field is descriptive and should not be mistaken for an enforced network allowlist. UI presets provide task context; they do not change the tool permissions.
+Supplied-file parsers handle Nmap XML, logs, and PCAP offline. A separate registered-tool path can run fixed Nmap, Gobuster, and Nikto reconnaissance commands, plus Hydra profiles classified as exploitation. Live tools are disabled by default and require explicit API enablement, an operator CIDR allowlist narrowed by the task target, and the provisioned Kali WSL sandbox. Exploitation-class tools require human approval. UI presets provide task context; they do not change tool permissions or target scope.
 
 ## Tool controls
 
@@ -17,8 +17,8 @@ Built-in tool execution is currently limited to offline parsers for Nmap XML, lo
 5. The parser worker accepts bounded files under `data/inputs/`, runs without a shell, and has a timeout.
 6. Results are parsed, checked in code, tagged as untrusted data, and written to the task state/audit history.
 
-Current tools are `parse_nmap`, `parse_log`, and `parse_pcap`. There is no generic shell command, network scanner, exploit runner, or autonomous remediation tool.
+Supplied-file parser names are `parse_nmap`, `parse_log`, and `parse_pcap`. Registered live tools are fixed-template Nmap, Gobuster, Nikto, and Hydra commands; there is no generic shell command or autonomous remediation tool. No accepted end-to-end CTF investigation has been demonstrated.
 
-## Requirements for a future active tool
+## Requirements for additional active tools
 
 Every active adapter must have a fixed purpose and typed inputs, enforce a configured target allowlist in code, bound requests and time, declare idempotency, log its actions, verify claimed results deterministically where possible, and request approval before meaningful exploitation or state changes. Do not add a generic shell runner or rely on role prompts as the sole safety control.

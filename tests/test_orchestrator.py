@@ -6,7 +6,7 @@ from pathlib import Path
 from framework.adapters import ModelBackend, ModelBackendError, StaticBackend
 from framework.agents import create_role_agent
 from framework.orchestrator import EventLogger, Orchestrator
-from framework.orchestrator.orchestrator import _bounded_handoff_events
+from framework.orchestrator.orchestrator import _bounded_handoff_events, _render_state_events
 
 
 class OrchestratorTests(unittest.TestCase):
@@ -25,6 +25,94 @@ class OrchestratorTests(unittest.TestCase):
             [tool["function"]["name"] for tool in backend.calls[0]["tools"]], ["parse_nmap"],
         )
 
+    def test_pipeline_stops_after_review_required_evidence_stage(self) -> None:
+        class FixedAgent:
+            def __init__(self, name, result):
+                self.name = name
+                self.result = result
+                self.calls = 0
+                self.allowed_tools = ()
+
+            def run(self, *_args, **_kwargs):
+                self.calls += 1
+                return {"agent": self.name, **self.result}
+
+        recon = FixedAgent("recon", {
+            "status": "ok", "response": "Some scan output is preserved.",
+            "review_required": True, "failure_class": "tool_execution_failed",
+        })
+        writer = FixedAgent("report_writer", {"status": "ok", "response": "report"})
+        orchestrator = Orchestrator()
+        orchestrator.register_agent(recon)
+        orchestrator.register_agent(writer)
+
+        results = orchestrator.run_pipeline("review scan", ["recon", "report_writer"])
+
+        self.assertEqual(len(results), 1)
+        self.assertEqual(results[0]["status"], "error")
+        self.assertTrue(results[0]["review_required"])
+        self.assertEqual(results[0]["failure_class"], "tool_execution_failed")
+        self.assertEqual(recon.calls, 1)
+        self.assertEqual(writer.calls, 0)
+
+    def test_pipeline_stops_on_insufficient_evidence(self) -> None:
+        class FixedAgent:
+            def __init__(self, name, result):
+                self.name = name
+                self.result = result
+                self.calls = 0
+                self.allowed_tools = ()
+
+            def run(self, *_args, **_kwargs):
+                self.calls += 1
+                return {"agent": self.name, **self.result}
+
+        triage = FixedAgent("vuln_triage", {
+            "status": "ok", "response": "Insufficient evidence.",
+            "failure_class": "insufficient_evidence",
+        })
+        writer = FixedAgent("report_writer", {"status": "ok", "response": "report"})
+        orchestrator = Orchestrator()
+        orchestrator.register_agent(triage)
+        orchestrator.register_agent(writer)
+
+        results = orchestrator.run_pipeline("assess scan", ["vuln_triage", "report_writer"])
+
+        self.assertEqual(len(results), 1)
+        self.assertEqual(results[0]["status"], "error")
+        self.assertEqual(results[0]["outcome"], "incomplete")
+        self.assertTrue(results[0]["review_required"])
+        self.assertIn("lacked evidence", results[0]["outcome_message"])
+        self.assertEqual(writer.calls, 0)
+
+    def test_pipeline_failure_exposes_earlier_completed_results(self) -> None:
+        class FixedAgent:
+            def __init__(self, name, result):
+                self.name = name
+                self.result = result
+                self.allowed_tools = ()
+
+            def run(self, *_args, **_kwargs):
+                return {"agent": self.name, **self.result}
+
+        recon = FixedAgent("recon", {"status": "ok", "response": "Open ports: 80 and 443."})
+        triage = FixedAgent("vuln_triage", {
+            "status": "error", "response": "", "error": "model backend unavailable",
+            "failure_class": "model_backend_error", "review_required": True,
+        })
+        orchestrator = Orchestrator()
+        orchestrator.register_agent(recon)
+        orchestrator.register_agent(triage)
+
+        results = orchestrator.run_pipeline("review scan", ["recon", "vuln_triage"])
+
+        self.assertEqual(len(results), 2)
+        self.assertEqual(results[-1]["status"], "error")
+        self.assertEqual(results[-1]["partial_results"], [{
+            "agent": "recon", "status": "ok", "response": "Open ports: 80 and 443.",
+        }])
+        self.assertIn("Open ports: 80 and 443.", results[-1]["response"])
+
     def test_handoff_context_keeps_tool_evidence_and_bounds_agent_history(self) -> None:
         events = [
             {"sequence": 1, "agent": "old", "event_type": "task_note", "content": "irrelevant" * 500, "metadata": {}},
@@ -40,6 +128,21 @@ class OrchestratorTests(unittest.TestCase):
         self.assertIn("full evidence remains in task history", handoff[1]["content"])
         self.assertEqual(handoff[0]["metadata"], {"tool": "nmap"})
         self.assertLess(sum(len(item["content"]) for item in handoff), 2_000)
+
+    def test_handoff_labels_tool_results_separately_from_agent_assertions(self) -> None:
+        rendered = _render_state_events([
+            {"sequence": 1, "agent": "recon", "event_type": "command_result",
+             "content": '{"ports":[80]}', "metadata": {"tool": "nmap", "status": "ok"}},
+            {"sequence": 2, "agent": "recon", "event_type": "agent_result",
+             "content": "Port 80 is confirmed vulnerable.", "metadata": {"status": "ok"}},
+            {"sequence": 3, "agent": "verifier", "event_type": "verification_result",
+             "content": "no matching verifier was requested", "metadata": {"passed": False}},
+        ])
+
+        self.assertLess(rendered.index("RECORDED TOOL RESULTS"), rendered.index("PRIOR AGENT ASSESSMENTS"))
+        self.assertIn("tool=nmap; status=ok", rendered)
+        self.assertIn("PRIOR AGENT ASSESSMENTS (model-generated and unverified)", rendered)
+        self.assertIn("CONTROL AND VERIFICATION EVENTS", rendered)
 
     def test_safe_mode_withholds_tool_schemas_from_the_agent(self) -> None:
         backend = StaticBackend("analysis only")

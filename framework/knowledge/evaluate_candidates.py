@@ -73,6 +73,48 @@ def _document_matches(question: dict[str, Any], document: str) -> bool:
     return False
 
 
+def _parent_document_ids(
+    question: dict[str, Any], source_records: list[dict[str, Any]]
+) -> dict[str, set[str]]:
+    """Return selected parent document IDs keyed by (repository, path)."""
+    expectations = _expectations(question)
+    repositories = question.get("expected_source_repository", [])
+    repositories = repositories if isinstance(repositories, list) else [repositories]
+    expected_parents: dict[str, str | None] = {}
+    for repository, expectation in zip(repositories, expectations):
+        path = expectation.get("source_relative_path")
+        if path:
+            expected_parents[f"{repository}:{path}"] = (
+                str(expectation["parent_document_id"])
+                if expectation.get("parent_document_id") else None
+            )
+    parents: dict[str, set[str]] = defaultdict(set)
+    for envelope in source_records:
+        repository = envelope.get("repository")
+        record = envelope.get("record", {})
+        path = record.get("source_relative_path")
+        parent_id = record.get("document_id")
+        key = f"{repository}:{path}"
+        expected_parent_id = expected_parents.get(key)
+        if key in expected_parents and parent_id and (
+            expected_parent_id is None or str(parent_id) == expected_parent_id
+        ):
+            parents[key].add(str(parent_id))
+    return parents
+
+
+def _document_matches_parent(
+    document: str, parent_ids: dict[str, set[str]]
+) -> bool:
+    """Match a retrieved parent record for a chunk-level expected reference."""
+    for citation in _CITATION.finditer(document):
+        repository, path, source_id, _commit = citation.groups()
+        key = f"{repository}:{unquote(path)}"
+        if unquote(source_id) in parent_ids.get(key, set()):
+            return True
+    return False
+
+
 def evaluate_candidate_retrieval(
     questions: list[dict[str, Any]],
     source_records: list[dict[str, Any]],
@@ -83,7 +125,10 @@ def evaluate_candidate_retrieval(
 ) -> dict[str, Any]:
     available = 0
     hits: Counter[int] = Counter()
+    parent_available = 0
+    parent_hits: Counter[int] = Counter()
     reciprocal_ranks: list[float] = []
+    parent_reciprocal_ranks: list[float] = []
     latencies: list[float] = []
     correctness = 0
     citation_total = 0
@@ -93,6 +138,9 @@ def evaluate_candidate_retrieval(
         domain = str(question.get("domain", "unknown"))
         source_present = _source_available(question, source_records)
         available += int(source_present)
+        parent_ids = _parent_document_ids(question, source_records)
+        parent_source_present = bool(parent_ids)
+        parent_available += int(parent_source_present)
         by_domain[domain]["available_questions"] = by_domain[domain].get("available_questions", 0) + int(source_present)
         started = time.perf_counter()
         results = retrieve(str(question["question"]), max(ks))
@@ -103,25 +151,57 @@ def evaluate_candidate_retrieval(
                 repository, _path, _source_id, commit = match.groups()
                 correctness += int(source_commits.get(repository) == commit)
         rank = next((index for index, document in enumerate(results, start=1) if _document_matches(question, document)), None)
+        parent_rank = next((
+            index for index, document in enumerate(results, start=1)
+            if _document_matches_parent(document, parent_ids)
+        ), None)
         reciprocal_ranks.append(1 / rank if rank else 0.0)
+        parent_reciprocal_ranks.append(1 / parent_rank if parent_rank else 0.0)
         for k in ks:
             hit = rank is not None and rank <= k
+            parent_hit = parent_rank is not None and parent_rank <= k
             hits[k] += int(hit)
+            parent_hits[k] += int(parent_hit)
             by_domain[domain][f"available@{k}"] += int(source_present)
             by_domain[domain][f"hit@{k}"] += int(hit)
+            parent_available_key = f"parent_available@{k}"
+            parent_hit_key = f"parent_hit@{k}"
+            by_domain[domain][parent_available_key] = (
+                by_domain[domain].get(parent_available_key, 0) + int(parent_source_present)
+            )
+            by_domain[domain][parent_hit_key] = (
+                by_domain[domain].get(parent_hit_key, 0) + int(parent_hit)
+            )
 
     total = len(questions)
     return {
         "status": "candidate_reference_probe_not_gold",
         "relevance_review": "not_completed; archive guide requires independent review before interpreting as retrieval quality",
+        "parent_document_match_definition": (
+            "same expected repository and path, with a citation ID equal to the explicit "
+            "parent_document_id resolved from the pinned archive and present in the selected slice; "
+            "diagnostic document-level match, not chunk-level relevance or entailment"
+        ),
         "questions": total,
         "expected_source_present_in_curated_slice": available,
         "expected_source_absent_from_curated_slice": total - available,
+        "expected_parent_document_present_in_curated_slice": parent_available,
+        "expected_parent_document_absent_from_curated_slice": total - parent_available,
         "recall_against_candidate_references": {str(k): hits[k] / total if total else 0.0 for k in ks},
         "recall_on_available_candidate_sources": {
             str(k): hits[k] / available if available else 0.0 for k in ks
         },
         "mrr": statistics.mean(reciprocal_ranks) if reciprocal_ranks else 0.0,
+        "parent_document_matches_at_k": {str(k): parent_hits[k] for k in ks},
+        "recall_against_parent_documents": {
+            str(k): parent_hits[k] / total if total else 0.0 for k in ks
+        },
+        "recall_on_available_parent_documents": {
+            str(k): parent_hits[k] / parent_available if parent_available else 0.0 for k in ks
+        },
+        "parent_document_mrr": (
+            statistics.mean(parent_reciprocal_ranks) if parent_reciprocal_ranks else 0.0
+        ),
         "precision": None,
         "citation_commit_correctness": correctness / citation_total if citation_total else None,
         "citation_count": citation_total,

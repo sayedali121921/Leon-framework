@@ -17,7 +17,7 @@ The repository tests cover first-run diagnostics and runtime configuration. Run 
 1. Stop llama-swap, submit a task, and confirm the page shows a plain-language service error with raw details inside the collapsed expander.
 2. Select a model that is not installed and confirm the missing-model message.
 3. On a test machine, provoke an out-of-memory response and confirm it is explained without exposing a stack trace by default.
-4. Confirm the GUI presents the configured parser tools clearly and does not imply that an active scan or exploit was run. No active target tool is currently shipped.
+4. Confirm the GUI presents supplied-file parsers separately from opt-in registered live tools, shows Safe Mode and approval state clearly, and never implies a scan or exploit ran without a corresponding audited tool result. Registered live execution requires explicit API enablement and a provisioned, verified Kali WSL sandbox.
 5. Ask a first-time computer user to install and run one sample task without coaching. Record each place where they stop or ask for help, then repeat after fixing those points.
 
 ## Current limits to resolve

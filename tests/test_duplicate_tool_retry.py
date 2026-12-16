@@ -38,8 +38,8 @@ class RepeatedToolRequestTests(unittest.TestCase):
         self.assertEqual(result["response"], "The single scan result was reviewed.")
         self.assertEqual(invoke.call_count, 1)
         self.assertEqual(backend.calls[2]["tools"], [])
-        self.assertIn("repeated identical tool request was blocked", backend.calls[2]["prompt"])
-        self.assertIn("only execution", backend.calls[2]["prompt"])
+        self.assertIn("already been attempted once", backend.calls[2]["prompt"])
+        self.assertIn("Do not call it again", backend.calls[2]["prompt"])
 
 
 if __name__ == "__main__":
