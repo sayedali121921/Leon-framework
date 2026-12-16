@@ -42,12 +42,12 @@ class TargetScopeConfigTests(unittest.TestCase):
             local_dir.mkdir()
             env_path = root / "environment.yaml"
             local_path = local_dir / "scope.local.yaml"
-            env_path.write_text("allowed_cidrs:\n  - 192.0.2.10/32\n", encoding="utf-8")
+            env_path.write_text("allowed_cidrs:\n  - 192.0.2.42/32\n", encoding="utf-8")
             local_path.write_text("allowed_cidrs:\n  - 192.168.57.0/24\n", encoding="utf-8")
 
             with patch("framework.tools.scope.Path.cwd", return_value=local_dir):
                 with patch.dict("os.environ", {"CYBER_AGENT_SCOPE_FILE": str(env_path)}):
-                    self.assertEqual(load_target_scope().allowed_cidrs, ["192.0.2.10/32"])
+                    self.assertEqual(load_target_scope().allowed_cidrs, ["192.0.2.42/32"])
                 with patch.dict("os.environ", {}, clear=True):
                     self.assertEqual(load_target_scope().allowed_cidrs, ["192.168.57.0/24"])
 

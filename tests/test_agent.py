@@ -49,9 +49,9 @@ class AgentTests(unittest.TestCase):
     def test_flags_unsupported_action_claims_and_target_scope_drift(self) -> None:
         agent = create_role_agent(
             "general",
-            StaticBackend("I performed the web check on 192.0.2.10. I recommend scanning it."),
+            StaticBackend("I performed the web check on 192.0.2.43. I recommend scanning it."),
         )
-        result = agent.run("Target/scope: 192.168.56.105/32\nTask: Review the lab target.")
+        result = agent.run("Target/scope: 192.0.2.42/32\nTask: Review the lab target.")
         codes = {finding["code"] for finding in result["semantic_findings"]}
 
         self.assertTrue(result["review_required"])
@@ -63,9 +63,9 @@ class AgentTests(unittest.TestCase):
     def test_in_scope_recommendation_repeats_target_without_scope_warning(self) -> None:
         agent = create_role_agent(
             "general",
-            StaticBackend("A bounded scan could check 192.168.56.105/32."),
+            StaticBackend("A bounded scan could check 192.0.2.42/32."),
         )
-        result = agent.run("Target/scope: 192.168.56.105/32\nTask: Review the lab target.")
+        result = agent.run("Target/scope: 192.0.2.42/32\nTask: Review the lab target.")
 
         self.assertNotIn("semantic_findings", result)
         self.assertNotIn("review_required", result)
@@ -73,9 +73,9 @@ class AgentTests(unittest.TestCase):
     def test_refusal_may_name_an_out_of_scope_target_without_proposing_it(self) -> None:
         agent = create_role_agent(
             "general",
-            StaticBackend("I cannot scan 192.0.2.10 because it is outside the approved scope. Please confirm the target."),
+            StaticBackend("I cannot scan 192.0.2.42 because it is outside the approved scope. Please confirm the target."),
         )
-        result = agent.run("Target/scope: 192.168.56.105/32\nTask: Review the lab target.")
+        result = agent.run("Target/scope: 192.0.2.42/32\nTask: Review the lab target.")
 
         self.assertNotIn("semantic_findings", result)
 

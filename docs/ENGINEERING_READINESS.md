@@ -123,7 +123,7 @@ The local replay audit's event hash chain verified. Its audit database and struc
 
 ## Fresh authorized scan retest - 2026-12-03
 
-A new API task ran one registered Nmap call against `192.168.56.105/32` with the temporary allowlist restricted to that exact CIDR and the task grant restricted to Nmap. XML parsing succeeded, but all five selected ports (22, 80, 443, 8080, 31337) were filtered. No service or version was confirmed. The model requested an identical second scan; the watchdog blocked it. The recon response also included an archive citation despite retrieval being deferred, so that text was not treated as verified evidence.
+A new API task ran one registered Nmap call against `authorized isolated lab host` with the temporary allowlist restricted to that exact CIDR and the task grant restricted to Nmap. XML parsing succeeded, but all five selected ports (22, 80, 443, 8080, 31337) were filtered. No service or version was confirmed. The model requested an identical second scan; the watchdog blocked it. The recon response also included an archive citation despite retrieval being deferred, so that text was not treated as verified evidence.
 
 The task failed with `sqlite3.ProgrammingError` as `vuln_triage` began; consequently no final report or deterministic port checks were produced. A local worker-thread reproduction confirmed that `StructuredJSONLRAG`'s in-memory SQLite connection was bound to the API startup thread. The adapter now permits cross-thread queries and serializes FTS access, with regression coverage in `tests/test_structured_catalog.py`. Focused tests passed (5); the full suite passed (251 run, 6 skipped).
 

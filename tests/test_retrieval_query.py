@@ -136,7 +136,7 @@ class RetrievalQueryTests(unittest.TestCase):
         )
 
         result = agent.run(
-            "Target/scope: 192.168.56.105/32\nTask: Find all flags in this boot-to-root machine.",
+            "Target/scope: 192.0.2.42/32\nTask: Find all flags in this boot-to-root machine.",
             allowed_tools=("nmap",),
         )
 
@@ -159,7 +159,7 @@ class RetrievalQueryTests(unittest.TestCase):
                 self.calls.append({"prompt": prompt, "tools": tools or []})
                 if len(self.calls) == 1:
                     return {"content": "", "tool_calls": [{"function": {
-                        "name": "nmap", "arguments": {"target": "192.168.56.105"},
+                        "name": "nmap", "arguments": {"target": "192.0.2.42"},
                     }}]}
                 return {"content": "Scan reviewed with local context [archive-source:fixture-1]."}
 
@@ -199,7 +199,7 @@ class RetrievalQueryTests(unittest.TestCase):
         )
 
         result = agent.run(
-            "Target/scope: 192.168.56.105/32\nTask: Investigate this authorized lab target.",
+            "Target/scope: 192.0.2.42/32\nTask: Investigate this authorized lab target.",
             allowed_tools=("nmap",),
         )
 
