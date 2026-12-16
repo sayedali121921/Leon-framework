@@ -8,6 +8,7 @@ import html
 import json
 import re
 import threading
+import traceback
 from collections import OrderedDict
 from time import perf_counter
 from collections.abc import Sequence
@@ -837,6 +838,7 @@ class RoleAgent:
                         "error_message": str(exc)[:500],
                         "cause_type": type(cause).__name__ if cause is not None else None,
                         "cause_message": str(cause)[:500] if cause is not None else None,
+                        "traceback": "".join(traceback.format_exception(exc)),
                     }, round((perf_counter() - started) * 1000), task_id,
                 )
             raise

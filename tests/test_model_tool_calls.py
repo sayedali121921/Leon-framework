@@ -5,7 +5,7 @@ from pathlib import Path
 from typing import Any
 from unittest.mock import patch
 
-from framework.adapters import ModelBackend, PythonFallbackSandbox
+from framework.adapters import ModelBackend, ModelBackendError, PythonFallbackSandbox
 from framework.agents import create_role_agent
 from framework.agents.base_agent import TOOL_DEFINITIONS
 from framework.tools import ToolDispatcher
@@ -37,7 +37,7 @@ class ModelToolCallTests(unittest.TestCase):
                 try:
                     raise ValueError("backend rejected the structured request")
                 except ValueError as cause:
-                    raise RuntimeError("local model call failed") from cause
+                    raise ModelBackendError("local model call failed") from cause
 
         with tempfile.TemporaryDirectory() as directory:
             logger = EventLogger(Path(directory) / "events.db")
@@ -49,10 +49,13 @@ class ModelToolCallTests(unittest.TestCase):
             )
 
         self.assertEqual(result["status"], "error")
-        self.assertEqual(event.detail["error_type"], "RuntimeError")
+        self.assertEqual(event.detail["error_type"], "ModelBackendError")
         self.assertEqual(event.detail["error_message"], "local model call failed")
         self.assertEqual(event.detail["cause_type"], "ValueError")
         self.assertEqual(event.detail["cause_message"], "backend rejected the structured request")
+        self.assertIn("Traceback (most recent call last)", event.detail["traceback"])
+        self.assertIn("ModelBackendError: local model call failed", event.detail["traceback"])
+        self.assertIn("ValueError: backend rejected the structured request", event.detail["traceback"])
         self.assertNotIn("private diagnostic prompt", json.dumps(event.detail))
 
     def test_model_call_logs_bounded_metrics_without_prompt_or_reasoning_text(self) -> None:
