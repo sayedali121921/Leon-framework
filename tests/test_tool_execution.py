@@ -144,7 +144,7 @@ class RegisteredToolExecutorTests(unittest.TestCase):
         )
         executor = RegisteredToolExecutor(
             {"nmap": nmap}, self.state, execution_enabled=True, runner=runner,
-            target_scope=TargetScope(allowed_cidrs=["127.0.0.0/8"]),
+            target_scope=TargetScope(allowed_cidrs=["127.0.0.1/32"]),
         )
 
         with self.assertRaisesRegex(ToolExecutionError, "were rejected"):
@@ -235,7 +235,7 @@ class RegisteredToolExecutorTests(unittest.TestCase):
         )
         executor = RegisteredToolExecutor(
             {"nmap": nmap}, self.state, execution_enabled=True, runner=runner,
-            target_scope=TargetScope(allowed_cidrs=["127.0.0.0/8"]),
+            target_scope=TargetScope(allowed_cidrs=["127.0.0.1/32"]),
         )
 
         result = executor.execute("task-7", "nmap", ["-oX", "-", "127.0.0.1"])
