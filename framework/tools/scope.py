@@ -50,6 +50,21 @@ class TargetScope(BaseModel):
         """Check every target-bearing template value before execution."""
         for template, value in zip(tool.argument_template, arguments, strict=True):
             if template == "{target}":
+                if getattr(tool, "name", None) == "nikto" and value.startswith(("http://", "https://")):
+                    parsed = urlsplit(value)
+                    if (
+                        parsed.scheme not in {"http", "https"}
+                        or parsed.hostname is None
+                        or parsed.username is not None
+                        or parsed.password is not None
+                    ):
+                        raise TargetScopeError("Nikto URL target must contain a valid scoped host")
+                    try:
+                        parsed.port
+                    except ValueError as exc:
+                        raise TargetScopeError("Nikto URL target must contain a valid port") from exc
+                    self.validate_target(parsed.hostname)
+                    continue
                 self.validate_target(value)
             elif template == "{url}":
                 parsed = urlsplit(value)

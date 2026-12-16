@@ -33,7 +33,11 @@ class LiveToolDispatcher:
                 key: {
                     "type": "string",
                     "description": (
-                        f"{key} value for the registered {name} invocation"
+                        (
+                            "HTTP(S) URL or bare in-scope host for the registered Nikto invocation"
+                            if name == "nikto" and key == "target"
+                            else f"{key} value for the registered {name} invocation"
+                        )
                         + (f"; configured default: {tool.argument_defaults[key]}" if key in tool.argument_defaults else "")
                     ),
                 }

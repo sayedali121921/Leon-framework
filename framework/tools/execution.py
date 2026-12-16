@@ -198,12 +198,12 @@ class RegisteredToolExecutor:
             raise ValueError("argument count does not match the registered template")
         for expected, actual in zip(template, arguments, strict=True):
             if expected.startswith("{") and expected.endswith("}"):
-                cls._validate_template_value(expected[1:-1], actual)
+                cls._validate_template_value(expected[1:-1], actual, tool_name=tool.name)
             elif actual != expected:
                 raise ValueError("literal flags and values must exactly match the registered template")
 
     @staticmethod
-    def _validate_template_value(placeholder: str, value: str) -> None:
+    def _validate_template_value(placeholder: str, value: str, *, tool_name: str | None = None) -> None:
         if not value or value.startswith("-") or any(
             char in value for char in ";&|`$><\"'\r\n\t\x00"
         ):
@@ -211,6 +211,8 @@ class RegisteredToolExecutor:
         if placeholder in {"target", "url", "service"} and any(char.isspace() for char in value):
             raise ValueError(f"{placeholder} must be a single argument without whitespace")
         if placeholder == "target":
+            if tool_name == "nikto" and _is_http_url_target(value):
+                return
             if not _is_ip_or_hostname(value):
                 raise ValueError("target must be an IP address, CIDR, or hostname")
         elif placeholder == "url":
@@ -260,6 +262,22 @@ def _is_ip_or_hostname(value: str) -> bool:
                 and re.fullmatch(r"[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?", label)
                 for label in labels
             )
+
+
+def _is_http_url_target(value: str) -> bool:
+    parsed = urlsplit(value)
+    try:
+        valid_port = parsed.port is None or 1 <= parsed.port <= 65535
+    except ValueError:
+        valid_port = False
+    return (
+        parsed.scheme in {"http", "https"}
+        and bool(parsed.hostname)
+        and parsed.username is None
+        and parsed.password is None
+        and valid_port
+        and _is_ip_or_hostname(parsed.hostname or "")
+    )
 
 
 def _approval_target(tool: RegisteredTool, arguments: list[str]) -> str:

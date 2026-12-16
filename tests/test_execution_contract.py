@@ -97,6 +97,53 @@ class TaskScopedExecutionTests(unittest.TestCase):
             dispatcher.invoke(tool.name, {"url": "http://192.168.10.9"}, [tool.name], task_id="wordlist-default")
         self.assertEqual(observed[0][-1], "/usr/share/dirb/wordlists/common.txt")
 
+    def test_nikto_accepts_a_web_url_only_when_its_host_is_in_task_scope(self):
+        tool = RegisteredTool(
+            name="nikto", binary_path="/usr/bin/nikto",
+            argument_template=["-host", "{target}"], timeout_seconds=5,
+            idempotent=True, risk_level="recon", requires_approval=False,
+        )
+        calls = []
+        executor = RegisteredToolExecutor(
+            {tool.name: tool}, self.state, execution_enabled=True,
+            runner=lambda argv, **_kwargs: (
+                calls.append(argv) or subprocess.CompletedProcess(argv, 0, "ok", "")
+            ),
+            target_scope=TargetScope(allowed_cidrs=["192.168.10.0/24"]),
+        )
+        dispatcher = LiveToolDispatcher(executor, {tool.name: tool})
+        url = "http://192.168.10.9:8080/login"
+
+        with task_target_scope(TargetScope(allowed_cidrs=["192.168.10.9/32"])):
+            dispatcher.invoke(tool.name, {"target": url}, [tool.name], task_id="nikto-url")
+
+        self.assertEqual(calls[0][-1], url)
+
+    def test_nikto_url_cannot_escape_task_scope(self):
+        tool = RegisteredTool(
+            name="nikto", binary_path="/usr/bin/nikto",
+            argument_template=["-host", "{target}"], timeout_seconds=5,
+            idempotent=True, risk_level="recon", requires_approval=False,
+        )
+        calls = []
+        executor = RegisteredToolExecutor(
+            {tool.name: tool}, self.state, execution_enabled=True,
+            runner=lambda argv, **_kwargs: (
+                calls.append(argv) or subprocess.CompletedProcess(argv, 0, "ok", "")
+            ),
+            target_scope=TargetScope(allowed_cidrs=["192.168.10.0/24"]),
+        )
+        dispatcher = LiveToolDispatcher(executor, {tool.name: tool})
+
+        with task_target_scope(TargetScope(allowed_cidrs=["192.168.10.9/32"])):
+            with self.assertRaisesRegex(ToolExecutionError, "outside the configured CIDR"):
+                dispatcher.invoke(
+                    tool.name, {"target": "http://192.168.10.10/login"},
+                    [tool.name], task_id="nikto-outside-task",
+                )
+
+        self.assertEqual(calls, [])
+
     def test_nonzero_exit_is_returned_for_recovery_without_becoming_evidence(self):
         executor, _sandbox = self.executor(
             lambda **kwargs: subprocess.CompletedProcess([], 2, "partial", "command failed"),
