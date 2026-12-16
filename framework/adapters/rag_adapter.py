@@ -163,6 +163,52 @@ class ChromaRAG(RAGSource):
         except Exception as exc:
             raise RAGError(f"Could not build the separate reduced hash index from {source_name!r}: {exc}") from exc
 
+    def _enrich_snapshot_citations(
+        self,
+        documents: list[str | None],
+        metadatas: list[dict[str, object] | None] | None,
+        record_ids: list[str | None] | None = None,
+    ) -> list[str]:
+        """Attach traceable snapshot citations to legacy CVE and ATT&CK records."""
+        enriched: list[str] = []
+        for index, raw_document in enumerate(documents):
+            if raw_document is None:
+                continue
+            document = str(raw_document)
+            metadata = metadatas[index] if metadatas and index < len(metadatas) else None
+            if not isinstance(metadata, Mapping) or re.search(r"\[(?:archive|snapshot)-source:", document):
+                enriched.append(document)
+                continue
+
+            source = str(metadata.get("source") or "")
+            identifier = ""
+            if source in {"CISA KEV", "Microsoft Security Blog"}:
+                candidate = str(metadata.get("cve") or "").upper()
+                if re.fullmatch(r"CVE-\d{4}-\d{4,8}", candidate):
+                    identifier = candidate
+            elif source == "MITRE ATT&CK Enterprise":
+                candidate = str(metadata.get("external_id") or metadata.get("stix_id") or "")
+                if re.fullmatch(r"(?:TA|T|M|G|S)\d{3,4}(?:\.\d{3})?|attack-pattern--[0-9a-f-]{36}", candidate, re.IGNORECASE):
+                    identifier = candidate
+            if not identifier and source in {"CISA KEV", "Microsoft Security Blog", "MITRE ATT&CK Enterprise"}:
+                candidate = str(record_ids[index] or "") if record_ids and index < len(record_ids) else ""
+                if re.fullmatch(r"[A-Za-z0-9._:-]{1,200}", candidate):
+                    identifier = candidate
+
+            manifest = getattr(self, "_active_manifest", {})
+            version = str(manifest.get("version") or "") if isinstance(manifest, Mapping) else ""
+            collection_name = str(getattr(self, "collection_name", "") or "")
+            if not identifier or not version or not collection_name:
+                enriched.append(document)
+                continue
+
+            collection = re.sub(r"[^A-Za-z0-9._-]+", "-", collection_name).strip("-_")
+            source_token = re.sub(r"[^A-Za-z0-9._-]+", "-", source).strip("-_").lower()
+            version_token = re.sub(r"[^A-Za-z0-9._+-]+", "-", version).strip("-_")
+            citation = f"[snapshot-source:{collection}:{source_token}#{identifier}@{version_token}]"
+            enriched.append(f"{document}\nSource citation: {citation}")
+        return enriched
+
     def query(self, text: str, k: int = 5) -> list[str]:
         if not text.strip():
             return []
@@ -179,21 +225,28 @@ class ChromaRAG(RAGSource):
             identifiers = re.findall(r"\b(?:CVE-\d{4}-\d{4,8}|(?:T|M|DET)\d{3,4}(?:\.\d{3})?)\b", text, re.IGNORECASE)
             matched: list[str] = []
             for identifier in identifiers:
-                exact = self.collection.get(ids=[identifier.upper()], include=["documents"])
+                exact = self.collection.get(ids=[identifier.upper()], include=["documents", "metadatas"])
                 documents = exact.get("documents") or []
-                if documents and documents[0] is not None:
-                    document = str(documents[0])
+                metadatas = exact.get("metadatas") or []
+                record_ids = exact.get("ids") or []
+                enriched = self._enrich_snapshot_citations(documents, metadatas, record_ids)
+                if enriched:
+                    document = enriched[0]
                     if document not in matched:
                         matched.append(document)
                     if asks_for_detection and identifier.upper().startswith("T") and k > 1:
                         related = self.collection.get(
                             where={"record_type": "x-mitre-analytic"},
                             where_document={"$contains": f"Related ATT&CK techniques: {identifier.upper()}"},
-                            include=["documents"],
-                        ).get("documents") or []
+                            include=["documents", "metadatas"],
+                        )
+                        related_documents = related.get("documents") or []
+                        related_metadatas = related.get("metadatas") or []
                         matched.extend(
-                            str(analytic) for analytic in related
-                            if analytic is not None and str(analytic) not in matched
+                            analytic for analytic in self._enrich_snapshot_citations(
+                                related_documents, related_metadatas, related.get("ids") or [],
+                            )
+                            if analytic not in matched
                         )
             # Curated source aliases (for example, a vendor campaign name) are
             # authoritative labels, so resolve them before approximate vector search.
@@ -201,18 +254,21 @@ class ChromaRAG(RAGSource):
                 exact_alias = self.collection.get(where={"alias": alias}, include=["documents", "metadatas"])
                 documents = exact_alias.get("documents") or []
                 if documents:
-                    matched.extend(
-                        str(document) for document in documents
-                        if document is not None and str(document) not in matched
-                    )
                     metadata = exact_alias.get("metadatas") or []
+                    matched.extend(
+                        document for document in self._enrich_snapshot_citations(
+                            documents, metadata, exact_alias.get("ids") or [],
+                        )
+                        if document not in matched
+                    )
                     related_ids = str(metadata[0].get("related_cves", "")).split(",") if metadata else []
                     related_ids = [identifier.strip().upper() for identifier in related_ids if identifier.strip()]
                     if related_ids:
-                        related = self.collection.get(ids=related_ids, include=["documents"]).get("documents") or []
+                        related = self.collection.get(ids=related_ids, include=["documents", "metadatas"])
                         matched.extend(
-                            str(document) for document in related
-                            if document is not None and str(document) not in matched
+                            document for document in self._enrich_snapshot_citations(
+                                related.get("documents") or [], related.get("metadatas") or [], related.get("ids") or [],
+                            ) if document not in matched
                         )
             if matched:
                 return [_annotate_kev_membership(document) for document in matched[:k]]
@@ -240,6 +296,8 @@ class ChromaRAG(RAGSource):
                 query_options["query_embeddings"] = query_embedding
                 results = self.collection.query(**query_options)
                 documents = results.get("documents", [[]])[0]
+                metadatas = results.get("metadatas", [[]])[0]
+                record_ids = results.get("ids", [[]])[0]
                 if asks_for_detection:
                     technique_candidates = _select_relevant_documents(
                         text, [str(document) for document in documents if document is not None]
@@ -251,9 +309,13 @@ class ChromaRAG(RAGSource):
                         analytics = self.collection.get(
                             where={"record_type": "x-mitre-analytic"},
                             where_document={"$contains": f"Related ATT&CK techniques: {technique_id}"},
-                            include=["documents"],
-                        ).get("documents") or []
-                        documents = [primary] + [str(document) for document in analytics if document is not None]
+                            include=["documents", "metadatas"],
+                        )
+                        documents = [primary] + self._enrich_snapshot_citations(
+                            analytics.get("documents") or [], analytics.get("metadatas") or [], analytics.get("ids") or [],
+                        )
+                        metadatas = [None] * len(documents)
+                        record_ids = [None] * len(documents)
                     elif primary:
                         documents = [primary]
                     else:
@@ -263,9 +325,11 @@ class ChromaRAG(RAGSource):
                 query_options["query_embeddings"] = query_embedding
                 results = self.collection.query(**query_options)
                 documents = results.get("documents", [[]])[0]
+                metadatas = results.get("metadatas", [[]])[0]
+                record_ids = results.get("ids", [[]])[0]
         except Exception as exc:
             raise RAGError(f"local Chroma query failed: {exc}") from exc
-        candidates = [str(document) for document in documents if document is not None]
+        candidates = self._enrich_snapshot_citations(documents, metadatas, record_ids)
         relevant = _select_relevant_documents(text, candidates)
         return [_annotate_kev_membership(document) for document in relevant[:k]]
 

@@ -12,7 +12,7 @@ from typing import Any
 
 SCHEMA_VERSION = "leon-pentest-archive-v1"
 PARSER_VERSION = "archive-adapter-v1"
-_CITATION_RE = re.compile(r"\[archive-source:[^\]\r\n]+\]")
+_CITATION_RE = re.compile(r"\[(?:archive|snapshot)-source:[^\]\r\n]+\]")
 
 
 class ArchiveSourceError(ValueError):
@@ -141,7 +141,7 @@ def canonicalize_archive_record(
 
 
 def validate_source_citations(response: str, retrieved_documents: list[str]) -> dict[str, Any]:
-    """Check that cited archive records were present in this response's context.
+    """Check that cited archive or snapshot records were present in this response's context.
 
     This verifies citation identity and provenance resolution, not whether each
     natural-language claim is entailed by that source.
