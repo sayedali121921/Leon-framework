@@ -18,6 +18,7 @@ import subprocess
 import sys
 import time
 import binascii
+from bwrap_mounts import append_nikto_data_mount
 
 
 TABLE = "leon_framework_sandbox"
@@ -210,6 +211,8 @@ def bwrap_command(
         "--setenv", "HOME", "/workspace",
         "--setenv", "LANG", "C.UTF-8",
     ]
+    if tool == "nikto":
+        append_nikto_data_mount(command, Path("/var/lib/nikto"))
     if Path("/lib64").exists():
         command.extend(["--ro-bind", "/lib64", "/lib64"])
     if (

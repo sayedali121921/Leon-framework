@@ -20,6 +20,9 @@ install -d -o root -g root -m 0755 /usr/local/libexec
 install -o root -g root -m 0755 \
   "$script_dir/wsl_sandbox_runner.py" \
   /usr/local/libexec/leon-framework-sandbox-runner
+install -o root -g root -m 0644 \
+  "$script_dir/bwrap_mounts.py" \
+  /usr/local/libexec/bwrap_mounts.py
 python3 /usr/local/libexec/leon-framework-sandbox-runner --provision
 
 echo "Kali WSL sandbox provisioned. Its network allowlist is empty until configured by the framework."

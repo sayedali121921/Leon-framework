@@ -108,6 +108,9 @@ install -d -o root -g root -m 0755 /usr/local/libexec
 install -o root -g root -m 0755 \
   "$script_dir/wsl_sandbox_runner.py" \
   /usr/local/libexec/leon-framework-sandbox-runner
+install -o root -g root -m 0644 \
+  "$script_dir/bwrap_mounts.py" \
+  /usr/local/libexec/bwrap_mounts.py
 
 sudoers_temp="$(mktemp /etc/sudoers.d/leon-framework-sandbox.XXXXXX)"
 trap 'rm -f -- "$sudoers_temp"' EXIT
