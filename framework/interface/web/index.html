@@ -1,57 +1,137 @@
 <!doctype html>
 <html lang="en">
 <head>
-  <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-  <title>Project Leon Framework</title><link rel="stylesheet" href="/assets/style.css">
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light">
+  <title>Project Leon</title>
+  <link rel="stylesheet" href="/assets/style.css">
 </head>
 <body>
-  <section id="setup" class="setup hidden" aria-live="polite">
+  <section id="setup" class="setup hidden" aria-live="polite" aria-labelledby="setup-title">
     <div class="setup-card">
-      <div class="eyebrow">FIRST RUN · SYSTEM CHECK</div>
-      <h1>Preparing your workspace</h1>
-      <p class="muted">We check this computer before starting. Available components pass quietly; missing items explain what to do next.</p>
-      <div id="check-list" class="checks"><p>Checking system…</p></div>
-      <p id="setup-progress" class="muted"></p>
-      <div class="setup-actions">
-        <button id="recheck" class="quiet">Re-check system</button>
-        <button id="reduced" class="quiet hidden">Continue anyway, with reduced functionality</button>
-        <button id="continue" class="primary" disabled>Continue</button>
+      <div class="brand-lockup">
+        <span class="brand-mark" aria-hidden="true">L</span>
+        <span class="brand-name">Project Leon</span>
       </div>
-      <details><summary>Advanced details</summary><pre id="setup-details"></pre></details>
+      <p class="eyebrow">FIRST-TIME SETUP</p>
+      <h1 id="setup-title">Let’s prepare your workspace</h1>
+      <p class="intro">Leon checks that the local services it needs are ready. If something needs attention, you’ll see a clear next step.</p>
+      <div id="check-list" class="checks"><p class="empty-state">Checking this computer…</p></div>
+      <p id="setup-progress" class="muted" aria-live="polite"></p>
+      <div class="setup-actions">
+        <button id="recheck" class="button button-secondary" type="button">Check again</button>
+        <button id="reduced" class="button button-secondary hidden" type="button">Continue with reduced search</button>
+        <button id="continue" class="button button-primary" type="button" disabled>Continue</button>
+      </div>
+      <details class="advanced"><summary>Technical details</summary><pre id="setup-details"></pre></details>
     </div>
   </section>
 
   <div id="app" class="shell hidden">
     <header class="topbar">
-      <div><div class="eyebrow">LOCAL CONTROL CENTER</div><h1>Project Leon Framework</h1></div>
-      <div class="header-status"><span id="safe-pill" class="pill">Safe Mode on</span><span id="connection" class="connection">Connecting…</span><span id="tool-capability" class="muted" aria-live="polite">Checking live tools…</span><button id="safe-toggle" class="quiet">Change Safe Mode</button><button id="settings-recheck" class="quiet">Re-check system</button></div>
+      <a class="brand-lockup" href="#main" aria-label="Project Leon home">
+        <span class="brand-mark" aria-hidden="true">L</span>
+        <span class="brand-name">Project Leon</span>
+      </a>
+      <div class="topbar-tools">
+        <span id="connection" class="connection" role="status">Connecting…</span>
+        <span id="safe-pill" class="mode-pill" aria-live="polite">Safe Mode on</span>
+        <button id="safe-toggle" class="button button-secondary button-small" type="button" aria-pressed="true">Turn Safe Mode off</button>
+        <button id="settings-recheck" class="icon-button" type="button" aria-label="Check system status again" title="Check system status again">↻</button>
+      </div>
     </header>
-    <div id="degraded-banner" class="banner warning hidden">Search is using reduced hash embeddings. Retrieval quality may be lower. Re-check the system to restore Nomic embeddings.</div>
-    <main class="layout">
-      <aside class="sidebar"><div class="section-head"><h2>Session history</h2><button id="refresh-history" class="quiet">Refresh</button></div><div id="history" class="history"></div></aside>
-      <section class="work-area">
-        <div class="metrics">
-          <div class="metric"><span>Active agent</span><strong id="active-agent">Idle</strong></div>
-          <div class="metric"><span>RAM</span><strong id="ram">Unavailable</strong><div class="meter"><i id="ram-meter"></i></div></div>
-          <div class="metric"><span>GPU</span><strong id="gpu">Unavailable</strong><small id="gpu-memory">VRAM usage unavailable</small><div class="meter"><i id="gpu-meter"></i></div></div>
-          <div class="metric"><span>Running tasks</span><strong id="elapsed">0</strong></div>
+
+    <div id="degraded-banner" class="banner banner-warning hidden" role="status">Search is using reduced quality hash embeddings. Check system status to restore full search.</div>
+
+    <main id="main" class="layout">
+      <aside class="sidebar" aria-labelledby="history-title">
+        <div class="section-heading">
+          <div>
+            <h2 id="history-title">Recent tasks</h2>
+            <p class="section-hint">Pick a task to review its activity.</p>
+          </div>
+          <button id="refresh-history" class="text-button" type="button">Refresh</button>
         </div>
-        <section class="panel composer">
-          <h2>Start a task</h2>
-          <label for="target">Target or scope <span class="required">Required</span></label>
-          <input id="target" maxlength="2048" placeholder="Example: lab.local or 192.0.2.10">
-          <label for="preset">Preset</label>
-          <select id="preset"><option value="">General task</option><option value="web">Web</option><option value="crypto">Crypto</option><option value="pwn">Pwn</option><option value="forensics">Forensics</option></select>
-          <label for="task">Task description</label>
-          <textarea id="task" rows="3" placeholder="Describe what you want analyzed"></textarea>
-          <div class="form-actions"><span id="form-error" class="error"></span><button id="submit" class="primary">Submit task</button></div>
+        <div id="history" class="history" aria-live="polite">
+          <p class="empty-state">Your recent tasks will appear here.</p>
+        </div>
+      </aside>
+
+      <section class="work-area" aria-label="Task workspace">
+        <section class="overview" aria-label="System overview">
+          <div class="overview-item"><span class="overview-label">Working agent</span><strong id="active-agent">Ready</strong></div>
+          <div class="overview-item"><span class="overview-label">Memory</span><strong id="ram">Checking…</strong><div class="meter"><i id="ram-meter"></i></div></div>
+          <div class="overview-item"><span class="overview-label">Graphics memory</span><strong id="gpu">Checking…</strong><small id="gpu-memory">Usage unavailable</small><div class="meter"><i id="gpu-meter"></i></div></div>
+          <div class="overview-item"><span class="overview-label">Tasks in progress</span><strong id="elapsed">0</strong></div>
         </section>
-        <section class="panel live-panel"><div class="section-head"><h2>Live activity</h2><span id="stream-state" class="muted">Connecting…</span></div><div id="current-activity" class="current-activity" aria-live="polite">Select or submit a task to view progress.</div><div id="logs" class="logs" aria-live="polite"></div></section>
+
+        <section class="panel composer" aria-labelledby="composer-title">
+          <div class="panel-heading">
+            <p class="eyebrow">WORKSPACE</p>
+            <h1 id="composer-title">What would you like to examine?</h1>
+            <p class="intro">Describe a security task or ask Leon to review evidence you provide.</p>
+          </div>
+          <div class="form-row">
+            <div class="field field-target">
+              <label for="target">Target or scope <span class="required">Required</span></label>
+              <input id="target" maxlength="2048" autocomplete="off" aria-describedby="target-help" placeholder="Enter a host or network allowed by your scope">
+              <p id="target-help" class="field-help">Live checks are limited to the scope configured by the operator.</p>
+            </div>
+            <div class="field field-preset">
+              <label for="preset">Task type</label>
+              <select id="preset">
+                <option value="">General analysis</option>
+                <option value="web">Web application</option>
+                <option value="crypto">Cryptography challenge</option>
+                <option value="pwn">Binary challenge</option>
+                <option value="forensics">Digital forensics</option>
+              </select>
+              <p class="field-help">Choose a type to add a helpful starting prompt.</p>
+            </div>
+          </div>
+          <div class="field">
+            <label for="task">Describe the task <span class="required">Required</span></label>
+            <textarea id="task" rows="4" placeholder="For example: review the supplied scan and explain the services found"></textarea>
+            <p class="field-help">Be specific about what you want reviewed and what a useful answer should include.</p>
+          </div>
+          <div class="safety-note" id="safety-note">
+            <span class="safety-icon" aria-hidden="true">✓</span>
+            <p id="safety-help">Safe Mode is on. Leon can analyze supplied evidence, but it won’t run live tools.</p>
+          </div>
+          <div class="form-actions">
+            <span id="form-error" class="error" role="alert"></span>
+            <button id="submit" class="button button-primary" type="button">Start analysis <span aria-hidden="true">→</span></button>
+          </div>
+          <p id="tool-capability" class="capability-note" aria-live="polite">Checking live tool availability…</p>
+        </section>
+
+        <section class="panel activity-panel" aria-labelledby="activity-title">
+          <div class="section-heading">
+            <div>
+              <p class="eyebrow">TASK PROGRESS</p>
+              <h2 id="activity-title">Activity</h2>
+            </div>
+            <span id="stream-state" class="stream-state" role="status">Connecting…</span>
+          </div>
+          <p id="current-activity" class="current-activity" aria-live="polite">Choose a recent task or start a new analysis to see its progress.</p>
+          <div id="logs" class="logs" aria-live="polite"></div>
+        </section>
       </section>
     </main>
   </div>
+
   <div id="approval" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="approval-title">
-    <section class="modal"><div class="eyebrow">ACTION NEEDS REVIEW</div><h2 id="approval-title">Approval required</h2><p id="approval-text"></p><div id="approval-risk" class="risk"></div><div class="form-actions"><button id="reject" class="quiet">Reject</button><button id="approve" class="primary">Approve</button></div></section>
+    <section class="modal">
+      <p class="eyebrow">REVIEW REQUIRED</p>
+      <h2 id="approval-title">Approve this action?</h2>
+      <p id="approval-text" class="intro"></p>
+      <div id="approval-risk" class="risk"></div>
+      <div class="form-actions">
+        <button id="reject" class="button button-secondary" type="button">Reject</button>
+        <button id="approve" class="button button-primary" type="button">Approve action</button>
+      </div>
+    </section>
   </div>
   <script src="/assets/app.js"></script>
 </body>

@@ -63,6 +63,7 @@ class UILauncherTests(unittest.TestCase):
             self.assertEqual(main(), 0)
         args, kwargs = fake_webview.create_window.call_args
         self.assertEqual(args[1], "http://127.0.0.1:8000/")
+        self.assertEqual(kwargs["min_size"], (360, 480))
         self.assertIsInstance(kwargs["js_api"], SetupBridge)
         fake_webview.start.assert_called_once_with()
 

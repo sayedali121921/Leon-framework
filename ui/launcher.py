@@ -340,7 +340,7 @@ def main() -> Any:
         except (OSError, RuntimeError):
             # The setup screen receives the plain-language runtime error and can retry.
             pass
-    window = webview.create_window("Project Leon Framework", connection.base_url + "/", width=1100, height=750, min_size=(760, 520), js_api=bridge)
+    window = webview.create_window("Project Leon Framework", connection.base_url + "/", width=1100, height=750, min_size=(360, 480), js_api=bridge)
     bridge.attach_window(window)
     if server is not None:
         window.events.closed += lambda: (setattr(server, "should_exit", True), bridge.stop_runtime())
