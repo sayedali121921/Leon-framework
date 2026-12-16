@@ -2,13 +2,7 @@
 
 Status reviewed against the authorized CTF/lab and local multi-agent goal. **Present** means code exists; **partial** means a related control exists but the checklist behavior is not complete; **operational** means it requires deployment measurements; **missing** means the project vision still needs implementation.
 
-The local profile pins the existing Qwen3 and WhiteRabbitNeo GGUF files by relative filename and SHA256; an explicit configured `models_dir` wins over `CYBER_AGENT_MODELS_DIR`, with platformdirs user data as the fallback. Runtime calls use llama-server through llama-swap. See [PROJECT_HANDOFF.md](PROJECT_HANDOFF.md) for the latest real local integration results and remaining follow-up.
-
-### Latest local integration pass (2026-12-16)
-
-- A real post-tool `ctf_analyst` task reproduced the previous Vulkan out-of-device-memory failure while the installed llama-swap config contained an extra nonexclusive group. Runtime startup now regenerates the local config from the pinned model roster and persisted backend selection before launch. After correction, real post-tool model calls completed and the API reported only the specialist model loaded. The current task still requires review because the model omitted retrieved-source citations.
-- Actual Nmap, Gobuster, and Nikto task calls completed against the already authorized isolated lab. No flag value was observed. The dedicated `tests/test_wsl_sandbox.py` test was not run; on this Windows host the authorized live-tool task path used the registered WSL sandbox runner.
-- Legacy CVE and ATT&CK vector records now receive stable snapshot citations at retrieval time. Citation membership validates, but real model responses can still omit citations; membership validation does not assess whether a source supports a claim.
+The local profile pins the existing Qwen3 and WhiteRabbitNeo GGUF files by relative filename and SHA256; an explicit configured `models_dir` wins over `CYBER_AGENT_MODELS_DIR`, with platformdirs user data as the fallback. Runtime calls use llama-server through llama-swap. The packaged binaries and model-group behavior still require an end-to-end test on supported hardware.
 
 ## Model and inference
 
@@ -17,7 +11,7 @@ The local profile pins the existing Qwen3 and WhiteRabbitNeo GGUF files by relat
 | Router answers within 2–3 seconds | Operational | Router latency is recorded in `data/eval_logs.db`; no hardware-specific SLO is asserted or benchmarked. |
 | Full GPU offload, no CPU fallback | Partially working | Generated llama-server commands request `-ngl 99`; actual VRAM placement is not verified in this environment. |
 | Per-model context matched to role | Present, operationally unmeasured | Per-alias `model_contexts` sets orchestrator/fast/general/cleaner to 4k and reasoner/coder to 8k. Tune against available memory. |
-| llama-swap model groups evict under load | Implemented; one real task path verified | Startup now refreshes stale generated configuration. A real `ctf_analyst` post-tool request completed after correction, with one model reported loaded. Broader model-alias swap stress testing remains unmeasured. |
+| llama-swap core/heavy groups evict under load | Implemented, unverified | Config generation and pinned binary setup exist; runtime eviction still needs a hardware test. |
 | Cold-swap time per heavy model | Operational | Needs target-host measurements; no resident model management or latency benchmark exists here. |
 
 ## State and memory
