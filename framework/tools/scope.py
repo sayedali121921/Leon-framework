@@ -10,7 +10,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
 
-from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator, model_validator
 
 
 class TargetScopeError(ValueError):
@@ -21,16 +21,30 @@ class TargetScope(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
     allowed_cidrs: list[str] = Field(default_factory=list)
+    allow_broad_ipv4_cidrs: bool = False
 
     @field_validator("allowed_cidrs")
     @classmethod
     def cidrs_are_valid(cls, values: list[str]) -> list[str]:
         for value in values:
             try:
-                ipaddress.ip_network(value, strict=True)
+                network = ipaddress.ip_network(value, strict=True)
             except ValueError as exc:
                 raise ValueError(f"invalid target-scope CIDR {value!r}: {exc}") from exc
+            if network.prefixlen == 0:
+                raise ValueError("unrestricted /0 target ranges are forbidden")
+            if network.network_address.is_unspecified or network.is_multicast:
+                raise ValueError("unspecified and multicast target ranges are forbidden")
         return values
+
+    @model_validator(mode="after")
+    def ipv4_ranges_are_bounded(self) -> "TargetScope":
+        if not self.allow_broad_ipv4_cidrs:
+            for value in self.allowed_cidrs:
+                network = ipaddress.ip_network(value, strict=True)
+                if network.version == 4 and network.prefixlen < 16:
+                    raise ValueError("IPv4 target ranges broader than /16 require allow_broad_ipv4_cidrs")
+        return self
 
     def validate_tool_arguments(self, tool: Any, arguments: list[str]) -> None:
         """Check every target-bearing template value before execution."""
