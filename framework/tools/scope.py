@@ -121,7 +121,15 @@ DEFAULT_TARGET_SCOPE_PATH = Path(__file__).with_name("target_scope.yaml")
 
 def load_target_scope(path: str | Path | None = None) -> TargetScope:
     """Load the configured CIDR allowlist; an empty list deliberately fails closed."""
-    selected_path = Path(path or os.environ.get("CYBER_AGENT_TARGET_SCOPE_FILE", DEFAULT_TARGET_SCOPE_PATH))
+    if path is not None:
+        selected_path = Path(path)
+    else:
+        candidates = []
+        env_path = os.environ.get("CYBER_AGENT_SCOPE_FILE")
+        if env_path:
+            candidates.append(Path(env_path))
+        candidates.extend([Path.cwd() / "scope.local.yaml", DEFAULT_TARGET_SCOPE_PATH])
+        selected_path = next((candidate for candidate in candidates if candidate.exists()), candidates[-1])
     try:
         import yaml
     except ImportError as exc:

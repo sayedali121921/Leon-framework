@@ -7,6 +7,7 @@ __pycache__/
 *.log
 *_log.txt
 *_logs.txt
+scope.local.yaml
 *.gguf
 *.ggml
 *.safetensors
