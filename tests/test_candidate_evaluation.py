@@ -1,9 +1,29 @@
 import unittest
 
-from framework.knowledge.evaluate_candidates import evaluate_candidate_retrieval
+from framework.knowledge.evaluate_candidates import evaluate_candidate_retrieval, load_indexed_source_records
+from pathlib import Path
+import tempfile
 
 
 class CandidateEvaluationTests(unittest.TestCase):
+    def test_indexed_reference_loader_uses_only_records_present_in_index_inputs(self):
+        with tempfile.TemporaryDirectory() as directory:
+            vector = Path(directory) / "vector.jsonl"
+            structured = Path(directory) / "structured.jsonl"
+            vector.write_text(
+                '{"document":"[archive-source:HackTricks:src/a.md#chunk-a@' + "a" * 40 + ']",'
+                '"metadata":{"source_repository":"HackTricks","source_relative_path":"src/a.md",'
+                '"source_chunk_id":"chunk-a","source_document_id":"parent-a"}}\n',
+                encoding="utf-8",
+            )
+            structured.write_text('', encoding="utf-8")
+            rows = load_indexed_source_records(vector, structured)
+
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(rows[0]["repository"], "HackTricks")
+        self.assertEqual(rows[0]["record"]["chunk_id"], "chunk-a")
+        self.assertEqual(rows[0]["record"]["document_id"], "parent-a")
+
     def test_reports_available_source_recall_without_claiming_gold_precision(self) -> None:
         commit = "a" * 40
         questions = [

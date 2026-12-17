@@ -20,6 +20,32 @@ from framework.knowledge.curate_archive import DATA_DIR
 _CITATION = re.compile(r"\[archive-source:([^:]+):(.*?)#([^@]+)@([0-9a-f]{40})\]")
 
 
+def load_indexed_source_records(*paths: str | Path) -> list[dict[str, Any]]:
+    """Load reference metadata from the exact JSONL inputs used by the indexes."""
+    records: list[dict[str, Any]] = []
+    for path in paths:
+        for line_number, line in enumerate(Path(path).read_text(encoding="utf-8").splitlines(), start=1):
+            if not line.strip():
+                continue
+            item = json.loads(line)
+            metadata = item.get("metadata") or {}
+            repository = metadata.get("source_repository")
+            if not repository:
+                raise ValueError(f"{path}:{line_number} is missing indexed source_repository metadata")
+            records.append({
+                "repository": str(repository),
+                "record": {
+                    **metadata,
+                    "source_relative_path": metadata.get("source_relative_path"),
+                    "chunk_id": metadata.get("source_chunk_id"),
+                    "document_id": metadata.get("source_document_id"),
+                    "dataset_id": metadata.get("source_record_id"),
+                    "template_id": metadata.get("template_id"),
+                },
+            })
+    return records
+
+
 def _expectations(question: dict[str, Any]) -> list[dict[str, Any]]:
     value = question.get("expected_document_or_topic", [])
     return value if isinstance(value, list) else [value]
@@ -217,8 +243,9 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--config-dir", type=Path, default=Path(__file__).resolve().parents[1] / "config")
     parser.add_argument("--questions", type=Path, default=Path(__file__).with_name("archive_audit") / "retrieval_questions.jsonl")
-    parser.add_argument("--source-slice", type=Path, default=DATA_DIR / "selected_source_records.jsonl")
-    parser.add_argument("--output", type=Path, default=Path(__file__).with_name("data") / "candidate_retrieval_probe.json")
+    parser.add_argument("--indexed-vector", type=Path, default=DATA_DIR / "curated_vector_pilot.jsonl")
+    parser.add_argument("--indexed-structured", type=Path, default=DATA_DIR / "curated_structured_catalog.jsonl")
+    parser.add_argument("--output", type=Path, default=Path(__file__).with_name("data") / "candidate_retrieval_probe_corrected.json")
     args = parser.parse_args()
 
     config = load_config(args.config_dir)
@@ -229,7 +256,7 @@ def main() -> int:
         "pentest_catalog": StructuredJSONLRAG(catalog_config.path),
     })
     questions = [json.loads(line) for line in args.questions.read_text(encoding="utf-8").splitlines() if line.strip()]
-    source_records = [json.loads(line) for line in args.source_slice.read_text(encoding="utf-8").splitlines() if line.strip()]
+    source_records = load_indexed_source_records(args.indexed_vector, args.indexed_structured)
     lock = json.loads((Path(__file__).with_name("archive_audit") / "source_lock.json").read_text(encoding="utf-8"))
     commits = {item["name"]: item["source_commit"] for item in lock["repositories"]}
     report = evaluate_candidate_retrieval(questions, source_records, sources.query, source_commits=commits)
@@ -239,6 +266,12 @@ def main() -> int:
     structured_snapshot = sources.sources["pentest_catalog"].snapshot_info()
     structured_snapshot["path"] = "framework/knowledge/data/curated_structured_catalog.jsonl"
     report["structured_catalog"] = structured_snapshot
+    report["evaluation_reference_corpus"] = {
+        "vector_path": str(args.indexed_vector),
+        "vector_records": sum(1 for line in args.indexed_vector.read_text(encoding="utf-8").splitlines() if line.strip()),
+        "structured_path": str(args.indexed_structured),
+        "structured_records": sum(1 for line in args.indexed_structured.read_text(encoding="utf-8").splitlines() if line.strip()),
+    }
     args.output.parent.mkdir(parents=True, exist_ok=True)
     args.output.write_text(json.dumps(report, indent=2, sort_keys=True) + "\n", encoding="utf-8")
     print(json.dumps(report, indent=2, sort_keys=True))
