@@ -1,6 +1,7 @@
 import tempfile
 import sqlite3
 import unittest
+from contextlib import closing
 from pathlib import Path
 from unittest.mock import patch
 
@@ -41,7 +42,7 @@ class EventLoggerTests(unittest.TestCase):
     def test_startup_migrates_legacy_events_without_hash_columns(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             database = Path(directory) / "events.db"
-            with sqlite3.connect(database) as connection:
+            with closing(sqlite3.connect(database)) as connection, connection:
                 connection.execute("""
                     CREATE TABLE events (
                         id INTEGER PRIMARY KEY AUTOINCREMENT,
