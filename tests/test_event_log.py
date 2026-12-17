@@ -37,7 +37,10 @@ class EventLoggerTests(unittest.TestCase):
             with patch("framework.orchestrator.event_log.sqlite3.connect", side_effect=tracked_connect):
                 EventLogger(database)
 
-        self.assertFalse(any("SELECT id, timestamp, component" in sql for sql in statements))
+        self.assertFalse(any(
+            "SELECT id, timestamp, component" in sql or "SELECT 1 FROM events WHERE" in sql
+            for sql in statements
+        ))
 
     def test_startup_migrates_legacy_events_without_hash_columns(self) -> None:
         with tempfile.TemporaryDirectory() as directory:

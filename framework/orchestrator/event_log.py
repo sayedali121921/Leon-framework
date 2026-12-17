@@ -63,10 +63,10 @@ class EventLogger:
                 connection.execute("ALTER TABLE events ADD COLUMN previous_hash TEXT NOT NULL DEFAULT ''")
             if "event_hash" not in columns:
                 connection.execute("ALTER TABLE events ADD COLUMN event_hash TEXT NOT NULL DEFAULT ''")
-            has_legacy_hashes = connection.execute(
-                "SELECT 1 FROM events WHERE previous_hash = '' OR event_hash = '' LIMIT 1"
+            latest_hashes = connection.execute(
+                "SELECT previous_hash, event_hash FROM events ORDER BY id DESC LIMIT 1"
             ).fetchone()
-            if has_legacy_hashes:
+            if latest_hashes is not None and (not latest_hashes[0] or not latest_hashes[1]):
                 previous_hash = "0" * 64
                 rows = connection.execute(
                     "SELECT id, timestamp, component, status, detail_json, latency_ms, task_id, event_hash FROM events ORDER BY id"
