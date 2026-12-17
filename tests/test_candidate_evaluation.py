@@ -6,6 +6,33 @@ import tempfile
 
 
 class CandidateEvaluationTests(unittest.TestCase):
+    def test_corrected_recall_denominator_excludes_unindexed_references(self):
+        commit = "d" * 40
+        questions = [
+            {
+                "question_id": "present", "question": "known question",
+                "expected_source_repository": "HackTricks",
+                "expected_document_or_topic": {"source_relative_path": "src/a.md", "document_or_chunk_id": "chunk-a"},
+                "reference_validation": {"status": "all_expected_references_indexed"},
+            },
+            {
+                "question_id": "absent", "question": "unavailable question",
+                "expected_source_repository": [], "expected_document_or_topic": [],
+                "reference_validation": {"status": "no_expected_references_indexed"},
+            },
+        ]
+        rows = [{"repository": "HackTricks", "record": {"source_relative_path": "src/a.md", "chunk_id": "chunk-a"}}]
+        doc = f"[archive-source:HackTricks:src/a.md#chunk-a@{commit}] relevant"
+
+        report = evaluate_candidate_retrieval(
+            questions, rows, lambda _q, _k: [doc], source_commits={"HackTricks": commit},
+        )
+
+        self.assertEqual(report["questions"], 2)
+        self.assertEqual(report["evaluated_questions"], 1)
+        self.assertEqual(report["excluded_questions_no_indexed_reference"], 1)
+        self.assertEqual(report["recall_against_candidate_references"]["5"], 1.0)
+
     def test_indexed_reference_loader_uses_only_records_present_in_index_inputs(self):
         with tempfile.TemporaryDirectory() as directory:
             vector = Path(directory) / "vector.jsonl"

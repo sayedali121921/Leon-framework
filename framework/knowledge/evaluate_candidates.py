@@ -200,8 +200,11 @@ def evaluate_candidate_retrieval(
             )
 
     total = len(questions)
+    corrected_references = any("reference_validation" in question for question in questions)
+    reference_denominator = available if corrected_references else total
+    parent_denominator = parent_available if corrected_references else total
     return {
-        "status": "candidate_reference_probe_not_gold",
+        "status": "partially_reference_validated_candidate_probe" if corrected_references else "candidate_reference_probe_not_gold",
         "relevance_review": "not_completed; archive guide requires independent review before interpreting as retrieval quality",
         "parent_document_match_definition": (
             "same expected repository and path, with a citation ID equal to the explicit "
@@ -209,18 +212,25 @@ def evaluate_candidate_retrieval(
             "diagnostic document-level match, not chunk-level relevance or entailment"
         ),
         "questions": total,
+        "evaluated_questions": reference_denominator,
+        "excluded_questions_no_indexed_reference": total - reference_denominator,
         "expected_source_present_in_curated_slice": available,
         "expected_source_absent_from_curated_slice": total - available,
+        "expected_source_present_in_indexed_corpus": available,
+        "expected_source_absent_from_indexed_corpus": total - available,
         "expected_parent_document_present_in_curated_slice": parent_available,
         "expected_parent_document_absent_from_curated_slice": total - parent_available,
-        "recall_against_candidate_references": {str(k): hits[k] / total if total else 0.0 for k in ks},
+        "recall_against_candidate_references": {
+            str(k): hits[k] / reference_denominator if reference_denominator else 0.0 for k in ks
+        },
+        "recall_against_all_questions": {str(k): hits[k] / total if total else 0.0 for k in ks},
         "recall_on_available_candidate_sources": {
             str(k): hits[k] / available if available else 0.0 for k in ks
         },
         "mrr": statistics.mean(reciprocal_ranks) if reciprocal_ranks else 0.0,
         "parent_document_matches_at_k": {str(k): parent_hits[k] for k in ks},
         "recall_against_parent_documents": {
-            str(k): parent_hits[k] / total if total else 0.0 for k in ks
+            str(k): parent_hits[k] / parent_denominator if parent_denominator else 0.0 for k in ks
         },
         "recall_on_available_parent_documents": {
             str(k): parent_hits[k] / parent_available if parent_available else 0.0 for k in ks
@@ -242,7 +252,7 @@ def evaluate_candidate_retrieval(
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--config-dir", type=Path, default=Path(__file__).resolve().parents[1] / "config")
-    parser.add_argument("--questions", type=Path, default=Path(__file__).with_name("archive_audit") / "retrieval_questions.jsonl")
+    parser.add_argument("--questions", type=Path, default=Path(__file__).with_name("archive_audit") / "retrieval_questions_corrected.jsonl")
     parser.add_argument("--indexed-vector", type=Path, default=DATA_DIR / "curated_vector_pilot.jsonl")
     parser.add_argument("--indexed-structured", type=Path, default=DATA_DIR / "curated_structured_catalog.jsonl")
     parser.add_argument("--output", type=Path, default=Path(__file__).with_name("data") / "candidate_retrieval_probe_corrected.json")
