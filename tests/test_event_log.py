@@ -1,8 +1,11 @@
 import tempfile
+import sqlite3
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 from framework.orchestrator import EventLogger
+import framework.orchestrator.event_log as event_log_module
 
 
 class EventLoggerTests(unittest.TestCase):
@@ -16,6 +19,48 @@ class EventLoggerTests(unittest.TestCase):
             self.assertEqual(len(events), 1)
             self.assertEqual(events[0].detail["chosen"], "recon")
             self.assertEqual(events[0].status, "ok")
+
+    def test_startup_does_not_load_the_full_event_history_when_hashes_exist(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            database = Path(directory) / "events.db"
+            logger = EventLogger(database)
+            logger.log("orchestrator", "ok", {"event": "ready"})
+            statements = []
+            connect = event_log_module.sqlite3.connect
+
+            def tracked_connect(*args, **kwargs):
+                connection = connect(*args, **kwargs)
+                connection.set_trace_callback(statements.append)
+                return connection
+
+            with patch("framework.orchestrator.event_log.sqlite3.connect", side_effect=tracked_connect):
+                EventLogger(database)
+
+        self.assertFalse(any("SELECT id, timestamp, component" in sql for sql in statements))
+
+    def test_startup_migrates_legacy_events_without_hash_columns(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            database = Path(directory) / "events.db"
+            with sqlite3.connect(database) as connection:
+                connection.execute("""
+                    CREATE TABLE events (
+                        id INTEGER PRIMARY KEY AUTOINCREMENT,
+                        timestamp TEXT NOT NULL,
+                        component TEXT NOT NULL,
+                        status TEXT NOT NULL,
+                        detail_json TEXT NOT NULL,
+                        latency_ms INTEGER NOT NULL,
+                        task_id TEXT
+                    )
+                """)
+                connection.execute(
+                    "INSERT INTO events(timestamp, component, status, detail_json, latency_ms, task_id) "
+                    "VALUES ('2026-01-01T00:00:00+00:00', 'agent', 'ok', '{}', 0, NULL)"
+                )
+
+            logger = EventLogger(database)
+
+            self.assertTrue(logger.verify_event_hash_chain())
 
 
 if __name__ == "__main__":

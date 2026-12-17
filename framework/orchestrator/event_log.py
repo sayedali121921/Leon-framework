@@ -63,22 +63,26 @@ class EventLogger:
                 connection.execute("ALTER TABLE events ADD COLUMN previous_hash TEXT NOT NULL DEFAULT ''")
             if "event_hash" not in columns:
                 connection.execute("ALTER TABLE events ADD COLUMN event_hash TEXT NOT NULL DEFAULT ''")
-            previous_hash = "0" * 64
-            rows = connection.execute(
-                "SELECT id, timestamp, component, status, detail_json, latency_ms, task_id, event_hash FROM events ORDER BY id"
-            ).fetchall()
-            for row in rows:
-                event_data = {
-                    "timestamp": row[1], "component": row[2], "status": row[3],
-                    "detail": json.loads(row[4]), "latency_ms": row[5], "task_id": row[6],
-                }
-                digest = row[7] or self._digest(previous_hash, event_data)
-                if not row[7]:
-                    connection.execute(
-                        "UPDATE events SET previous_hash = ?, event_hash = ? WHERE id = ?",
-                        (previous_hash, digest, row[0]),
-                    )
-                previous_hash = digest
+            has_legacy_hashes = connection.execute(
+                "SELECT 1 FROM events WHERE previous_hash = '' OR event_hash = '' LIMIT 1"
+            ).fetchone()
+            if has_legacy_hashes:
+                previous_hash = "0" * 64
+                rows = connection.execute(
+                    "SELECT id, timestamp, component, status, detail_json, latency_ms, task_id, event_hash FROM events ORDER BY id"
+                ).fetchall()
+                for row in rows:
+                    event_data = {
+                        "timestamp": row[1], "component": row[2], "status": row[3],
+                        "detail": json.loads(row[4]), "latency_ms": row[5], "task_id": row[6],
+                    }
+                    digest = row[7] or self._digest(previous_hash, event_data)
+                    if not row[7]:
+                        connection.execute(
+                            "UPDATE events SET previous_hash = ?, event_hash = ? WHERE id = ?",
+                            (previous_hash, digest, row[0]),
+                        )
+                    previous_hash = digest
             connection.execute("CREATE TRIGGER IF NOT EXISTS events_no_update BEFORE UPDATE ON events BEGIN SELECT RAISE(ABORT, 'events are append-only'); END")
             connection.execute("CREATE TRIGGER IF NOT EXISTS events_no_delete BEFORE DELETE ON events BEGIN SELECT RAISE(ABORT, 'events are append-only'); END")
 
