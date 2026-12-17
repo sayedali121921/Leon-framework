@@ -1,6 +1,6 @@
 {
   "citation_commit_correctness": 1.0,
-  "citation_count": 2182,
+  "citation_count": 2181,
   "domains": {
     "01 Reconnaissance and information gathering": {
       "available@10": 0,
@@ -168,6 +168,13 @@
       "parent_hit@5": 0
     }
   },
+  "embedding_runtime_settings": {
+    "embedding": "nomic-embed-text-v1.5-gguf",
+    "model_path": "C:\\Users\\user\\models\\nomic-embed-text-v1.5.Q4_K_M.gguf",
+    "n_batch": 2048,
+    "n_ctx": 2048,
+    "n_ubatch": 2048
+  },
   "evaluated_questions": 23,
   "evaluation_reference_corpus": {
     "excluded_expected_references": 92,
@@ -191,8 +198,8 @@
     "report": "framework/knowledge/data/known_good_subset_isolation_20261217.json"
   },
   "latency_ms": {
-    "mean": 103.55450636358331,
-    "p50": 105.60175000046002
+    "mean": 104.52376181811732,
+    "p50": 106.93809999975201
   },
   "mrr": 0.07641388023740965,
   "parent_document_match_definition": "same expected repository and path, with a citation ID equal to the explicit parent_document_id resolved from the pinned archive and present in the selected slice; diagnostic document-level match, not chunk-level relevance or entailment",
@@ -272,16 +279,15 @@
   "status": "partially_reference_validated_candidate_probe",
   "structured_catalog": {
     "backend": "jsonl_fts5",
-    "path": "C:\\Users\\user\\Desktop\\Project Leon Framework\\framework\\knowledge\\data\\curated_structured_catalog.jsonl",
+    "path": "framework/knowledge/data/curated_structured_catalog.jsonl",
     "record_count": 31446,
     "version": "baf2b118b48a57b545086f5cd739960cc15e2c34f8ef71aa05052dace5bccc13"
   },
   "vector_snapshot": {
     "backend": "chroma",
-    "collection": "rag-eval-corrected_8ffcd197048a",
-    "path": "C:\\Users\\user\\AppData\\Local\\Temp\\LeonRAGDiag_20261217_nbatch2048_run2",
+    "collection": "pentest_docs_corrected_20261217_8ffcd197_nomic",
     "record_count": 3695,
-    "refreshed_at": "2026-12-17T14:42:43.801880+00:00",
-    "version": "diag-20261217-nbatch2048"
+    "refreshed_at": "2026-12-17T14:57:17.012442+00:00",
+    "version": "archive-pilot-20261217-nbatch2048-8ffcd197"
   }
 }

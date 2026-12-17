@@ -1,0 +1,42 @@
+{
+  "activation_verified": true,
+  "active_snapshot": {
+    "collection": "pentest_docs_corrected_20261217_8ffcd197_nomic",
+    "embedding": "nomic-embed-text-v1.5-gguf",
+    "embedding_model": "C:\\Users\\user\\models\\nomic-embed-text-v1.5.Q4_K_M.gguf",
+    "n_batch": 2048,
+    "n_ctx": 2048,
+    "n_ubatch": 2048,
+    "record_count": 3695,
+    "reembedded_long_vector_count": 2348,
+    "refreshed_at": "2026-12-17T14:57:17.012442+00:00",
+    "reused_untruncated_vector_count": 1347,
+    "source_file": "framework\\knowledge\\data\\curated_vector_pilot.jsonl",
+    "version": "archive-pilot-20261217-nbatch2048-8ffcd197"
+  },
+  "old_snapshot": {
+    "collection": "pentest_docs_849bc6ab7311",
+    "embedding": "nomic-embed-text-v1.5-gguf",
+    "embedding_model": "C:\\Users\\user\\models\\nomic-embed-text-v1.5.Q4_K_M.gguf",
+    "record_count": 3695,
+    "refreshed_at": "2026-12-02T15:18:49.340786+00:00",
+    "source_file": "framework\\knowledge\\data\\curated_vector_pilot.jsonl",
+    "version": "archive-pilot-20261202-4de727a3409a019f"
+  },
+  "retained_history_versions": [
+    "archive-pilot-20261202-4de727a3409a019f",
+    "archive-pilot-20261217-nbatch2048-8ffcd197"
+  ],
+  "verification": {
+    "direct_chroma_query_returned": 5,
+    "embedding_model": "C:\\Users\\user\\models\\nomic-embed-text-v1.5.Q4_K_M.gguf",
+    "expected_source_record_count": 3695,
+    "n_batch": 2048,
+    "n_ctx": 2048,
+    "n_ubatch": 2048,
+    "record_count": 3695,
+    "reembedded_long_vectors": 2348,
+    "reused_untruncated_vectors": 1347,
+    "source_and_active_id_sets_equal": true
+  }
+}
