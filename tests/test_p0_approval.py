@@ -2,6 +2,7 @@
 
 import sys
 import time
+import json
 from unittest.mock import Mock, patch
 
 import pytest
@@ -36,11 +37,17 @@ def test_agent_propagates_rejection_without_retry(model_requested):
     assert len(model.calls) == int(model_requested)
 
 
-@pytest.mark.parametrize("mode", ["direct", "pipeline", "parallel"])
+@pytest.mark.parametrize("mode", ["direct", "pipeline", "parallel", "adaptive"])
 def test_api_rejects_real_agent_checkpoint_without_fallback_or_execution(tmp_path, mode):
     logger = EventLogger(tmp_path / "events.db")
     store = TaskStore(tmp_path / "tasks.db")
-    orchestrator = Orchestrator(logger=logger, fallback_chains={"recon": ["general"]})
+    planner_model = StaticBackend(json.dumps({
+        "complete": True,
+        "tasks": [{"agent": "recon", "task": "Use the configured tool to inspect the authorized fixture."}],
+    })) if mode == "adaptive" else None
+    orchestrator = Orchestrator(
+        logger=logger, fallback_chains={"recon": ["general"]}, router_model=planner_model,
+    )
     model = StaticBackend({"content": "", "tool_calls": [{
         "function": {"name": "fixture_tool", "arguments": {"target": "127.0.0.1"}},
     }]})
@@ -70,7 +77,8 @@ def test_api_rejects_real_agent_checkpoint_without_fallback_or_execution(tmp_pat
                                       approval_gate=app.state.approval_gate)
     recon.tool_dispatcher = LiveToolDispatcher(executor, {tool.name: tool})
     selection = {"direct": {"agent": "recon"}, "pipeline": {"pipeline": "review"},
-                 "parallel": {"agents": ["recon", "report_writer"]}}[mode]
+                 "parallel": {"agents": ["recon", "report_writer"]},
+                 "adaptive": {"planning_mode": "adaptive"}}[mode]
     headers = {"X-Token": "fixture"}
     with TestClient(app) as client:
         submitted = client.post("/task", headers=headers, json={

@@ -3,11 +3,13 @@
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
+from copy import deepcopy
 import uuid
 from typing import Any
 
 
 MAX_INVESTIGATION_STEPS = 24
+MAX_PLAN_HORIZON = 3
 
 
 def create_investigation_plan(
@@ -105,6 +107,99 @@ def validate_investigation_plan(
         position = positions[step_id]
         if any(positions[dependency] >= position for dependency in dependencies):
             raise ValueError("investigation plan dependencies must point to earlier steps")
+
+
+def _validated_horizon(horizon: Mapping[str, Any], available_agents: Sequence[str] | set[str]) -> list[dict[str, str]]:
+    if type(horizon.get("complete")) is not bool:
+        raise ValueError("plan horizon complete must be a boolean")
+    tasks = horizon.get("tasks")
+    if not isinstance(tasks, list) or not 1 <= len(tasks) <= MAX_PLAN_HORIZON:
+        raise ValueError("plan horizon must contain between 1 and at most 3 tasks")
+    known_agents = set(available_agents)
+    validated = []
+    for item in tasks:
+        if not isinstance(item, Mapping) or set(item) != {"agent", "task"}:
+            raise ValueError("plan horizon task must contain only agent and task")
+        agent = item["agent"]
+        task = item["task"]
+        if not isinstance(agent, str) or agent not in known_agents:
+            raise ValueError(f"plan horizon references unknown agent {agent!r}")
+        if not isinstance(task, str) or not task.strip() or len(task) > 2_000:
+            raise ValueError("plan horizon task must contain 1 to 2000 characters")
+        validated.append({"agent": agent, "task": task.strip()})
+    return validated
+
+
+def _next_step_number(plan: Mapping[str, Any]) -> int:
+    numbers = []
+    for step in [*plan.get("steps", []), *plan.get("superseded_steps", [])]:
+        if not isinstance(step, Mapping):
+            continue
+        step_id = step.get("id")
+        if isinstance(step_id, str) and step_id.startswith("step_"):
+            try:
+                numbers.append(int(step_id[5:]))
+            except ValueError:
+                continue
+    return max(numbers, default=0) + 1
+
+
+def append_plan_horizon(
+    plan: Mapping[str, Any], horizon: Mapping[str, Any], available_agents: Sequence[str] | set[str],
+) -> dict[str, Any]:
+    """Append one validated, bounded planning horizon without mutating saved state."""
+    updated = deepcopy(dict(plan))
+    tasks = _validated_horizon(horizon, available_agents)
+    existing = updated.get("steps")
+    if not isinstance(existing, list):
+        raise ValueError("investigation plan steps must be a list")
+    start = _next_step_number(updated)
+    previous = existing[-1]["id"] if existing else None
+    new_steps = []
+    for index, item in enumerate(tasks):
+        step_id = f"step_{start + index}"
+        dependencies = [previous] if previous else []
+        new_steps.append({
+            "id": step_id,
+            "agent": item["agent"],
+            "task": item["task"],
+            "depends_on": dependencies,
+            "acceptance_criteria": ["agent_result_status_is_ok"],
+            "status": "planned",
+        })
+        previous = step_id
+    updated["steps"] = [*existing, *new_steps]
+    if len(updated["steps"]) > MAX_INVESTIGATION_STEPS:
+        raise ValueError("investigation plan step count is outside the configured limit")
+    updated["complete"] = horizon["complete"]
+    updated["version"] = int(updated.get("version", 0)) + 1
+    validate_investigation_plan(updated, available_agents=available_agents)
+    return updated
+
+
+def replace_plan_branch(
+    plan: Mapping[str, Any], failed_step_id: str, horizon: Mapping[str, Any],
+    available_agents: Sequence[str] | set[str],
+) -> dict[str, Any]:
+    """Replace a failed step and its unexecuted descendants, preserving completed work."""
+    updated = deepcopy(dict(plan))
+    steps = updated.get("steps")
+    if not isinstance(steps, list):
+        raise ValueError("investigation plan steps must be a list")
+    failed_index = next((index for index, step in enumerate(steps) if step.get("id") == failed_step_id), None)
+    if failed_index is None:
+        raise ValueError(f"failed plan step does not exist: {failed_step_id}")
+    if any(step.get("status") == "completed" for step in steps[failed_index:]):
+        raise ValueError("cannot replace a branch containing completed steps")
+    preserved = steps[:failed_index]
+    if any(step.get("status") != "completed" for step in preserved):
+        raise ValueError("plan patch must preserve a completed prefix")
+    history = updated.get("superseded_steps", [])
+    if not isinstance(history, list):
+        raise ValueError("superseded plan steps must be a list")
+    updated["steps"] = preserved
+    updated["superseded_steps"] = [*history, *deepcopy(steps[failed_index:])]
+    return append_plan_horizon(updated, horizon, available_agents)
 
 
 def finalize_investigation_report(

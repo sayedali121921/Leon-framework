@@ -1,3 +1,4 @@
+import json
 import tempfile
 import threading
 import time
@@ -31,6 +32,49 @@ class _VerificationStatusHandler(BaseHTTPRequestHandler):
 
 
 class ApiRecoveryTests(unittest.TestCase):
+    def test_adaptive_planning_is_opt_in_validated_and_persisted_through_completion(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            logger = EventLogger(root / "events.db")
+            store = TaskStore(root / "tasks.db")
+            plan = {"complete": True, "tasks": [{"agent": "general", "task": "Review the supplied task."}]}
+            orchestrator = Orchestrator(logger=logger, router_model=StaticBackend(json.dumps(plan)))
+            orchestrator.register_agent(create_role_agent(
+                "general", StaticBackend("Reviewed the supplied evidence."), logger=logger,
+            ))
+            app = create_app(
+                orchestrator, store, expected_token="fixture",
+                verification_scope=TargetScope(),
+            )
+
+            with TestClient(app) as client:
+                rejected = client.post("/task", headers={"X-Token": "fixture"}, json={
+                    "task": "Assess fixture evidence", "target": "local fixture",
+                    "planning_mode": "adaptive", "agent": "general",
+                })
+                self.assertEqual(rejected.status_code, 422)
+
+                response = client.post("/task", headers={"X-Token": "fixture"}, json={
+                    "task": "Assess fixture evidence", "target": "local fixture",
+                    "planning_mode": "adaptive",
+                })
+                self.assertEqual(response.status_code, 202)
+                task_id = response.json()["task_id"]
+                deadline = time.monotonic() + 5
+                while time.monotonic() < deadline:
+                    record = store.get_task(task_id)
+                    if record["status"] in {"completed", "error"}:
+                        break
+                    time.sleep(0.01)
+
+            self.assertEqual(record["status"], "completed", record)
+            self.assertEqual(record["result"]["investigation_report"]["route_kind"], "adaptive")
+            events = orchestrator.state.list_recent_task_state_events(task_id)
+            created = next(event for event in events if event["kind"] == "investigation_plan_created")
+            updates = [event for event in events if event["kind"] == "investigation_plan_updated"]
+            self.assertEqual(created["detail"]["steps"][0]["agent"], "general")
+            self.assertTrue(any(event["detail"]["steps"][0]["status"] == "completed" for event in updates))
+
     def test_startup_resumes_persisted_queued_task(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

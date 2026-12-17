@@ -194,6 +194,7 @@ def create_app(
         target: str = Field(min_length=1, max_length=2048)
         preset: str | None = None
         safe_mode: bool = True
+        planning_mode: Literal["reactive", "adaptive"] = "reactive"
         agent: str | None = None
         pipeline: str | None = None
         agents: list[str] | None = Field(default=None, min_length=1, max_length=24)
@@ -356,6 +357,11 @@ def create_app(
     def default_runner(request: dict[str, Any], task_id: str, checkpoint: Callable[..., None]) -> dict[str, Any]:
         prompt = f"Target/scope: {request['target']}\nPreset: {request.get('preset') or 'general'}\n\nTask: {request['task']}"
         disable_tools = request.get("safe_mode", True)
+        if request.get("planning_mode") == "adaptive":
+            plan = request.get("_investigation_plan")
+            if not isinstance(plan, dict):
+                raise ValueError("adaptive task is missing its validated investigation plan")
+            return orchestrator.dispatch_planned_task(prompt, plan, task_id, disable_tools)
         if request.get("pipeline"):
             steps = orchestrator.run_pipeline(
                 prompt, configured_pipelines[request["pipeline"]], task_id, disable_tools,
@@ -408,16 +414,27 @@ def create_app(
         publish(task_id, "task_started", {"target": request.target}, "Task started.")
         request_data = request.model_dump()
         if (
-            request_data.get("preset") == "web"
+            request_data.get("planning_mode") != "adaptive"
+            and request_data.get("preset") == "web"
             and not any(request_data.get(key) for key in ("agent", "pipeline", "agents"))
             and "scan_triage_report" in configured_pipelines
         ):
             request_data["pipeline"] = "scan_triage_report"
-        plan = create_investigation_plan(
-            request_data, configured_pipelines,
-            current_task_target_scope(active_verification_scope).allowed_cidrs,
-            available_agents=set(orchestrator.agents),
-        )
+        authorized_cidrs = current_task_target_scope(active_verification_scope).allowed_cidrs
+        if request_data.get("planning_mode") == "adaptive":
+            plan = orchestrator.create_adaptive_plan(
+                request_data["task"], request_data["target"], request_data.get("preset"),
+                authorized_cidrs, task_id,
+            )
+            request_data["_investigation_plan"] = plan
+        else:
+            plan_agents = set(orchestrator.agents)
+            if task_runner is not None:
+                plan_agents.update(agent for stages in configured_pipelines.values() for agent in stages)
+            plan = create_investigation_plan(
+                request_data, configured_pipelines, authorized_cidrs,
+                available_agents=plan_agents,
+            )
         if orchestrator.state:
             orchestrator.state.append_task_state_event(task_id, "investigation_plan_created", plan)
 
@@ -433,6 +450,9 @@ def create_app(
 
         try:
             result = runner(request_data, task_id, approval_gate.checkpoint)
+            adaptive_plan = result.pop("_investigation_plan", None)
+            if isinstance(adaptive_plan, dict):
+                plan = adaptive_plan
             verification_results = []
             for check in request.verifications:
                 try:
@@ -663,6 +683,10 @@ def create_app(
                 raise HTTPException(status_code=403, detail=str(exc)) from None
         if sum(bool(value) for value in (request.agent, request.pipeline, request.agents)) > 1:
             raise HTTPException(status_code=422, detail="agent, pipeline, and parallel agents are mutually exclusive")
+        if request.planning_mode == "adaptive" and any((request.agent, request.pipeline, request.agents)):
+            raise HTTPException(status_code=422, detail="adaptive planning cannot be combined with a fixed agent or pipeline")
+        if request.planning_mode == "adaptive" and not orchestrator.agents:
+            raise HTTPException(status_code=503, detail="adaptive planning requires registered agents")
         if request.tools is not None and not (request.agent or request.pipeline):
             raise HTTPException(status_code=422, detail="tool selection requires a selected agent or pipeline")
         if request.pipeline and request.pipeline not in configured_pipelines:
