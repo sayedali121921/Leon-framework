@@ -416,6 +416,7 @@ def create_app(
         plan = create_investigation_plan(
             request_data, configured_pipelines,
             current_task_target_scope(active_verification_scope).allowed_cidrs,
+            available_agents=set(orchestrator.agents),
         )
         if orchestrator.state:
             orchestrator.state.append_task_state_event(task_id, "investigation_plan_created", plan)

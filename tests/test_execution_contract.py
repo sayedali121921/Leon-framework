@@ -495,9 +495,34 @@ class TaskScopedExecutionTests(unittest.TestCase):
         self.assertEqual([step["depends_on"] for step in sequential["steps"]], [[], ["step_1"], ["step_2"]])
         invalid = {**plan, "steps": [
             {"id": "step_1", "agent": "recon", "depends_on": ["step_2"]},
+            {"id": "step_2", "agent": "vuln_triage", "depends_on": ["step_1"]},
         ]}
         with self.assertRaisesRegex(ValueError, "earlier steps"):
             validate_investigation_plan(invalid)
+
+    def test_investigation_plan_rejects_missing_duplicate_and_unknown_agents(self):
+        base = create_investigation_plan({
+            "task": "Review fixture evidence", "target": "fixture evidence",
+            "agents": ["recon", "vuln_triage"], "verifications": [], "tools": None,
+        }, {}, [])
+        missing_dependency = {**base, "steps": [
+            {"id": "step_1", "agent": "recon", "depends_on": ["missing"]},
+        ]}
+        with self.assertRaisesRegex(ValueError, "unknown step dependencies"):
+            validate_investigation_plan(missing_dependency)
+
+        duplicate_dependency = {**base, "steps": [
+            {"id": "step_1", "agent": "recon", "depends_on": []},
+            {"id": "step_2", "agent": "vuln_triage", "depends_on": ["step_1", "step_1"]},
+        ]}
+        with self.assertRaisesRegex(ValueError, "duplicate dependencies"):
+            validate_investigation_plan(duplicate_dependency)
+
+        with self.assertRaisesRegex(ValueError, "unknown agent"):
+            create_investigation_plan({
+                "task": "Review fixture evidence", "target": "fixture evidence",
+                "agent": "made_up_agent", "verifications": [],
+            }, {}, [], available_agents={"recon"})
 
     def test_report_separates_assertions_from_unpassed_verification(self):
         plan = create_investigation_plan({

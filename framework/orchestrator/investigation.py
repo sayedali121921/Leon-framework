@@ -14,6 +14,7 @@ def create_investigation_plan(
     request: Mapping[str, Any],
     pipelines: Mapping[str, Sequence[str]],
     authorized_cidrs: Sequence[str],
+    available_agents: Sequence[str] | set[str] | None = None,
 ) -> dict[str, Any]:
     """Build and validate an auditable plan from the operator's chosen route."""
     if request.get("pipeline"):
@@ -62,26 +63,48 @@ def create_investigation_plan(
         "steps": steps,
         "status": "planned",
     }
-    validate_investigation_plan(plan)
+    validate_investigation_plan(plan, available_agents=available_agents)
     return plan
 
 
-def validate_investigation_plan(plan: Mapping[str, Any]) -> None:
+def validate_investigation_plan(
+    plan: Mapping[str, Any], available_agents: Sequence[str] | set[str] | None = None,
+) -> None:
     """Reject unbounded plans, duplicate identifiers, and forward dependencies."""
     steps = plan.get("steps")
     if not isinstance(steps, list) or not 1 <= len(steps) <= MAX_INVESTIGATION_STEPS:
         raise ValueError("investigation plan step count is outside the configured limit")
-    seen: set[str] = set()
+    identifiers: list[str] = []
+    by_id: dict[str, Mapping[str, Any]] = {}
     for step in steps:
-        if not isinstance(step, Mapping) or not isinstance(step.get("id"), str):
+        if not isinstance(step, Mapping) or not isinstance(step.get("id"), str) or not step["id"].strip():
             raise ValueError("investigation plan contains an invalid step")
         step_id = step["id"]
         dependencies = step.get("depends_on")
-        if step_id in seen or not isinstance(dependencies, list):
+        agent = step.get("agent")
+        if step_id in by_id or not isinstance(dependencies, list):
             raise ValueError("investigation plan step identifiers or dependencies are invalid")
-        if any(dependency not in seen for dependency in dependencies):
+        if not isinstance(agent, str) or not agent.strip():
+            raise ValueError(f"investigation plan step {step_id} has no valid agent")
+        if any(not isinstance(dependency, str) or not dependency.strip() for dependency in dependencies):
+            raise ValueError(f"investigation plan step {step_id} has an invalid dependency")
+        if len(dependencies) != len(set(dependencies)):
+            raise ValueError(f"investigation plan step {step_id} has duplicate dependencies")
+        identifiers.append(step_id)
+        by_id[step_id] = step
+
+    known_agents = set(available_agents) if available_agents is not None else None
+    positions = {step_id: index for index, step_id in enumerate(identifiers)}
+    for step_id, step in by_id.items():
+        if known_agents is not None and step["agent"] != "automatic_route" and step["agent"] not in known_agents:
+            raise ValueError(f"investigation plan step {step_id} references unknown agent {step['agent']}")
+        dependencies = step["depends_on"]
+        unknown = set(dependencies) - set(by_id)
+        if unknown:
+            raise ValueError(f"investigation plan step {step_id} has unknown step dependencies: {sorted(unknown)}")
+        position = positions[step_id]
+        if any(positions[dependency] >= position for dependency in dependencies):
             raise ValueError("investigation plan dependencies must point to earlier steps")
-        seen.add(step_id)
 
 
 def finalize_investigation_report(
