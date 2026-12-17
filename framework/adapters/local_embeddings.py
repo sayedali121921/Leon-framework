@@ -53,7 +53,13 @@ def _load_embedding_model(model_path: str, n_ctx: int) -> Any:
             "Nomic embeddings require llama-cpp-python. Install the project with its [rag] dependencies."
         ) from exc
     try:
-        return Llama(model_path=model_path, embedding=True, n_ctx=n_ctx, verbose=False)
+        # llama.cpp's default n_batch=512 silently truncates Llama.embed inputs
+        # to 512 tokens. Its default n_ubatch=512 also makes BERT encoder decode
+        # fail for longer inputs. Align both capacities with the model context.
+        return Llama(
+            model_path=model_path, embedding=True, n_ctx=n_ctx,
+            n_batch=n_ctx, n_ubatch=n_ctx, verbose=False,
+        )
     except Exception as exc:
         raise EmbeddingError(f"Could not load Nomic embedding model {model_path}: {exc}") from exc
 

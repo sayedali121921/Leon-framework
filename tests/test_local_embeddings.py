@@ -16,6 +16,23 @@ class FakeModel:
 
 
 class LocalEmbeddingTests(unittest.TestCase):
+    def test_llama_batch_size_covers_the_embedding_context(self):
+        from llama_cpp import Llama
+
+        with patch("llama_cpp.Llama", return_value=object()) as llama:
+            from framework.adapters.local_embeddings import _load_embedding_model
+
+            _load_embedding_model.cache_clear()
+            try:
+                _load_embedding_model("fixture.gguf", 2048)
+            finally:
+                _load_embedding_model.cache_clear()
+
+        llama.assert_called_once_with(
+            model_path="fixture.gguf", embedding=True, n_ctx=2048,
+            n_batch=2048, n_ubatch=2048, verbose=False,
+        )
+
     def test_embedding_discovery_uses_platform_models_directory(self):
         with tempfile.TemporaryDirectory() as directory:
             model_dir = Path(directory) / "models"
