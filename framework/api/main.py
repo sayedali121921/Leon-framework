@@ -28,6 +28,8 @@ from framework.tools.scope import (
     load_target_scope, task_target_scope,
 )
 
+MAX_PENDING_STREAM_TICKETS = 10_000
+
 
 def _validate_live_tools_platform(platform_name: str) -> str:
     if platform_name in {"nt", "win32"}:
@@ -348,9 +350,15 @@ def create_app(
         now = monotonic()
         ticket = secrets.token_urlsafe(32)
         with stream_ticket_lock:
-            for value, expires_at in list(stream_tickets.items()):
-                if expires_at <= now:
-                    del stream_tickets[value]
+            expired = [value for value, expires_at in stream_tickets.items() if expires_at <= now]
+            for value in expired:
+                del stream_tickets[value]
+            if len(stream_tickets) >= MAX_PENDING_STREAM_TICKETS:
+                raise HTTPException(
+                    status_code=429,
+                    detail="too many pending WebSocket tickets",
+                    headers={"Retry-After": "1"},
+                )
             stream_tickets[ticket] = now + 30
         return {"ticket": ticket}
 

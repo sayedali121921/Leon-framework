@@ -555,6 +555,19 @@ class ApiInterfaceTests(unittest.TestCase):
                 response = client.post("/stream-ticket")
         self.assertEqual(response.status_code, 401)
 
+    def test_websocket_stream_tickets_have_a_bounded_pending_capacity(self):
+        with tempfile.TemporaryDirectory() as directory:
+            app, _ = self.make_stub_app(Path(directory), lambda *_: {"status": "ok"})
+            with TestClient(app) as client, patch("framework.api.main.MAX_PENDING_STREAM_TICKETS", 1, create=True), \
+                    patch("framework.api.main.monotonic", side_effect=[10.0, 11.0, 41.0]):
+                headers = {"X-Token": "test-token"}
+                first = client.post("/stream-ticket", headers=headers)
+                second = client.post("/stream-ticket", headers=headers)
+                after_expiry = client.post("/stream-ticket", headers=headers)
+        self.assertEqual(first.status_code, 200)
+        self.assertEqual(second.status_code, 429)
+        self.assertEqual(after_expiry.status_code, 200)
+
     def test_shutdown_interrupts_pending_approval_and_marks_task_for_review(self):
         with tempfile.TemporaryDirectory() as directory:
             app, store = self.make_stub_app(
