@@ -24,9 +24,13 @@
     "version": "archive-pilot-20261202-4de727a3409a019f"
   },
   "retained_history_versions": [
-    "archive-pilot-20261202-4de727a3409a019f",
-    "archive-pilot-20261217-nbatch2048-8ffcd197"
+    "archive-pilot-20261202-4de727a3409a019f"
   ],
+  "rollback_verified": {
+    "collection": "pentest_docs_849bc6ab7311",
+    "record_count": 3695,
+    "version": "archive-pilot-20261202-4de727a3409a019f"
+  },
   "verification": {
     "direct_chroma_query_returned": 5,
     "embedding_model": "C:\\Users\\user\\models\\nomic-embed-text-v1.5.Q4_K_M.gguf",
