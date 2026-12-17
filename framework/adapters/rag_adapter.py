@@ -51,7 +51,7 @@ class RAGSource(ABC):
 
 
 class ScopedRAG(RAGSource):
-    """Query only the collections explicitly granted to one agent."""
+    """Query each explicitly granted source for up to k results and interleave them."""
 
     def __init__(self, sources: Mapping[str, RAGSource]) -> None:
         if not sources:
@@ -63,9 +63,9 @@ class ScopedRAG(RAGSource):
         failures: list[str] = []
         for source in self.sources.values():
             try:
-                # Ask each scoped backend for enough candidates to fill its share
-                # even when k is not evenly divisible by the source count.
-                source_documents.append(source.query(text, k=(k + len(self.sources) - 1) // len(self.sources)))
+                # k is a per-source budget: splitting it here under-fetches from
+                # every backend (for example, K=5 queried only 3 per source).
+                source_documents.append(source.query(text, k=k))
             except RAGError as exc:
                 failures.append(str(exc))
                 source_documents.append([])
@@ -85,8 +85,6 @@ class ScopedRAG(RAGSource):
                 if document not in seen:
                     seen.add(document)
                     merged.append(document)
-                    if len(merged) == k:
-                        return merged
         return merged
 
     def snapshot_info(self) -> dict[str, object]:
