@@ -1,0 +1,2330 @@
+{
+  "evaluation_questions": 110,
+  "expected_reference_entries": 117,
+  "generated_at_utc": "2026-12-17T15:53:09.795089+00:00",
+  "live_sources": {
+    "chroma": {
+      "actual_vector_count": 3695,
+      "backend": "chroma",
+      "collection": "pentest_docs_corrected_20261217_8ffcd197_nomic",
+      "metadata_rows_read": 3695,
+      "record_count": 3695,
+      "refreshed_at": "2026-12-17T14:57:17.012442+00:00",
+      "version": "archive-pilot-20261217-nbatch2048-8ffcd197"
+    },
+    "structured_catalog": {
+      "backend": "jsonl_fts5",
+      "record_count": 31446,
+      "sha256": "baf2b118b48a57b545086f5cd739960cc15e2c34f8ef71aa05052dace5bccc13"
+    }
+  },
+  "previous_count_reconciliation": {
+    "current_live_no_reference_questions": 87,
+    "current_live_verified_questions": 23,
+    "difference_in_missing_question_count": -1,
+    "limitation": "The older aggregate probe contains per-domain availability counts but no per-question reference audit. The one-question change cannot be attributed to a specific old question from that artifact.",
+    "old_and_active_chroma_source_metadata_key_sets_equal": true,
+    "older_report_available_questions": 24,
+    "older_report_missing_questions": 86
+  },
+  "question_counts": {
+    "all_references_found": 20,
+    "no_references_found": 87,
+    "some_references_missing": 3
+  },
+  "questions": [
+    {
+      "expected_reference_count": 1,
+      "missing_reference_count": 1,
+      "prior_validation_status": "no_expected_references_indexed",
+      "question_id": "RAGQ-001",
+      "status": "no_references_found",
+      "verified_reference_count": 0
+    },
+    {
+      "expected_reference_count": 1,
+      "missing_reference_count": 1,
+      "prior_validation_status": "no_expected_references_indexed",
+      "question_id": "RAGQ-002",
+      "status": "no_references_found",
+      "verified_reference_count": 0
+    },
+    {
+      "expected_reference_count": 1,
+      "missing_reference_count": 1,
+      "prior_validation_status": "no_expected_references_indexed",
+      "question_id": "RAGQ-003",
+      "status": "no_references_found",
+      "verified_reference_count": 0
+    },
+    {
+      "expected_reference_count": 1,
+      "missing_reference_count": 1,
+      "prior_validation_status": "no_expected_references_indexed",
+      "question_id": "RAGQ-004",
+      "status": "no_references_found",
+      "verified_reference_count": 0
+    },
+    {
+      "expected_reference_count": 1,
+      "missing_reference_count": 1,
+      "prior_validation_status": "no_expected_references_indexed",
+      "question_id": "RAGQ-005",
+      "status": "no_references_found",
+      "verified_reference_count": 0
+    },
+    {
+      "expected_reference_count": 1,
+      "missing_reference_count": 1,
+      "prior_validation_status": "no_expected_references_indexed",
+      "question_id": "RAGQ-006",
+      "status": "no_references_found",
+      "verified_reference_count": 0
+    },
+    {
+      "expected_reference_count": 1,
+      "missing_reference_count": 1,
+      "prior_validation_status": "no_expected_references_indexed",
+      "question_id": "RAGQ-007",
+      "status": "no_references_found",
+      "verified_reference_count": 0
+    },
+    {
+      "expected_reference_count": 1,
+      "missing_reference_count": 1,
+      "prior_validation_status": "no_expected_references_indexed",
+      "question_id": "RAGQ-008",
+      "status": "no_references_found",
+      "verified_reference_count": 0
+    },
+    {
+      "expected_reference_count": 1,
+      "missing_reference_count": 1,
+      "prior_validation_status": "no_expected_references_indexed",
+      "question_id": "RAGQ-009",
+      "status": "no_references_found",
+      "verified_reference_count": 0
+    },
+    {
+      "expected_reference_count": 1,
+      "missing_reference_count": 1,
+      "prior_validation_status": "no_expected_references_indexed",
+      "question_id": "RAGQ-010",
+      "status": "no_references_found",
+      "verified_reference_count": 0
+    },
+    {
+      "expected_reference_count": 1,
+      "missing_reference_count": 1,
+      "prior_validation_status": "no_expected_references_indexed",
+      "question_id": "RAGQ-011",
+      "status": "no_references_found",
+      "verified_reference_count": 0
+    },
+    {
+      "expected_reference_count": 1,
+      "missing_reference_count": 1,
+      "prior_validation_status": "no_expected_references_indexed",
+      "question_id": "RAGQ-012",
+      "status": "no_references_found",
+      "verified_reference_count": 0
+    },
+    {
+      "expected_reference_count": 1,
+      "missing_reference_count": 1,
+      "prior_validation_status": "no_expected_references_indexed",
+      "question_id": "RAGQ-013",
+      "status": "no_references_found",
+      "verified_reference_count": 0
+    },
+    {
+      "expected_reference_count": 1,
+      "missing_reference_count": 1,
+      "prior_validation_status": "no_expected_references_indexed",
+      "question_id": "RAGQ-014",
+      "status": "no_references_found",
+      "verified_reference_count": 0
+    },
+    {
+      "expected_reference_count": 1,
+      "missing_reference_count": 1,
+      "prior_validation_status": "no_expected_references_indexed",
+      "question_id": "RAGQ-015",
+      "status": "no_references_found",
+      "verified_reference_count": 0
+    },
+    {
+      "expected_reference_count": 1,
+      "missing_reference_count": 1,
+      "prior_validation_status": "no_expected_references_indexed",
+      "question_id": "RAGQ-016",
+      "status": "no_references_found",
+      "verified_reference_count": 0
+    },
+    {
+      "expected_reference_count": 1,
+      "missing_reference_count": 1,
+      "prior_validation_status": "no_expected_references_indexed",
+      "question_id": "RAGQ-017",
+      "status": "no_references_found",
+      "verified_reference_count": 0
+    },
+    {
+      "expected_reference_count": 1,
+      "missing_reference_count": 1,
+      "prior_validation_status": "no_expected_references_indexed",
+      "question_id": "RAGQ-018",
+      "status": "no_references_found",
+      "verified_reference_count": 0
+    },
+    {
+      "expected_reference_count": 1,
+      "missing_reference_count": 1,
+      "prior_validation_status": "no_expected_references_indexed",
+      "question_id": "RAGQ-019",
+      "status": "no_references_found",
+      "verified_reference_count": 0
+    },
+    {
+      "expected_reference_count": 1,
+      "missing_reference_count": 1,
+      "prior_validation_status": "no_expected_references_indexed",
+      "question_id": "RAGQ-020",
+      "status": "no_references_found",
+      "verified_reference_count": 0
+    },
+    {
+      "expected_reference_count": 1,
+      "missing_reference_count": 1,
+      "prior_validation_status": "no_expected_references_indexed",
+      "question_id": "RAGQ-021",
+      "status": "no_references_found",
+      "verified_reference_count": 0
+    },
+    {
+      "expected_reference_count": 1,
+      "missing_reference_count": 1,
+      "prior_validation_status": "no_expected_references_indexed",
+      "question_id": "RAGQ-022",
+      "status": "no_references_found",
+      "verified_reference_count": 0
+    },
+    {
+      "expected_reference_count": 1,
+      "missing_reference_count": 1,
+      "prior_validation_status": "no_expected_references_indexed",
+      "question_id": "RAGQ-023",
+      "status": "no_references_found",
+      "verified_reference_count": 0
+    },
+    {
+      "expected_reference_count": 1,
+      "missing_reference_count": 1,
+      "prior_validation_status": "no_expected_references_indexed",
+      "question_id": "RAGQ-024",
+      "status": "no_references_found",
+      "verified_reference_count": 0
+    },
+    {
+      "expected_reference_count": 1,
+      "missing_reference_count": 1,
+      "prior_validation_status": "no_expected_references_indexed",
+      "question_id": "RAGQ-025",
+      "status": "no_references_found",
+      "verified_reference_count": 0
+    },
+    {
+      "expected_reference_count": 1,
+      "missing_reference_count": 1,
+      "prior_validation_status": "no_expected_references_indexed",
+      "question_id": "RAGQ-026",
+      "status": "no_references_found",
+      "verified_reference_count": 0
+    },
+    {
+      "expected_reference_count": 1,
+      "missing_reference_count": 1,
+      "prior_validation_status": "no_expected_references_indexed",
+      "question_id": "RAGQ-027",
+      "status": "no_references_found",
+      "verified_reference_count": 0
+    },
+    {
+      "expected_reference_count": 1,
+      "missing_reference_count": 1,
+      "prior_validation_status": "no_expected_references_indexed",
+      "question_id": "RAGQ-028",
+      "status": "no_references_found",
+      "verified_reference_count": 0
+    },
+    {
+      "expected_reference_count": 1,
+      "missing_reference_count": 0,
+      "prior_validation_status": "all_expected_references_indexed",
+      "question_id": "RAGQ-029",
+      "status": "all_references_found",
+      "verified_reference_count": 1
+    },
+    {
+      "expected_reference_count": 1,
+      "missing_reference_count": 0,
+      "prior_validation_status": "all_expected_references_indexed",
+      "question_id": "RAGQ-030",
+      "status": "all_references_found",
+      "verified_reference_count": 1
+    },
+    {
+      "expected_reference_count": 1,
+      "missing_reference_count": 0,
+      "prior_validation_status": "all_expected_references_indexed",
+      "question_id": "RAGQ-031",
+      "status": "all_references_found",
+      "verified_reference_count": 1
+    },
+    {
+      "expected_reference_count": 1,
+      "missing_reference_count": 1,
+      "prior_validation_status": "no_expected_references_indexed",
+      "question_id": "RAGQ-032",
+      "status": "no_references_found",
+      "verified_reference_count": 0
+    },
+    {
+      "expected_reference_count": 1,
+      "missing_reference_count": 1,
+      "prior_validation_status": "no_expected_references_indexed",
+      "question_id": "RAGQ-033",
+      "status": "no_references_found",
+      "verified_reference_count": 0
+    },
+    {
+      "expected_reference_count": 1,
+      "missing_reference_count": 1,
+      "prior_validation_status": "no_expected_references_indexed",
+      "question_id": "RAGQ-034",
+      "status": "no_references_found",
+      "verified_reference_count": 0
+    },
+    {
+      "expected_reference_count": 1,
+      "missing_reference_count": 0,
+      "prior_validation_status": "all_expected_references_indexed",
+      "question_id": "RAGQ-035",
+      "status": "all_references_found",
+      "verified_reference_count": 1
+    },
+    {
+      "expected_reference_count": 1,
+      "missing_reference_count": 1,
+      "prior_validation_status": "no_expected_references_indexed",
+      "question_id": "RAGQ-036",
+      "status": "no_references_found",
+      "verified_reference_count": 0
+    },
+    {
+      "expected_reference_count": 1,
+      "missing_reference_count": 0,
+      "prior_validation_status": "all_expected_references_indexed",
+      "question_id": "RAGQ-037",
+      "status": "all_references_found",
+      "verified_reference_count": 1
+    },
+    {
+      "expected_reference_count": 1,
+      "missing_reference_count": 1,
+      "prior_validation_status": "no_expected_references_indexed",
+      "question_id": "RAGQ-038",
+      "status": "no_references_found",
+      "verified_reference_count": 0
+    },
+    {
+      "expected_reference_count": 1,
+      "missing_reference_count": 1,
+      "prior_validation_status": "no_expected_references_indexed",
+      "question_id": "RAGQ-039",
+      "status": "no_references_found",
+      "verified_reference_count": 0
+    },
+    {
+      "expected_reference_count": 1,
+      "missing_reference_count": 1,
+      "prior_validation_status": "no_expected_references_indexed",
+      "question_id": "RAGQ-040",
+      "status": "no_references_found",
+      "verified_reference_count": 0
+    },
+    {
+      "expected_reference_count": 1,
+      "missing_reference_count": 1,
+      "prior_validation_status": "no_expected_references_indexed",
+      "question_id": "RAGQ-041",
+      "status": "no_references_found",
+      "verified_reference_count": 0
+    },
+    {
+      "expected_reference_count": 1,
+      "missing_reference_count": 0,
+      "prior_validation_status": "all_expected_references_indexed",
+      "question_id": "RAGQ-042",
+      "status": "all_references_found",
+      "verified_reference_count": 1
+    },
+    {
+      "expected_reference_count": 1,
+      "missing_reference_count": 1,
+      "prior_validation_status": "no_expected_references_indexed",
+      "question_id": "RAGQ-043",
+      "status": "no_references_found",
+      "verified_reference_count": 0
+    },
+    {
+      "expected_reference_count": 1,
+      "missing_reference_count": 0,
+      "prior_validation_status": "all_expected_references_indexed",
+      "question_id": "RAGQ-044",
+      "status": "all_references_found",
+      "verified_reference_count": 1
+    },
+    {
+      "expected_reference_count": 1,
+      "missing_reference_count": 1,
+      "prior_validation_status": "no_expected_references_indexed",
+      "question_id": "RAGQ-045",
+      "status": "no_references_found",
+      "verified_reference_count": 0
+    },
+    {
+      "expected_reference_count": 1,
+      "missing_reference_count": 1,
+      "prior_validation_status": "no_expected_references_indexed",
+      "question_id": "RAGQ-046",
+      "status": "no_references_found",
+      "verified_reference_count": 0
+    },
+    {
+      "expected_reference_count": 1,
+      "missing_reference_count": 1,
+      "prior_validation_status": "no_expected_references_indexed",
+      "question_id": "RAGQ-047",
+      "status": "no_references_found",
+      "verified_reference_count": 0
+    },
+    {
+      "expected_reference_count": 1,
+      "missing_reference_count": 0,
+      "prior_validation_status": "all_expected_references_indexed",
+      "question_id": "RAGQ-048",
+      "status": "all_references_found",
+      "verified_reference_count": 1
+    },
+    {
+      "expected_reference_count": 1,
+      "missing_reference_count": 0,
+      "prior_validation_status": "all_expected_references_indexed",
+      "question_id": "RAGQ-049",
+      "status": "all_references_found",
+      "verified_reference_count": 1
+    },
+    {
+      "expected_reference_count": 1,
+      "missing_reference_count": 1,
+      "prior_validation_status": "no_expected_references_indexed",
+      "question_id": "RAGQ-050",
+      "status": "no_references_found",
+      "verified_reference_count": 0
+    },
+    {
+      "expected_reference_count": 1,
+      "missing_reference_count": 1,
+      "prior_validation_status": "no_expected_references_indexed",
+      "question_id": "RAGQ-051",
+      "status": "no_references_found",
+      "verified_reference_count": 0
+    },
+    {
+      "expected_reference_count": 1,
+      "missing_reference_count": 1,
+      "prior_validation_status": "no_expected_references_indexed",
+      "question_id": "RAGQ-052",
+      "status": "no_references_found",
+      "verified_reference_count": 0
+    },
+    {
+      "expected_reference_count": 1,
+      "missing_reference_count": 1,
+      "prior_validation_status": "no_expected_references_indexed",
+      "question_id": "RAGQ-053",
+      "status": "no_references_found",
+      "verified_reference_count": 0
+    },
+    {
+      "expected_reference_count": 1,
+      "missing_reference_count": 1,
+      "prior_validation_status": "no_expected_references_indexed",
+      "question_id": "RAGQ-054",
+      "status": "no_references_found",
+      "verified_reference_count": 0
+    },
+    {
+      "expected_reference_count": 1,
+      "missing_reference_count": 1,
+      "prior_validation_status": "no_expected_references_indexed",
+      "question_id": "RAGQ-055",
+      "status": "no_references_found",
+      "verified_reference_count": 0
+    },
+    {
+      "expected_reference_count": 1,
+      "missing_reference_count": 1,
+      "prior_validation_status": "no_expected_references_indexed",
+      "question_id": "RAGQ-056",
+      "status": "no_references_found",
+      "verified_reference_count": 0
+    },
+    {
+      "expected_reference_count": 1,
+      "missing_reference_count": 1,
+      "prior_validation_status": "no_expected_references_indexed",
+      "question_id": "RAGQ-057",
+      "status": "no_references_found",
+      "verified_reference_count": 0
+    },
+    {
+      "expected_reference_count": 1,
+      "missing_reference_count": 1,
+      "prior_validation_status": "no_expected_references_indexed",
+      "question_id": "RAGQ-058",
+      "status": "no_references_found",
+      "verified_reference_count": 0
+    },
+    {
+      "expected_reference_count": 1,
+      "missing_reference_count": 1,
+      "prior_validation_status": "no_expected_references_indexed",
+      "question_id": "RAGQ-059",
+      "status": "no_references_found",
+      "verified_reference_count": 0
+    },
+    {
+      "expected_reference_count": 1,
+      "missing_reference_count": 1,
+      "prior_validation_status": "no_expected_references_indexed",
+      "question_id": "RAGQ-060",
+      "status": "no_references_found",
+      "verified_reference_count": 0
+    },
+    {
+      "expected_reference_count": 1,
+      "missing_reference_count": 1,
+      "prior_validation_status": "no_expected_references_indexed",
+      "question_id": "RAGQ-061",
+      "status": "no_references_found",
+      "verified_reference_count": 0
+    },
+    {
+      "expected_reference_count": 1,
+      "missing_reference_count": 1,
+      "prior_validation_status": "no_expected_references_indexed",
+      "question_id": "RAGQ-062",
+      "status": "no_references_found",
+      "verified_reference_count": 0
+    },
+    {
+      "expected_reference_count": 1,
+      "missing_reference_count": 1,
+      "prior_validation_status": "no_expected_references_indexed",
+      "question_id": "RAGQ-063",
+      "status": "no_references_found",
+      "verified_reference_count": 0
+    },
+    {
+      "expected_reference_count": 1,
+      "missing_reference_count": 1,
+      "prior_validation_status": "no_expected_references_indexed",
+      "question_id": "RAGQ-064",
+      "status": "no_references_found",
+      "verified_reference_count": 0
+    },
+    {
+      "expected_reference_count": 1,
+      "missing_reference_count": 1,
+      "prior_validation_status": "no_expected_references_indexed",
+      "question_id": "RAGQ-065",
+      "status": "no_references_found",
+      "verified_reference_count": 0
+    },
+    {
+      "expected_reference_count": 1,
+      "missing_reference_count": 0,
+      "prior_validation_status": "all_expected_references_indexed",
+      "question_id": "RAGQ-066",
+      "status": "all_references_found",
+      "verified_reference_count": 1
+    },
+    {
+      "expected_reference_count": 1,
+      "missing_reference_count": 1,
+      "prior_validation_status": "no_expected_references_indexed",
+      "question_id": "RAGQ-067",
+      "status": "no_references_found",
+      "verified_reference_count": 0
+    },
+    {
+      "expected_reference_count": 1,
+      "missing_reference_count": 0,
+      "prior_validation_status": "all_expected_references_indexed",
+      "question_id": "RAGQ-068",
+      "status": "all_references_found",
+      "verified_reference_count": 1
+    },
+    {
+      "expected_reference_count": 1,
+      "missing_reference_count": 1,
+      "prior_validation_status": "no_expected_references_indexed",
+      "question_id": "RAGQ-069",
+      "status": "no_references_found",
+      "verified_reference_count": 0
+    },
+    {
+      "expected_reference_count": 1,
+      "missing_reference_count": 0,
+      "prior_validation_status": "all_expected_references_indexed",
+      "question_id": "RAGQ-070",
+      "status": "all_references_found",
+      "verified_reference_count": 1
+    },
+    {
+      "expected_reference_count": 1,
+      "missing_reference_count": 1,
+      "prior_validation_status": "no_expected_references_indexed",
+      "question_id": "RAGQ-071",
+      "status": "no_references_found",
+      "verified_reference_count": 0
+    },
+    {
+      "expected_reference_count": 1,
+      "missing_reference_count": 1,
+      "prior_validation_status": "no_expected_references_indexed",
+      "question_id": "RAGQ-072",
+      "status": "no_references_found",
+      "verified_reference_count": 0
+    },
+    {
+      "expected_reference_count": 1,
+      "missing_reference_count": 1,
+      "prior_validation_status": "no_expected_references_indexed",
+      "question_id": "RAGQ-073",
+      "status": "no_references_found",
+      "verified_reference_count": 0
+    },
+    {
+      "expected_reference_count": 1,
+      "missing_reference_count": 1,
+      "prior_validation_status": "no_expected_references_indexed",
+      "question_id": "RAGQ-074",
+      "status": "no_references_found",
+      "verified_reference_count": 0
+    },
+    {
+      "expected_reference_count": 1,
+      "missing_reference_count": 0,
+      "prior_validation_status": "all_expected_references_indexed",
+      "question_id": "RAGQ-075",
+      "status": "all_references_found",
+      "verified_reference_count": 1
+    },
+    {
+      "expected_reference_count": 1,
+      "missing_reference_count": 0,
+      "prior_validation_status": "all_expected_references_indexed",
+      "question_id": "RAGQ-076",
+      "status": "all_references_found",
+      "verified_reference_count": 1
+    },
+    {
+      "expected_reference_count": 1,
+      "missing_reference_count": 1,
+      "prior_validation_status": "no_expected_references_indexed",
+      "question_id": "RAGQ-077",
+      "status": "no_references_found",
+      "verified_reference_count": 0
+    },
+    {
+      "expected_reference_count": 1,
+      "missing_reference_count": 1,
+      "prior_validation_status": "no_expected_references_indexed",
+      "question_id": "RAGQ-078",
+      "status": "no_references_found",
+      "verified_reference_count": 0
+    },
+    {
+      "expected_reference_count": 1,
+      "missing_reference_count": 1,
+      "prior_validation_status": "no_expected_references_indexed",
+      "question_id": "RAGQ-079",
+      "status": "no_references_found",
+      "verified_reference_count": 0
+    },
+    {
+      "expected_reference_count": 1,
+      "missing_reference_count": 1,
+      "prior_validation_status": "no_expected_references_indexed",
+      "question_id": "RAGQ-080",
+      "status": "no_references_found",
+      "verified_reference_count": 0
+    },
+    {
+      "expected_reference_count": 1,
+      "missing_reference_count": 1,
+      "prior_validation_status": "no_expected_references_indexed",
+      "question_id": "RAGQ-081",
+      "status": "no_references_found",
+      "verified_reference_count": 0
+    },
+    {
+      "expected_reference_count": 1,
+      "missing_reference_count": 1,
+      "prior_validation_status": "no_expected_references_indexed",
+      "question_id": "RAGQ-082",
+      "status": "no_references_found",
+      "verified_reference_count": 0
+    },
+    {
+      "expected_reference_count": 1,
+      "missing_reference_count": 1,
+      "prior_validation_status": "no_expected_references_indexed",
+      "question_id": "RAGQ-083",
+      "status": "no_references_found",
+      "verified_reference_count": 0
+    },
+    {
+      "expected_reference_count": 1,
+      "missing_reference_count": 1,
+      "prior_validation_status": "no_expected_references_indexed",
+      "question_id": "RAGQ-084",
+      "status": "no_references_found",
+      "verified_reference_count": 0
+    },
+    {
+      "expected_reference_count": 1,
+      "missing_reference_count": 1,
+      "prior_validation_status": "no_expected_references_indexed",
+      "question_id": "RAGQ-085",
+      "status": "no_references_found",
+      "verified_reference_count": 0
+    },
+    {
+      "expected_reference_count": 1,
+      "missing_reference_count": 1,
+      "prior_validation_status": "no_expected_references_indexed",
+      "question_id": "RAGQ-086",
+      "status": "no_references_found",
+      "verified_reference_count": 0
+    },
+    {
+      "expected_reference_count": 1,
+      "missing_reference_count": 1,
+      "prior_validation_status": "no_expected_references_indexed",
+      "question_id": "RAGQ-087",
+      "status": "no_references_found",
+      "verified_reference_count": 0
+    },
+    {
+      "expected_reference_count": 1,
+      "missing_reference_count": 1,
+      "prior_validation_status": "no_expected_references_indexed",
+      "question_id": "RAGQ-088",
+      "status": "no_references_found",
+      "verified_reference_count": 0
+    },
+    {
+      "expected_reference_count": 1,
+      "missing_reference_count": 1,
+      "prior_validation_status": "no_expected_references_indexed",
+      "question_id": "RAGQ-089",
+      "status": "no_references_found",
+      "verified_reference_count": 0
+    },
+    {
+      "expected_reference_count": 1,
+      "missing_reference_count": 1,
+      "prior_validation_status": "no_expected_references_indexed",
+      "question_id": "RAGQ-090",
+      "status": "no_references_found",
+      "verified_reference_count": 0
+    },
+    {
+      "expected_reference_count": 1,
+      "missing_reference_count": 1,
+      "prior_validation_status": "no_expected_references_indexed",
+      "question_id": "RAGQ-091",
+      "status": "no_references_found",
+      "verified_reference_count": 0
+    },
+    {
+      "expected_reference_count": 1,
+      "missing_reference_count": 1,
+      "prior_validation_status": "no_expected_references_indexed",
+      "question_id": "RAGQ-092",
+      "status": "no_references_found",
+      "verified_reference_count": 0
+    },
+    {
+      "expected_reference_count": 1,
+      "missing_reference_count": 1,
+      "prior_validation_status": "no_expected_references_indexed",
+      "question_id": "RAGQ-093",
+      "status": "no_references_found",
+      "verified_reference_count": 0
+    },
+    {
+      "expected_reference_count": 1,
+      "missing_reference_count": 0,
+      "prior_validation_status": "all_expected_references_indexed",
+      "question_id": "RAGQ-094",
+      "status": "all_references_found",
+      "verified_reference_count": 1
+    },
+    {
+      "expected_reference_count": 1,
+      "missing_reference_count": 1,
+      "prior_validation_status": "no_expected_references_indexed",
+      "question_id": "RAGQ-095",
+      "status": "no_references_found",
+      "verified_reference_count": 0
+    },
+    {
+      "expected_reference_count": 1,
+      "missing_reference_count": 1,
+      "prior_validation_status": "no_expected_references_indexed",
+      "question_id": "RAGQ-096",
+      "status": "no_references_found",
+      "verified_reference_count": 0
+    },
+    {
+      "expected_reference_count": 1,
+      "missing_reference_count": 0,
+      "prior_validation_status": "all_expected_references_indexed",
+      "question_id": "RAGQ-097",
+      "status": "all_references_found",
+      "verified_reference_count": 1
+    },
+    {
+      "expected_reference_count": 1,
+      "missing_reference_count": 0,
+      "prior_validation_status": "all_expected_references_indexed",
+      "question_id": "RAGQ-098",
+      "status": "all_references_found",
+      "verified_reference_count": 1
+    },
+    {
+      "expected_reference_count": 1,
+      "missing_reference_count": 1,
+      "prior_validation_status": "no_expected_references_indexed",
+      "question_id": "RAGQ-099",
+      "status": "no_references_found",
+      "verified_reference_count": 0
+    },
+    {
+      "expected_reference_count": 1,
+      "missing_reference_count": 0,
+      "prior_validation_status": "all_expected_references_indexed",
+      "question_id": "RAGQ-100",
+      "status": "all_references_found",
+      "verified_reference_count": 1
+    },
+    {
+      "expected_reference_count": 1,
+      "missing_reference_count": 1,
+      "prior_validation_status": "no_expected_references_indexed",
+      "question_id": "RAGQ-101",
+      "status": "no_references_found",
+      "verified_reference_count": 0
+    },
+    {
+      "expected_reference_count": 1,
+      "missing_reference_count": 0,
+      "prior_validation_status": "all_expected_references_indexed",
+      "question_id": "RAGQ-102",
+      "status": "all_references_found",
+      "verified_reference_count": 1
+    },
+    {
+      "expected_reference_count": 1,
+      "missing_reference_count": 1,
+      "prior_validation_status": "no_expected_references_indexed",
+      "question_id": "RAGQ-103",
+      "status": "no_references_found",
+      "verified_reference_count": 0
+    },
+    {
+      "expected_reference_count": 1,
+      "missing_reference_count": 1,
+      "prior_validation_status": "no_expected_references_indexed",
+      "question_id": "RAGQ-104",
+      "status": "no_references_found",
+      "verified_reference_count": 0
+    },
+    {
+      "expected_reference_count": 1,
+      "missing_reference_count": 1,
+      "prior_validation_status": "no_expected_references_indexed",
+      "question_id": "RAGQ-105",
+      "status": "no_references_found",
+      "verified_reference_count": 0
+    },
+    {
+      "expected_reference_count": 2,
+      "missing_reference_count": 0,
+      "prior_validation_status": "all_expected_references_indexed",
+      "question_id": "RAGQ-106",
+      "status": "all_references_found",
+      "verified_reference_count": 2
+    },
+    {
+      "expected_reference_count": 2,
+      "missing_reference_count": 2,
+      "prior_validation_status": "no_expected_references_indexed",
+      "question_id": "RAGQ-107",
+      "status": "no_references_found",
+      "verified_reference_count": 0
+    },
+    {
+      "expected_reference_count": 2,
+      "missing_reference_count": 1,
+      "prior_validation_status": "some_expected_references_missing",
+      "question_id": "RAGQ-108",
+      "status": "some_references_missing",
+      "verified_reference_count": 1
+    },
+    {
+      "expected_reference_count": 2,
+      "missing_reference_count": 1,
+      "prior_validation_status": "some_expected_references_missing",
+      "question_id": "RAGQ-109",
+      "status": "some_references_missing",
+      "verified_reference_count": 1
+    },
+    {
+      "expected_reference_count": 4,
+      "missing_reference_count": 2,
+      "prior_validation_status": "some_expected_references_missing",
+      "question_id": "RAGQ-110",
+      "status": "some_references_missing",
+      "verified_reference_count": 2
+    }
+  ],
+  "reference_entry_counts": {
+    "both": 0,
+    "chroma_only": 15,
+    "either": 25,
+    "neither": 92,
+    "structured_catalog_only": 10
+  },
+  "references": [
+    {
+      "chroma_match_count": 0,
+      "exists_in_chroma": false,
+      "exists_in_either": false,
+      "exists_in_structured_catalog": false,
+      "expected_id": "nuclei-veriz0wn-osint-http-1",
+      "parent_document_id": "nuclei-veriz0wn-osint",
+      "question_id": "RAGQ-001",
+      "repository": "Nuclei-Templates",
+      "source_relative_path": "http/exposed-panels/veriz0wn-osint.yaml",
+      "structured_catalog_match_count": 0
+    },
+    {
+      "chroma_match_count": 0,
+      "exists_in_chroma": false,
+      "exists_in_either": false,
+      "exists_in_structured_catalog": false,
+      "expected_id": "hacktricks-1beee53dffc19ec73daf-c0003",
+      "parent_document_id": "hacktricks-1beee53dffc19ec73daf",
+      "question_id": "RAGQ-002",
+      "repository": "HackTricks",
+      "source_relative_path": "src/network-services-pentesting/pentesting-dns.md",
+      "structured_catalog_match_count": 0
+    },
+    {
+      "chroma_match_count": 0,
+      "exists_in_chroma": false,
+      "exists_in_either": false,
+      "exists_in_structured_catalog": false,
+      "expected_id": "hacktricks-b89691c0b9b00563f9ff-c0003",
+      "parent_document_id": "hacktricks-b89691c0b9b00563f9ff",
+      "question_id": "RAGQ-003",
+      "repository": "HackTricks",
+      "source_relative_path": "src/pentesting-web/domain-subdomain-takeover.md",
+      "structured_catalog_match_count": 0
+    },
+    {
+      "chroma_match_count": 0,
+      "exists_in_chroma": false,
+      "exists_in_either": false,
+      "exists_in_structured_catalog": false,
+      "expected_id": "nuclei-azure-keyvault-cert-transparency-missing-info-1",
+      "parent_document_id": "nuclei-azure-keyvault-cert-transparency-missing",
+      "question_id": "RAGQ-004",
+      "repository": "Nuclei-Templates",
+      "source_relative_path": "cloud/azure/keyvault/azure-keyvault-cert-transparency-missing.yaml",
+      "structured_catalog_match_count": 0
+    },
+    {
+      "chroma_match_count": 0,
+      "exists_in_chroma": false,
+      "exists_in_either": false,
+      "exists_in_structured_catalog": false,
+      "expected_id": "exploitdb-exploit-32699-source",
+      "parent_document_id": "exploitdb-exploit-32699",
+      "question_id": "RAGQ-005",
+      "repository": "ExploitDB",
+      "source_relative_path": "exploits/windows/remote/32699.txt",
+      "structured_catalog_match_count": 0
+    },
+    {
+      "chroma_match_count": 0,
+      "exists_in_chroma": false,
+      "exists_in_either": false,
+      "exists_in_structured_catalog": false,
+      "expected_id": "nuclei-linkerd-service-detect-http-1",
+      "parent_document_id": "nuclei-linkerd-service-detect",
+      "question_id": "RAGQ-006",
+      "repository": "Nuclei-Templates",
+      "source_relative_path": "http/vulnerabilities/linkerd/linkerd-ssrf.yaml",
+      "structured_catalog_match_count": 0
+    },
+    {
+      "chroma_match_count": 0,
+      "exists_in_chroma": false,
+      "exists_in_either": false,
+      "exists_in_structured_catalog": false,
+      "expected_id": "hacktricks-a9824321bc15b4e8d92e-c0000",
+      "parent_document_id": "hacktricks-a9824321bc15b4e8d92e",
+      "question_id": "RAGQ-007",
+      "repository": "HackTricks",
+      "source_relative_path": "src/network-services-pentesting/pentesting-smb/ksmbd-attack-surface-and-fuzzing-syzkaller.md",
+      "structured_catalog_match_count": 0
+    },
+    {
+      "chroma_match_count": 0,
+      "exists_in_chroma": false,
+      "exists_in_either": false,
+      "exists_in_structured_catalog": false,
+      "expected_id": "exploitdb-exploit-35302-source-part-0003",
+      "parent_document_id": "exploitdb-exploit-35302",
+      "question_id": "RAGQ-008",
+      "repository": "ExploitDB",
+      "source_relative_path": "exploits/linux/dos/35302.c",
+      "structured_catalog_match_count": 0
+    },
+    {
+      "chroma_match_count": 0,
+      "exists_in_chroma": false,
+      "exists_in_either": false,
+      "exists_in_structured_catalog": false,
+      "expected_id": "hacktricks-b36858cad2576ef1df3e-c0004",
+      "parent_document_id": "hacktricks-b36858cad2576ef1df3e",
+      "question_id": "RAGQ-009",
+      "repository": "HackTricks",
+      "source_relative_path": "src/network-services-pentesting/pentesting-smb/README.md",
+      "structured_catalog_match_count": 0
+    },
+    {
+      "chroma_match_count": 0,
+      "exists_in_chroma": false,
+      "exists_in_either": false,
+      "exists_in_structured_catalog": false,
+      "expected_id": "exploitdb-exploit-52647-source-part-0002",
+      "parent_document_id": "exploitdb-exploit-52647",
+      "question_id": "RAGQ-010",
+      "repository": "ExploitDB",
+      "source_relative_path": "exploits/multiple/dos/52647.py",
+      "structured_catalog_match_count": 0
+    },
+    {
+      "chroma_match_count": 0,
+      "exists_in_chroma": false,
+      "exists_in_either": false,
+      "exists_in_structured_catalog": false,
+      "expected_id": "exploitdb-exploit-12201-source",
+      "parent_document_id": "exploitdb-exploit-12201",
+      "question_id": "RAGQ-011",
+      "repository": "ExploitDB",
+      "source_relative_path": "exploits/windows/dos/12201.html",
+      "structured_catalog_match_count": 0
+    },
+    {
+      "chroma_match_count": 0,
+      "exists_in_chroma": false,
+      "exists_in_either": false,
+      "exists_in_structured_catalog": false,
+      "expected_id": "exploitdb-exploit-16190-source-part-0002-sub-0015",
+      "parent_document_id": "exploitdb-exploit-16190",
+      "question_id": "RAGQ-012",
+      "repository": "ExploitDB",
+      "source_relative_path": "exploits/windows/dos/16190.pl",
+      "structured_catalog_match_count": 0
+    },
+    {
+      "chroma_match_count": 0,
+      "exists_in_chroma": false,
+      "exists_in_either": false,
+      "exists_in_structured_catalog": false,
+      "expected_id": "nuclei-cs141-default-login-http-1",
+      "parent_document_id": "nuclei-cs141-default-login",
+      "question_id": "RAGQ-013",
+      "repository": "Nuclei-Templates",
+      "source_relative_path": "http/default-logins/abb/cs141-default-login.yaml",
+      "structured_catalog_match_count": 0
+    },
+    {
+      "chroma_match_count": 0,
+      "exists_in_chroma": false,
+      "exists_in_either": false,
+      "exists_in_structured_catalog": false,
+      "expected_id": "exploitdb-exploit-8941-source-part-0002",
+      "parent_document_id": "exploitdb-exploit-8941",
+      "question_id": "RAGQ-014",
+      "repository": "ExploitDB",
+      "source_relative_path": "exploits/php/webapps/8941.txt",
+      "structured_catalog_match_count": 0
+    },
+    {
+      "chroma_match_count": 0,
+      "exists_in_chroma": false,
+      "exists_in_either": false,
+      "exists_in_structured_catalog": false,
+      "expected_id": "nuclei-CVE-2024-8275-info-1",
+      "parent_document_id": "nuclei-CVE-2024-8275",
+      "question_id": "RAGQ-015",
+      "repository": "Nuclei-Templates",
+      "source_relative_path": "http/cves/2024/CVE-2024-8275.yaml",
+      "structured_catalog_match_count": 0
+    },
+    {
+      "chroma_match_count": 0,
+      "exists_in_chroma": false,
+      "exists_in_either": false,
+      "exists_in_structured_catalog": false,
+      "expected_id": "nuclei-jorani-benjamin-xss-http-1",
+      "parent_document_id": "nuclei-jorani-benjamin-xss",
+      "question_id": "RAGQ-016",
+      "repository": "Nuclei-Templates",
+      "source_relative_path": "http/vulnerabilities/jorani/jorani-benjamin-xss.yaml",
+      "structured_catalog_match_count": 0
+    },
+    {
+      "chroma_match_count": 0,
+      "exists_in_chroma": false,
+      "exists_in_either": false,
+      "exists_in_structured_catalog": false,
+      "expected_id": "nuclei-laravel-sanctum-misconfig-info-1",
+      "parent_document_id": "nuclei-laravel-sanctum-misconfig",
+      "question_id": "RAGQ-017",
+      "repository": "Nuclei-Templates",
+      "source_relative_path": "http/misconfiguration/laravel-sanctum-misconfig.yaml",
+      "structured_catalog_match_count": 0
+    },
+    {
+      "chroma_match_count": 0,
+      "exists_in_chroma": false,
+      "exists_in_either": false,
+      "exists_in_structured_catalog": false,
+      "expected_id": "nuclei-CVE-2023-43654-info-1",
+      "parent_document_id": "nuclei-CVE-2023-43654",
+      "question_id": "RAGQ-018",
+      "repository": "Nuclei-Templates",
+      "source_relative_path": "http/cves/2023/CVE-2023-43654.yaml",
+      "structured_catalog_match_count": 0
+    },
+    {
+      "chroma_match_count": 0,
+      "exists_in_chroma": false,
+      "exists_in_either": false,
+      "exists_in_structured_catalog": false,
+      "expected_id": "nuclei-CVE-2024-1728-http-1",
+      "parent_document_id": "nuclei-CVE-2024-1728",
+      "question_id": "RAGQ-019",
+      "repository": "Nuclei-Templates",
+      "source_relative_path": "http/cves/2024/CVE-2024-1728.yaml",
+      "structured_catalog_match_count": 0
+    },
+    {
+      "chroma_match_count": 0,
+      "exists_in_chroma": false,
+      "exists_in_either": false,
+      "exists_in_structured_catalog": false,
+      "expected_id": "nuclei-CVE-2023-42344-http-1",
+      "parent_document_id": "nuclei-CVE-2023-42344",
+      "question_id": "RAGQ-020",
+      "repository": "Nuclei-Templates",
+      "source_relative_path": "http/cves/2023/CVE-2023-42344.yaml",
+      "structured_catalog_match_count": 0
+    },
+    {
+      "chroma_match_count": 0,
+      "exists_in_chroma": false,
+      "exists_in_either": false,
+      "exists_in_structured_catalog": false,
+      "expected_id": "nuclei-CVE-2020-23972-http-1",
+      "parent_document_id": "nuclei-CVE-2020-23972",
+      "question_id": "RAGQ-021",
+      "repository": "Nuclei-Templates",
+      "source_relative_path": "http/cves/2020/CVE-2020-23972.yaml",
+      "structured_catalog_match_count": 0
+    },
+    {
+      "chroma_match_count": 0,
+      "exists_in_chroma": false,
+      "exists_in_either": false,
+      "exists_in_structured_catalog": false,
+      "expected_id": "hacktricks-92f768943da8e88d3f5b-c0009",
+      "parent_document_id": "hacktricks-92f768943da8e88d3f5b",
+      "question_id": "RAGQ-022",
+      "repository": "HackTricks",
+      "source_relative_path": "src/pentesting-web/graphql.md",
+      "structured_catalog_match_count": 0
+    },
+    {
+      "chroma_match_count": 0,
+      "exists_in_chroma": false,
+      "exists_in_either": false,
+      "exists_in_structured_catalog": false,
+      "expected_id": "nuclei-CVE-2024-8484-info-1",
+      "parent_document_id": "nuclei-CVE-2024-8484",
+      "question_id": "RAGQ-023",
+      "repository": "Nuclei-Templates",
+      "source_relative_path": "http/cves/2024/CVE-2024-8484.yaml",
+      "structured_catalog_match_count": 0
+    },
+    {
+      "chroma_match_count": 0,
+      "exists_in_chroma": false,
+      "exists_in_either": false,
+      "exists_in_structured_catalog": false,
+      "expected_id": "hacktricks-92f768943da8e88d3f5b-c0009",
+      "parent_document_id": "hacktricks-92f768943da8e88d3f5b",
+      "question_id": "RAGQ-024",
+      "repository": "HackTricks",
+      "source_relative_path": "src/pentesting-web/graphql.md",
+      "structured_catalog_match_count": 0
+    },
+    {
+      "chroma_match_count": 0,
+      "exists_in_chroma": false,
+      "exists_in_either": false,
+      "exists_in_structured_catalog": false,
+      "expected_id": "nuclei-CVE-2026-56265-info-1",
+      "parent_document_id": "nuclei-CVE-2026-56265",
+      "question_id": "RAGQ-025",
+      "repository": "Nuclei-Templates",
+      "source_relative_path": "http/cves/2026/CVE-2026-56265.yaml",
+      "structured_catalog_match_count": 0
+    },
+    {
+      "chroma_match_count": 0,
+      "exists_in_chroma": false,
+      "exists_in_either": false,
+      "exists_in_structured_catalog": false,
+      "expected_id": "hacktricks-cdff3d9d4db095d57a8c-c0004",
+      "parent_document_id": "hacktricks-cdff3d9d4db095d57a8c",
+      "question_id": "RAGQ-026",
+      "repository": "HackTricks",
+      "source_relative_path": "src/pentesting-web/rate-limit-bypass.md",
+      "structured_catalog_match_count": 0
+    },
+    {
+      "chroma_match_count": 0,
+      "exists_in_chroma": false,
+      "exists_in_either": false,
+      "exists_in_structured_catalog": false,
+      "expected_id": "nuclei-CVE-2020-11515-info-1",
+      "parent_document_id": "nuclei-CVE-2020-11515",
+      "question_id": "RAGQ-027",
+      "repository": "Nuclei-Templates",
+      "source_relative_path": "http/cves/2020/CVE-2020-11515.yaml",
+      "structured_catalog_match_count": 0
+    },
+    {
+      "chroma_match_count": 0,
+      "exists_in_chroma": false,
+      "exists_in_either": false,
+      "exists_in_structured_catalog": false,
+      "expected_id": "patt-c4cf4dfc2d19a0bd-c0004",
+      "parent_document_id": "patt-c4cf4dfc2d19a0bd",
+      "question_id": "RAGQ-028",
+      "repository": "PayloadsAllTheThings",
+      "source_relative_path": "API Key Leaks/README.md",
+      "structured_catalog_match_count": 0
+    },
+    {
+      "chroma_match_count": 3,
+      "exists_in_chroma": true,
+      "exists_in_either": true,
+      "exists_in_structured_catalog": false,
+      "expected_id": "owasp-cheatsheetseries-password-storage-cheat-sheet--0004",
+      "parent_document_id": "owasp-cheatsheetseries-password-storage-cheat-sheet",
+      "question_id": "RAGQ-029",
+      "repository": "CheatSheetSeries",
+      "source_relative_path": "cheatsheets/Password_Storage_Cheat_Sheet.md",
+      "structured_catalog_match_count": 0
+    },
+    {
+      "chroma_match_count": 1,
+      "exists_in_chroma": true,
+      "exists_in_either": true,
+      "exists_in_structured_catalog": false,
+      "expected_id": "hacktricks-cc80a077e8e794728cca-c0002",
+      "parent_document_id": "hacktricks-cc80a077e8e794728cca",
+      "question_id": "RAGQ-030",
+      "repository": "HackTricks",
+      "source_relative_path": "src/windows-hardening/active-directory-methodology/kerberos-authentication.md",
+      "structured_catalog_match_count": 0
+    },
+    {
+      "chroma_match_count": 2,
+      "exists_in_chroma": true,
+      "exists_in_either": true,
+      "exists_in_structured_catalog": false,
+      "expected_id": "hacktricks-5e2bef7fe2867354e411-c0001",
+      "parent_document_id": "hacktricks-5e2bef7fe2867354e411",
+      "question_id": "RAGQ-031",
+      "repository": "HackTricks",
+      "source_relative_path": "src/pentesting-web/sql-injection/postgresql-injection/network-privesc-port-scanner-and-ntlm-chanllenge-response-disclosure.md",
+      "structured_catalog_match_count": 0
+    },
+    {
+      "chroma_match_count": 0,
+      "exists_in_chroma": false,
+      "exists_in_either": false,
+      "exists_in_structured_catalog": false,
+      "expected_id": "hacktricks-ecc9252228d806e9def7-c0004",
+      "parent_document_id": "hacktricks-ecc9252228d806e9def7",
+      "question_id": "RAGQ-032",
+      "repository": "HackTricks",
+      "source_relative_path": "src/windows-hardening/active-directory-methodology/kerberoast.md",
+      "structured_catalog_match_count": 0
+    },
+    {
+      "chroma_match_count": 0,
+      "exists_in_chroma": false,
+      "exists_in_either": false,
+      "exists_in_structured_catalog": false,
+      "expected_id": "hacktricks-9c0cdb4cd2f68c681cb3-c0002",
+      "parent_document_id": "hacktricks-9c0cdb4cd2f68c681cb3",
+      "question_id": "RAGQ-033",
+      "repository": "HackTricks",
+      "source_relative_path": "src/windows-hardening/active-directory-methodology/asreproast.md",
+      "structured_catalog_match_count": 0
+    },
+    {
+      "chroma_match_count": 0,
+      "exists_in_chroma": false,
+      "exists_in_either": false,
+      "exists_in_structured_catalog": false,
+      "expected_id": "patt-93e0f8ca9469ff58-c0001",
+      "parent_document_id": "patt-93e0f8ca9469ff58",
+      "question_id": "RAGQ-034",
+      "repository": "PayloadsAllTheThings",
+      "source_relative_path": "Account Takeover/mfa-bypass.md",
+      "structured_catalog_match_count": 0
+    },
+    {
+      "chroma_match_count": 1,
+      "exists_in_chroma": true,
+      "exists_in_either": true,
+      "exists_in_structured_catalog": false,
+      "expected_id": "owasp-cheatsheetseries-session-management-cheat-sheet--0012",
+      "parent_document_id": "owasp-cheatsheetseries-session-management-cheat-sheet",
+      "question_id": "RAGQ-035",
+      "repository": "CheatSheetSeries",
+      "source_relative_path": "cheatsheets/Session_Management_Cheat_Sheet.md",
+      "structured_catalog_match_count": 0
+    },
+    {
+      "chroma_match_count": 0,
+      "exists_in_chroma": false,
+      "exists_in_either": false,
+      "exists_in_structured_catalog": false,
+      "expected_id": "hacktricks-fef534c344f97748bf0f-c0003",
+      "parent_document_id": "hacktricks-fef534c344f97748bf0f",
+      "question_id": "RAGQ-036",
+      "repository": "HackTricks",
+      "source_relative_path": "src/linux-hardening/interesting-files-permissions/suid-shared-library-and-linker-abuse.md",
+      "structured_catalog_match_count": 0
+    },
+    {
+      "chroma_match_count": 0,
+      "exists_in_chroma": false,
+      "exists_in_either": true,
+      "exists_in_structured_catalog": true,
+      "expected_id": "gtfobins-c51c8ba30acc749a8f-shell-0",
+      "parent_document_id": "gtfobins-c51c8ba30acc749a8f",
+      "question_id": "RAGQ-037",
+      "repository": "GTFOBins",
+      "source_relative_path": "_gtfobins/sudo",
+      "structured_catalog_match_count": 1
+    },
+    {
+      "chroma_match_count": 0,
+      "exists_in_chroma": false,
+      "exists_in_either": false,
+      "exists_in_structured_catalog": false,
+      "expected_id": "hacktricks-fc0ac09a7e2d383ce453-c0002",
+      "parent_document_id": "hacktricks-fc0ac09a7e2d383ce453",
+      "question_id": "RAGQ-038",
+      "repository": "HackTricks",
+      "source_relative_path": "src/linux-hardening/interesting-files-permissions/linux-capabilities.md",
+      "structured_catalog_match_count": 0
+    },
+    {
+      "chroma_match_count": 0,
+      "exists_in_chroma": false,
+      "exists_in_either": false,
+      "exists_in_structured_catalog": false,
+      "expected_id": "hacktricks-db4ca8d5f32f750d3207-c0000",
+      "parent_document_id": "hacktricks-db4ca8d5f32f750d3207",
+      "question_id": "RAGQ-039",
+      "repository": "HackTricks",
+      "source_relative_path": "src/linux-hardening/processes-crontab-systemd-dbus/cron-and-systemd-timers.md",
+      "structured_catalog_match_count": 0
+    },
+    {
+      "chroma_match_count": 0,
+      "exists_in_chroma": false,
+      "exists_in_either": false,
+      "exists_in_structured_catalog": false,
+      "expected_id": "hacktricks-b0aee959c6d0b8078a13-c0004",
+      "parent_document_id": "hacktricks-b0aee959c6d0b8078a13",
+      "question_id": "RAGQ-040",
+      "repository": "HackTricks",
+      "source_relative_path": "src/linux-hardening/main-system-information/sudo-command-abuse.md",
+      "structured_catalog_match_count": 0
+    },
+    {
+      "chroma_match_count": 0,
+      "exists_in_chroma": false,
+      "exists_in_either": false,
+      "exists_in_structured_catalog": false,
+      "expected_id": "hacktricks-f81c0af94ace9d78b060-c0004",
+      "parent_document_id": "hacktricks-f81c0af94ace9d78b060",
+      "question_id": "RAGQ-041",
+      "repository": "HackTricks",
+      "source_relative_path": "src/linux-hardening/containers-namespaces/container-security/protections/namespaces/pid-namespace.md",
+      "structured_catalog_match_count": 0
+    },
+    {
+      "chroma_match_count": 0,
+      "exists_in_chroma": false,
+      "exists_in_either": true,
+      "exists_in_structured_catalog": true,
+      "expected_id": "gtfobins-98f9ddb7a8458341f9-shell-0",
+      "parent_document_id": "gtfobins-98f9ddb7a8458341f9",
+      "question_id": "RAGQ-042",
+      "repository": "GTFOBins",
+      "source_relative_path": "_gtfobins/minicom",
+      "structured_catalog_match_count": 1
+    },
+    {
+      "chroma_match_count": 0,
+      "exists_in_chroma": false,
+      "exists_in_either": false,
+      "exists_in_structured_catalog": false,
+      "expected_id": "hacktricks-019fcbf92631ad6330ef-c0006",
+      "parent_document_id": "hacktricks-019fcbf92631ad6330ef",
+      "question_id": "RAGQ-043",
+      "repository": "HackTricks",
+      "source_relative_path": "src/windows-hardening/active-directory-methodology/README.md",
+      "structured_catalog_match_count": 0
+    },
+    {
+      "chroma_match_count": 1,
+      "exists_in_chroma": true,
+      "exists_in_either": true,
+      "exists_in_structured_catalog": false,
+      "expected_id": "hacktricks-cc80a077e8e794728cca-c0002",
+      "parent_document_id": "hacktricks-cc80a077e8e794728cca",
+      "question_id": "RAGQ-044",
+      "repository": "HackTricks",
+      "source_relative_path": "src/windows-hardening/active-directory-methodology/kerberos-authentication.md",
+      "structured_catalog_match_count": 0
+    },
+    {
+      "chroma_match_count": 0,
+      "exists_in_chroma": false,
+      "exists_in_either": false,
+      "exists_in_structured_catalog": false,
+      "expected_id": "hacktricks-405b70b762b01e750a8a-c0003",
+      "parent_document_id": "hacktricks-405b70b762b01e750a8a",
+      "question_id": "RAGQ-045",
+      "repository": "HackTricks",
+      "source_relative_path": "src/windows-hardening/active-directory-methodology/sccm-management-point-relay-sql-policy-secrets.md",
+      "structured_catalog_match_count": 0
+    },
+    {
+      "chroma_match_count": 0,
+      "exists_in_chroma": false,
+      "exists_in_either": false,
+      "exists_in_structured_catalog": false,
+      "expected_id": "hacktricks-541d6b089420fb5059a6-c0002",
+      "parent_document_id": "hacktricks-541d6b089420fb5059a6",
+      "question_id": "RAGQ-046",
+      "repository": "HackTricks",
+      "source_relative_path": "src/windows-hardening/active-directory-methodology/dcsync.md",
+      "structured_catalog_match_count": 0
+    },
+    {
+      "chroma_match_count": 0,
+      "exists_in_chroma": false,
+      "exists_in_either": false,
+      "exists_in_structured_catalog": false,
+      "expected_id": "hacktricks-7bd1c3c31328a1d79c1a-c0003",
+      "parent_document_id": "hacktricks-7bd1c3c31328a1d79c1a",
+      "question_id": "RAGQ-047",
+      "repository": "HackTricks",
+      "source_relative_path": "src/windows-hardening/active-directory-methodology/bloodhound.md",
+      "structured_catalog_match_count": 0
+    },
+    {
+      "chroma_match_count": 1,
+      "exists_in_chroma": true,
+      "exists_in_either": true,
+      "exists_in_structured_catalog": false,
+      "expected_id": "hacktricks-ea1d150d5a2b3ed17727-c0004",
+      "parent_document_id": "hacktricks-ea1d150d5a2b3ed17727",
+      "question_id": "RAGQ-048",
+      "repository": "HackTricks",
+      "source_relative_path": "src/windows-hardening/stealing-credentials/credentials-protections.md",
+      "structured_catalog_match_count": 0
+    },
+    {
+      "chroma_match_count": 0,
+      "exists_in_chroma": false,
+      "exists_in_either": true,
+      "exists_in_structured_catalog": true,
+      "expected_id": "lolbas-502ddc3a2327c901c2-cmd000",
+      "parent_document_id": "lolbas-502ddc3a2327c901c2",
+      "question_id": "RAGQ-049",
+      "repository": "LOLBAS",
+      "source_relative_path": "yml/OSBinaries/Cmdl32.yml",
+      "structured_catalog_match_count": 1
+    },
+    {
+      "chroma_match_count": 0,
+      "exists_in_chroma": false,
+      "exists_in_either": false,
+      "exists_in_structured_catalog": false,
+      "expected_id": "cve-CVE-2023-4481-part-0036",
+      "parent_document_id": "cve-CVE-2023-4481",
+      "question_id": "RAGQ-050",
+      "repository": "cvelistV5",
+      "source_relative_path": "cves/2023/4xxx/CVE-2023-4481.json",
+      "structured_catalog_match_count": 0
+    },
+    {
+      "chroma_match_count": 0,
+      "exists_in_chroma": false,
+      "exists_in_either": false,
+      "exists_in_structured_catalog": false,
+      "expected_id": "cve-CVE-2022-39213-record",
+      "parent_document_id": "cve-CVE-2022-39213",
+      "question_id": "RAGQ-051",
+      "repository": "cvelistV5",
+      "source_relative_path": "cves/2022/39xxx/CVE-2022-39213.json",
+      "structured_catalog_match_count": 0
+    },
+    {
+      "chroma_match_count": 0,
+      "exists_in_chroma": false,
+      "exists_in_either": false,
+      "exists_in_structured_catalog": false,
+      "expected_id": "cve-CVE-2021-24019-record",
+      "parent_document_id": "cve-CVE-2021-24019",
+      "question_id": "RAGQ-052",
+      "repository": "cvelistV5",
+      "source_relative_path": "cves/2021/24xxx/CVE-2021-24019.json",
+      "structured_catalog_match_count": 0
+    },
+    {
+      "chroma_match_count": 0,
+      "exists_in_chroma": false,
+      "exists_in_either": false,
+      "exists_in_structured_catalog": false,
+      "expected_id": "nuclei-support-8764cf304b4f924e-1",
+      "parent_document_id": "nuclei-support-8764cf304b4f924e",
+      "question_id": "RAGQ-053",
+      "repository": "Nuclei-Templates",
+      "source_relative_path": ".github/workflows/kev-update.yml",
+      "structured_catalog_match_count": 0
+    },
+    {
+      "chroma_match_count": 0,
+      "exists_in_chroma": false,
+      "exists_in_either": false,
+      "exists_in_structured_catalog": false,
+      "expected_id": "cve-CVE-2016-6565-record",
+      "parent_document_id": "cve-CVE-2016-6565",
+      "question_id": "RAGQ-054",
+      "repository": "cvelistV5",
+      "source_relative_path": "cves/2016/6xxx/CVE-2016-6565.json",
+      "structured_catalog_match_count": 0
+    },
+    {
+      "chroma_match_count": 0,
+      "exists_in_chroma": false,
+      "exists_in_either": false,
+      "exists_in_structured_catalog": false,
+      "expected_id": "cve-CVE-2026-68300-part-0016",
+      "parent_document_id": "cve-CVE-2026-68300",
+      "question_id": "RAGQ-055",
+      "repository": "cvelistV5",
+      "source_relative_path": "cves/2026/68xxx/CVE-2026-68300.json",
+      "structured_catalog_match_count": 0
+    },
+    {
+      "chroma_match_count": 0,
+      "exists_in_chroma": false,
+      "exists_in_either": false,
+      "exists_in_structured_catalog": false,
+      "expected_id": "cve-CVE-2026-46150-part-0014",
+      "parent_document_id": "cve-CVE-2026-46150",
+      "question_id": "RAGQ-056",
+      "repository": "cvelistV5",
+      "source_relative_path": "cves/2026/46xxx/CVE-2026-46150.json",
+      "structured_catalog_match_count": 0
+    },
+    {
+      "chroma_match_count": 0,
+      "exists_in_chroma": false,
+      "exists_in_either": false,
+      "exists_in_structured_catalog": false,
+      "expected_id": "exploitdb-exploit-24944-source-part-0002",
+      "parent_document_id": "exploitdb-exploit-24944",
+      "question_id": "RAGQ-057",
+      "repository": "ExploitDB",
+      "source_relative_path": "exploits/windows/remote/24944.py",
+      "structured_catalog_match_count": 0
+    },
+    {
+      "chroma_match_count": 0,
+      "exists_in_chroma": false,
+      "exists_in_either": false,
+      "exists_in_structured_catalog": false,
+      "expected_id": "ctfwiki-pdf-84712a8750114bac-c0002",
+      "parent_document_id": "ctfwiki-pdf-84712a8750114bac",
+      "question_id": "RAGQ-058",
+      "repository": "CTF-Wiki-English",
+      "source_relative_path": "docs/pwn/linux/stackoverflow/ref/ROP_bamboofox.pdf",
+      "structured_catalog_match_count": 0
+    },
+    {
+      "chroma_match_count": 0,
+      "exists_in_chroma": false,
+      "exists_in_either": false,
+      "exists_in_structured_catalog": false,
+      "expected_id": "exploitdb-shellcode-15879-source",
+      "parent_document_id": "exploitdb-shellcode-15879",
+      "question_id": "RAGQ-059",
+      "repository": "ExploitDB",
+      "source_relative_path": "shellcodes/windows_x86/15879.txt",
+      "structured_catalog_match_count": 0
+    },
+    {
+      "chroma_match_count": 0,
+      "exists_in_chroma": false,
+      "exists_in_either": false,
+      "exists_in_structured_catalog": false,
+      "expected_id": "exploitdb-exploit-20594-source",
+      "parent_document_id": "exploitdb-exploit-20594",
+      "question_id": "RAGQ-060",
+      "repository": "ExploitDB",
+      "source_relative_path": "exploits/unix/remote/20594.txt",
+      "structured_catalog_match_count": 0
+    },
+    {
+      "chroma_match_count": 0,
+      "exists_in_chroma": false,
+      "exists_in_either": false,
+      "exists_in_structured_catalog": false,
+      "expected_id": "exploitdb-shellcode-13316-source",
+      "parent_document_id": "exploitdb-shellcode-13316",
+      "question_id": "RAGQ-061",
+      "repository": "ExploitDB",
+      "source_relative_path": "shellcodes/linux_x86/13316.c",
+      "structured_catalog_match_count": 0
+    },
+    {
+      "chroma_match_count": 0,
+      "exists_in_chroma": false,
+      "exists_in_either": false,
+      "exists_in_structured_catalog": false,
+      "expected_id": "hacktricks-739a7e85752ce9dc97ff-c0005",
+      "parent_document_id": "hacktricks-739a7e85752ce9dc97ff",
+      "question_id": "RAGQ-062",
+      "repository": "HackTricks",
+      "source_relative_path": "src/binary-exploitation/libc-heap/tcache-bin-attack.md",
+      "structured_catalog_match_count": 0
+    },
+    {
+      "chroma_match_count": 0,
+      "exists_in_chroma": false,
+      "exists_in_either": false,
+      "exists_in_structured_catalog": false,
+      "expected_id": "exploitdb-exploit-4862-source-part-0002",
+      "parent_document_id": "exploitdb-exploit-4862",
+      "question_id": "RAGQ-063",
+      "repository": "ExploitDB",
+      "source_relative_path": "exploits/linux/remote/4862.py",
+      "structured_catalog_match_count": 0
+    },
+    {
+      "chroma_match_count": 0,
+      "exists_in_chroma": false,
+      "exists_in_either": false,
+      "exists_in_structured_catalog": false,
+      "expected_id": "ctfwiki-19ed7aa2e3dd7d5ee52d-c0002",
+      "parent_document_id": "ctfwiki-19ed7aa2e3dd7d5ee52d",
+      "question_id": "RAGQ-064",
+      "repository": "CTF-Wiki-English",
+      "source_relative_path": "docs/crypto/asymmetric/rsa/rsa_complex.md",
+      "structured_catalog_match_count": 0
+    },
+    {
+      "chroma_match_count": 0,
+      "exists_in_chroma": false,
+      "exists_in_either": false,
+      "exists_in_structured_catalog": false,
+      "expected_id": "ctfwiki-pdf-536ec7f40e1c9772-c0001",
+      "parent_document_id": "ctfwiki-pdf-536ec7f40e1c9772",
+      "question_id": "RAGQ-065",
+      "repository": "CTF-Wiki-English",
+      "source_relative_path": "docs/crypto/asymmetric/rsa/ref/course-paper-5600-rsa.pdf",
+      "structured_catalog_match_count": 0
+    },
+    {
+      "chroma_match_count": 2,
+      "exists_in_chroma": true,
+      "exists_in_either": true,
+      "exists_in_structured_catalog": false,
+      "expected_id": "ctfwiki-a2f31da9d6a75817f320-c0000",
+      "parent_document_id": "ctfwiki-a2f31da9d6a75817f320",
+      "question_id": "RAGQ-066",
+      "repository": "CTF-Wiki-English",
+      "source_relative_path": "docs/crypto/blockcipher/mode/padding-oracle-attack.md",
+      "structured_catalog_match_count": 0
+    },
+    {
+      "chroma_match_count": 0,
+      "exists_in_chroma": false,
+      "exists_in_either": false,
+      "exists_in_structured_catalog": false,
+      "expected_id": "hacktricks-8ec138cd16b23a4f9851-c0001",
+      "parent_document_id": "hacktricks-8ec138cd16b23a4f9851",
+      "question_id": "RAGQ-067",
+      "repository": "HackTricks",
+      "source_relative_path": "src/crypto/hashes/README.md",
+      "structured_catalog_match_count": 0
+    },
+    {
+      "chroma_match_count": 1,
+      "exists_in_chroma": true,
+      "exists_in_either": true,
+      "exists_in_structured_catalog": false,
+      "expected_id": "ctfwiki-8875f02057c4f9421a0f-c0000",
+      "parent_document_id": "ctfwiki-8875f02057c4f9421a0f",
+      "question_id": "RAGQ-068",
+      "repository": "CTF-Wiki-English",
+      "source_relative_path": "docs/crypto/blockcipher/arx-operations.md",
+      "structured_catalog_match_count": 0
+    },
+    {
+      "chroma_match_count": 0,
+      "exists_in_chroma": false,
+      "exists_in_either": false,
+      "exists_in_structured_catalog": false,
+      "expected_id": "hacktricks-a0de9626eca87e1832ea-c0000",
+      "parent_document_id": "hacktricks-a0de9626eca87e1832ea",
+      "question_id": "RAGQ-069",
+      "repository": "HackTricks",
+      "source_relative_path": "src/crypto/ctf-workflow/README.md",
+      "structured_catalog_match_count": 0
+    },
+    {
+      "chroma_match_count": 1,
+      "exists_in_chroma": true,
+      "exists_in_either": true,
+      "exists_in_structured_catalog": false,
+      "expected_id": "owasp-cheatsheetseries-cryptographic-storage-cheat-sheet--0004",
+      "parent_document_id": "owasp-cheatsheetseries-cryptographic-storage-cheat-sheet",
+      "question_id": "RAGQ-070",
+      "repository": "CheatSheetSeries",
+      "source_relative_path": "cheatsheets/Cryptographic_Storage_Cheat_Sheet.md",
+      "structured_catalog_match_count": 0
+    },
+    {
+      "chroma_match_count": 0,
+      "exists_in_chroma": false,
+      "exists_in_either": false,
+      "exists_in_structured_catalog": false,
+      "expected_id": "hacktricks-5c794dca4b10a5595eac-c0000",
+      "parent_document_id": "hacktricks-5c794dca4b10a5595eac",
+      "question_id": "RAGQ-071",
+      "repository": "HackTricks",
+      "source_relative_path": "src/windows-hardening/lateral-movement/README.md",
+      "structured_catalog_match_count": 0
+    },
+    {
+      "chroma_match_count": 0,
+      "exists_in_chroma": false,
+      "exists_in_either": false,
+      "exists_in_structured_catalog": false,
+      "expected_id": "hacktricks-639f2acb9e3b6e087dfe-c0003",
+      "parent_document_id": "hacktricks-639f2acb9e3b6e087dfe",
+      "question_id": "RAGQ-072",
+      "repository": "HackTricks",
+      "source_relative_path": "src/network-services-pentesting/pentesting-web/roundcube.md",
+      "structured_catalog_match_count": 0
+    },
+    {
+      "chroma_match_count": 0,
+      "exists_in_chroma": false,
+      "exists_in_either": false,
+      "exists_in_structured_catalog": false,
+      "expected_id": "hacktricks-e760cfff72a03bd0f683-c0002",
+      "parent_document_id": "hacktricks-e760cfff72a03bd0f683",
+      "question_id": "RAGQ-073",
+      "repository": "HackTricks",
+      "source_relative_path": "src/generic-hacking/tunneling-and-port-forwarding.md",
+      "structured_catalog_match_count": 0
+    },
+    {
+      "chroma_match_count": 0,
+      "exists_in_chroma": false,
+      "exists_in_either": false,
+      "exists_in_structured_catalog": false,
+      "expected_id": "hacktricks-5c42b15182d16b604683-c0002",
+      "parent_document_id": "hacktricks-5c42b15182d16b604683",
+      "question_id": "RAGQ-074",
+      "repository": "HackTricks",
+      "source_relative_path": "src/windows-hardening/active-directory-methodology/ad-certificates/domain-persistence.md",
+      "structured_catalog_match_count": 0
+    },
+    {
+      "chroma_match_count": 0,
+      "exists_in_chroma": false,
+      "exists_in_either": true,
+      "exists_in_structured_catalog": true,
+      "expected_id": "lolbas-07bac481df66fb66fb-cmd001",
+      "parent_document_id": "lolbas-07bac481df66fb66fb",
+      "question_id": "RAGQ-075",
+      "repository": "LOLBAS",
+      "source_relative_path": "yml/OSBinaries/Rpcping.yml",
+      "structured_catalog_match_count": 1
+    },
+    {
+      "chroma_match_count": 0,
+      "exists_in_chroma": false,
+      "exists_in_either": true,
+      "exists_in_structured_catalog": true,
+      "expected_id": "metasploit_outflank-dumpert_lsass_memory_dump_zeek_logs",
+      "parent_document_id": "metasploit_outflank-dumpert_lsass_memory_dump_zeek_logs",
+      "question_id": "RAGQ-076",
+      "repository": "Security-Datasets",
+      "source_relative_path": "datasets/compound/LSASS_campaign_06/metasploit_outflank-dumpert_lsass_memory_dump_zeek_logs.zip",
+      "structured_catalog_match_count": 1
+    },
+    {
+      "chroma_match_count": 0,
+      "exists_in_chroma": false,
+      "exists_in_either": false,
+      "exists_in_structured_catalog": false,
+      "expected_id": "hacktricks-430e951597fefca51557-c0014",
+      "parent_document_id": "hacktricks-430e951597fefca51557",
+      "question_id": "RAGQ-077",
+      "repository": "HackTricks",
+      "source_relative_path": "src/generic-methodologies-and-resources/pentesting-wifi/evil-twin-eap-tls.md",
+      "structured_catalog_match_count": 0
+    },
+    {
+      "chroma_match_count": 0,
+      "exists_in_chroma": false,
+      "exists_in_either": false,
+      "exists_in_structured_catalog": false,
+      "expected_id": "security-datasets-2d2a0fb08d6403a6",
+      "parent_document_id": "security-datasets-2d2a0fb08d6403a6",
+      "question_id": "RAGQ-078",
+      "repository": "Security-Datasets",
+      "source_relative_path": "docs/notebooks/atomic/aws/intro.md",
+      "structured_catalog_match_count": 0
+    },
+    {
+      "chroma_match_count": 0,
+      "exists_in_chroma": false,
+      "exists_in_either": false,
+      "exists_in_structured_catalog": false,
+      "expected_id": "nuclei-azure-appservice-insights-not-enabled-info-1",
+      "parent_document_id": "nuclei-azure-appservice-insights-not-enabled",
+      "question_id": "RAGQ-079",
+      "repository": "Nuclei-Templates",
+      "source_relative_path": "cloud/azure/appservice/azure-appservice-insights-not-enabled.yaml",
+      "structured_catalog_match_count": 0
+    },
+    {
+      "chroma_match_count": 0,
+      "exists_in_chroma": false,
+      "exists_in_either": false,
+      "exists_in_structured_catalog": false,
+      "expected_id": "nuclei-gcloud-org-allowed-apis-info-1",
+      "parent_document_id": "nuclei-gcloud-org-allowed-apis",
+      "question_id": "RAGQ-080",
+      "repository": "Nuclei-Templates",
+      "source_relative_path": "cloud/gcp/resourcemanager/gcloud-org-allowed-apis.yaml",
+      "structured_catalog_match_count": 0
+    },
+    {
+      "chroma_match_count": 0,
+      "exists_in_chroma": false,
+      "exists_in_either": false,
+      "exists_in_structured_catalog": false,
+      "expected_id": "nuclei-gcloud-iam-unrestricted-decryption-info-1",
+      "parent_document_id": "nuclei-gcloud-iam-unrestricted-decryption",
+      "question_id": "RAGQ-081",
+      "repository": "Nuclei-Templates",
+      "source_relative_path": "cloud/gcp/iam/gcloud-iam-unrestricted-decryption.yaml",
+      "structured_catalog_match_count": 0
+    },
+    {
+      "chroma_match_count": 0,
+      "exists_in_chroma": false,
+      "exists_in_either": false,
+      "exists_in_structured_catalog": false,
+      "expected_id": "nuclei-CVE-2026-116070-info-1",
+      "parent_document_id": "nuclei-CVE-2026-116070",
+      "question_id": "RAGQ-082",
+      "repository": "Nuclei-Templates",
+      "source_relative_path": "http/cves/2026/CVE-2026-116070.yaml",
+      "structured_catalog_match_count": 0
+    },
+    {
+      "chroma_match_count": 0,
+      "exists_in_chroma": false,
+      "exists_in_either": false,
+      "exists_in_structured_catalog": false,
+      "expected_id": "nuclei-ingress-nginx-valid-admission-http-1",
+      "parent_document_id": "nuclei-ingress-nginx-valid-admission",
+      "question_id": "RAGQ-083",
+      "repository": "Nuclei-Templates",
+      "source_relative_path": "http/misconfiguration/ingress-nginx-valid-admission.yaml",
+      "structured_catalog_match_count": 0
+    },
+    {
+      "chroma_match_count": 0,
+      "exists_in_chroma": false,
+      "exists_in_either": false,
+      "exists_in_structured_catalog": false,
+      "expected_id": "nuclei-metadata-service-aws-info-1",
+      "parent_document_id": "nuclei-metadata-service-aws",
+      "question_id": "RAGQ-084",
+      "repository": "Nuclei-Templates",
+      "source_relative_path": "http/misconfiguration/proxy/metadata-aws.yaml",
+      "structured_catalog_match_count": 0
+    },
+    {
+      "chroma_match_count": 0,
+      "exists_in_chroma": false,
+      "exists_in_either": false,
+      "exists_in_structured_catalog": false,
+      "expected_id": "hacktricks-a792e28baf434c24752e-c0008",
+      "parent_document_id": "hacktricks-a792e28baf434c24752e",
+      "question_id": "RAGQ-085",
+      "repository": "HackTricks",
+      "source_relative_path": "src/generic-methodologies-and-resources/pentesting-wifi/wifi-reconnaissance-and-wardriving.md",
+      "structured_catalog_match_count": 0
+    },
+    {
+      "chroma_match_count": 0,
+      "exists_in_chroma": false,
+      "exists_in_either": false,
+      "exists_in_structured_catalog": false,
+      "expected_id": "hacktricks-1c7d0045a2cdf0d26e07-c0002",
+      "parent_document_id": "hacktricks-1c7d0045a2cdf0d26e07",
+      "question_id": "RAGQ-086",
+      "repository": "HackTricks",
+      "source_relative_path": "src/generic-methodologies-and-resources/pentesting-wifi/wpa2-personal-psk.md",
+      "structured_catalog_match_count": 0
+    },
+    {
+      "chroma_match_count": 0,
+      "exists_in_chroma": false,
+      "exists_in_either": false,
+      "exists_in_structured_catalog": false,
+      "expected_id": "hacktricks-359ba077aae48947244a-c0006",
+      "parent_document_id": "hacktricks-359ba077aae48947244a",
+      "question_id": "RAGQ-087",
+      "repository": "HackTricks",
+      "source_relative_path": "src/hardware-physical-access/radio-hacking/pentesting-ble-bluetooth-low-energy.md",
+      "structured_catalog_match_count": 0
+    },
+    {
+      "chroma_match_count": 0,
+      "exists_in_chroma": false,
+      "exists_in_either": false,
+      "exists_in_structured_catalog": false,
+      "expected_id": "hacktricks-3f413b1f53a88dfcc528-c0003",
+      "parent_document_id": "hacktricks-3f413b1f53a88dfcc528",
+      "question_id": "RAGQ-088",
+      "repository": "HackTricks",
+      "source_relative_path": "src/generic-methodologies-and-resources/pentesting-wifi/wifi-direct-and-iot-provisioning.md",
+      "structured_catalog_match_count": 0
+    },
+    {
+      "chroma_match_count": 0,
+      "exists_in_chroma": false,
+      "exists_in_either": false,
+      "exists_in_structured_catalog": false,
+      "expected_id": "hacktricks-ed781e0c8ca98ec5902d-c0013",
+      "parent_document_id": "hacktricks-ed781e0c8ca98ec5902d",
+      "question_id": "RAGQ-089",
+      "repository": "HackTricks",
+      "source_relative_path": "src/hardware-physical-access/firmware-analysis/README.md",
+      "structured_catalog_match_count": 0
+    },
+    {
+      "chroma_match_count": 0,
+      "exists_in_chroma": false,
+      "exists_in_either": false,
+      "exists_in_structured_catalog": false,
+      "expected_id": "hacktricks-4ed6622e7d47a8f065a1-c0004",
+      "parent_document_id": "hacktricks-4ed6622e7d47a8f065a1",
+      "question_id": "RAGQ-090",
+      "repository": "HackTricks",
+      "source_relative_path": "src/mobile-pentesting/android-app-pentesting/content-protocol.md",
+      "structured_catalog_match_count": 0
+    },
+    {
+      "chroma_match_count": 0,
+      "exists_in_chroma": false,
+      "exists_in_either": false,
+      "exists_in_structured_catalog": false,
+      "expected_id": "hacktricks-5255aa75802591e5ba1b-c0006",
+      "parent_document_id": "hacktricks-5255aa75802591e5ba1b",
+      "question_id": "RAGQ-091",
+      "repository": "HackTricks",
+      "source_relative_path": "src/hardware-physical-access/radio-hacking/pentesting-rfid.md",
+      "structured_catalog_match_count": 0
+    },
+    {
+      "chroma_match_count": 0,
+      "exists_in_chroma": false,
+      "exists_in_either": false,
+      "exists_in_structured_catalog": false,
+      "expected_id": "hacktricks-7abfb6a9719b3ad8848d-c0000",
+      "parent_document_id": "hacktricks-7abfb6a9719b3ad8848d",
+      "question_id": "RAGQ-092",
+      "repository": "HackTricks",
+      "source_relative_path": "src/generic-methodologies-and-resources/basic-forensic-methodology/memory-dump-analysis/volatility-cheatsheet.md",
+      "structured_catalog_match_count": 0
+    },
+    {
+      "chroma_match_count": 0,
+      "exists_in_chroma": false,
+      "exists_in_either": false,
+      "exists_in_structured_catalog": false,
+      "expected_id": "hacktricks-460e491137b9c57a8561-c0002",
+      "parent_document_id": "hacktricks-460e491137b9c57a8561",
+      "question_id": "RAGQ-093",
+      "repository": "HackTricks",
+      "source_relative_path": "src/linux-hardening/main-system-information/filesystem-inodes-and-recovery.md",
+      "structured_catalog_match_count": 0
+    },
+    {
+      "chroma_match_count": 2,
+      "exists_in_chroma": true,
+      "exists_in_either": true,
+      "exists_in_structured_catalog": false,
+      "expected_id": "ctfwiki-941c3baed08c34f4d630-c0001",
+      "parent_document_id": "ctfwiki-941c3baed08c34f4d630",
+      "question_id": "RAGQ-094",
+      "repository": "CTF-Wiki-English",
+      "source_relative_path": "docs/misc/prereq.md",
+      "structured_catalog_match_count": 0
+    },
+    {
+      "chroma_match_count": 0,
+      "exists_in_chroma": false,
+      "exists_in_either": false,
+      "exists_in_structured_catalog": false,
+      "expected_id": "hacktricks-bdf2439a9d8426c011fa-c0000",
+      "parent_document_id": "hacktricks-bdf2439a9d8426c011fa",
+      "question_id": "RAGQ-095",
+      "repository": "HackTricks",
+      "source_relative_path": "src/stego/text/README.md",
+      "structured_catalog_match_count": 0
+    },
+    {
+      "chroma_match_count": 0,
+      "exists_in_chroma": false,
+      "exists_in_either": false,
+      "exists_in_structured_catalog": false,
+      "expected_id": "hacktricks-f7e4c89c9a4f66294607-c0001",
+      "parent_document_id": "hacktricks-f7e4c89c9a4f66294607",
+      "question_id": "RAGQ-096",
+      "repository": "HackTricks",
+      "source_relative_path": "src/generic-methodologies-and-resources/basic-forensic-methodology/pcap-inspection/README.md",
+      "structured_catalog_match_count": 0
+    },
+    {
+      "chroma_match_count": 2,
+      "exists_in_chroma": true,
+      "exists_in_either": true,
+      "exists_in_structured_catalog": false,
+      "expected_id": "hacktricks-fe4ba223139974426e39-c0009",
+      "parent_document_id": "hacktricks-fe4ba223139974426e39",
+      "question_id": "RAGQ-097",
+      "repository": "HackTricks",
+      "source_relative_path": "src/generic-methodologies-and-resources/basic-forensic-methodology/windows-forensics/README.md",
+      "structured_catalog_match_count": 0
+    },
+    {
+      "chroma_match_count": 2,
+      "exists_in_chroma": true,
+      "exists_in_either": true,
+      "exists_in_structured_catalog": false,
+      "expected_id": "hacktricks-fe4ba223139974426e39-c0009",
+      "parent_document_id": "hacktricks-fe4ba223139974426e39",
+      "question_id": "RAGQ-098",
+      "repository": "HackTricks",
+      "source_relative_path": "src/generic-methodologies-and-resources/basic-forensic-methodology/windows-forensics/README.md",
+      "structured_catalog_match_count": 0
+    },
+    {
+      "chroma_match_count": 0,
+      "exists_in_chroma": false,
+      "exists_in_either": false,
+      "exists_in_structured_catalog": false,
+      "expected_id": "hacktricks-cd40133f33f5afddf88d-c0003",
+      "parent_document_id": "hacktricks-cd40133f33f5afddf88d",
+      "question_id": "RAGQ-099",
+      "repository": "HackTricks",
+      "source_relative_path": "src/privacy/authorized-adversary-emulation-labs.md",
+      "structured_catalog_match_count": 0
+    },
+    {
+      "chroma_match_count": 0,
+      "exists_in_chroma": false,
+      "exists_in_either": true,
+      "exists_in_structured_catalog": true,
+      "expected_id": "sysmon_log4shell_cve2021_44228_java_serialized_object",
+      "parent_document_id": "sysmon_log4shell_cve2021_44228_java_serialized_object",
+      "question_id": "RAGQ-100",
+      "repository": "Security-Datasets",
+      "source_relative_path": "datasets/compound/Log4Shell/sysmon_log4shell_cve2021_44228_java_serialized_object.zip",
+      "structured_catalog_match_count": 1
+    },
+    {
+      "chroma_match_count": 0,
+      "exists_in_chroma": false,
+      "exists_in_either": false,
+      "exists_in_structured_catalog": false,
+      "expected_id": "nuclei-sigma-malware-file-1",
+      "parent_document_id": "nuclei-sigma-malware",
+      "question_id": "RAGQ-101",
+      "repository": "Nuclei-Templates",
+      "source_relative_path": "file/malware/sigma-malware.yaml",
+      "structured_catalog_match_count": 0
+    },
+    {
+      "chroma_match_count": 0,
+      "exists_in_chroma": false,
+      "exists_in_either": true,
+      "exists_in_structured_catalog": true,
+      "expected_id": "nuclei-guide-e51c24e74d94",
+      "parent_document_id": "nuclei-guide-e51c24e74d94",
+      "question_id": "RAGQ-102",
+      "repository": "Nuclei-Templates",
+      "source_relative_path": "http/osint/phishing/README.md",
+      "structured_catalog_match_count": 1
+    },
+    {
+      "chroma_match_count": 0,
+      "exists_in_chroma": false,
+      "exists_in_either": false,
+      "exists_in_structured_catalog": false,
+      "expected_id": "hacktricks-656c9c7286b194c3466c-c0007",
+      "parent_document_id": "hacktricks-656c9c7286b194c3466c",
+      "question_id": "RAGQ-103",
+      "repository": "HackTricks",
+      "source_relative_path": "src/generic-methodologies-and-resources/pentesting-network/nmap-summary-esp.md",
+      "structured_catalog_match_count": 0
+    },
+    {
+      "chroma_match_count": 0,
+      "exists_in_chroma": false,
+      "exists_in_either": false,
+      "exists_in_structured_catalog": false,
+      "expected_id": "nuclei-wordpress-wp-user-avatar-http-1",
+      "parent_document_id": "nuclei-wordpress-wp-user-avatar",
+      "question_id": "RAGQ-104",
+      "repository": "Nuclei-Templates",
+      "source_relative_path": "http/technologies/wordpress/plugins/wp-user-avatar.yaml",
+      "structured_catalog_match_count": 0
+    },
+    {
+      "chroma_match_count": 0,
+      "exists_in_chroma": false,
+      "exists_in_either": false,
+      "exists_in_structured_catalog": false,
+      "expected_id": "nuclei-CVE-2026-27454-info-1",
+      "parent_document_id": "nuclei-CVE-2026-27454",
+      "question_id": "RAGQ-105",
+      "repository": "Nuclei-Templates",
+      "source_relative_path": "http/cves/2026/CVE-2026-27454.yaml",
+      "structured_catalog_match_count": 0
+    },
+    {
+      "chroma_match_count": 2,
+      "exists_in_chroma": true,
+      "exists_in_either": true,
+      "exists_in_structured_catalog": false,
+      "expected_id": "owasp-cheatsheetseries-sql-injection-prevention-cheat-sheet--0003",
+      "parent_document_id": "owasp-cheatsheetseries-sql-injection-prevention-cheat-sheet",
+      "question_id": "RAGQ-106",
+      "repository": "CheatSheetSeries",
+      "source_relative_path": "cheatsheets/SQL_Injection_Prevention_Cheat_Sheet.md",
+      "structured_catalog_match_count": 0
+    },
+    {
+      "chroma_match_count": 1,
+      "exists_in_chroma": true,
+      "exists_in_either": true,
+      "exists_in_structured_catalog": false,
+      "expected_id": "patt-837f5751ea751ba9-c0008",
+      "parent_document_id": "patt-837f5751ea751ba9",
+      "question_id": "RAGQ-106",
+      "repository": "PayloadsAllTheThings",
+      "source_relative_path": "SQL Injection/README.md",
+      "structured_catalog_match_count": 0
+    },
+    {
+      "chroma_match_count": 0,
+      "exists_in_chroma": false,
+      "exists_in_either": false,
+      "exists_in_structured_catalog": false,
+      "expected_id": "hacktricks-92f768943da8e88d3f5b-c0013",
+      "parent_document_id": "hacktricks-92f768943da8e88d3f5b",
+      "question_id": "RAGQ-107",
+      "repository": "HackTricks",
+      "source_relative_path": "src/pentesting-web/graphql.md",
+      "structured_catalog_match_count": 0
+    },
+    {
+      "chroma_match_count": 0,
+      "exists_in_chroma": false,
+      "exists_in_either": false,
+      "exists_in_structured_catalog": false,
+      "expected_id": "nuclei-graphql-sangria-detect-http-1",
+      "parent_document_id": "nuclei-graphql-sangria-detect",
+      "question_id": "RAGQ-107",
+      "repository": "Nuclei-Templates",
+      "source_relative_path": "http/technologies/graphql/graphql-sangria-detect.yaml",
+      "structured_catalog_match_count": 0
+    },
+    {
+      "chroma_match_count": 0,
+      "exists_in_chroma": false,
+      "exists_in_either": false,
+      "exists_in_structured_catalog": false,
+      "expected_id": "hacktricks-fef534c344f97748bf0f-c0003",
+      "parent_document_id": "hacktricks-fef534c344f97748bf0f",
+      "question_id": "RAGQ-108",
+      "repository": "HackTricks",
+      "source_relative_path": "src/linux-hardening/interesting-files-permissions/suid-shared-library-and-linker-abuse.md",
+      "structured_catalog_match_count": 0
+    },
+    {
+      "chroma_match_count": 0,
+      "exists_in_chroma": false,
+      "exists_in_either": true,
+      "exists_in_structured_catalog": true,
+      "expected_id": "gtfobins-98f9ddb7a8458341f9-shell-0",
+      "parent_document_id": "gtfobins-98f9ddb7a8458341f9",
+      "question_id": "RAGQ-108",
+      "repository": "GTFOBins",
+      "source_relative_path": "_gtfobins/minicom",
+      "structured_catalog_match_count": 1
+    },
+    {
+      "chroma_match_count": 1,
+      "exists_in_chroma": true,
+      "exists_in_either": true,
+      "exists_in_structured_catalog": false,
+      "expected_id": "how2heap-d6d8f39ba27ffb9707-c0000",
+      "parent_document_id": "how2heap-d6d8f39ba27ffb9707",
+      "question_id": "RAGQ-109",
+      "repository": "how2heap",
+      "source_relative_path": "obsolete/glibc_2.27/tcache_dup.c",
+      "structured_catalog_match_count": 0
+    },
+    {
+      "chroma_match_count": 0,
+      "exists_in_chroma": false,
+      "exists_in_either": false,
+      "exists_in_structured_catalog": false,
+      "expected_id": "hacktricks-739a7e85752ce9dc97ff-c0005",
+      "parent_document_id": "hacktricks-739a7e85752ce9dc97ff",
+      "question_id": "RAGQ-109",
+      "repository": "HackTricks",
+      "source_relative_path": "src/binary-exploitation/libc-heap/tcache-bin-attack.md",
+      "structured_catalog_match_count": 0
+    },
+    {
+      "chroma_match_count": 0,
+      "exists_in_chroma": false,
+      "exists_in_either": true,
+      "exists_in_structured_catalog": true,
+      "expected_id": "cve-CVE-2021-44228-part-0001",
+      "parent_document_id": "cve-CVE-2021-44228",
+      "question_id": "RAGQ-110",
+      "repository": "cvelistV5",
+      "source_relative_path": "cves/2021/44xxx/CVE-2021-44228.json",
+      "structured_catalog_match_count": 1
+    },
+    {
+      "chroma_match_count": 0,
+      "exists_in_chroma": false,
+      "exists_in_either": true,
+      "exists_in_structured_catalog": true,
+      "expected_id": "kev-cve-2021-44228",
+      "parent_document_id": "CVE-2021-44228",
+      "question_id": "RAGQ-110",
+      "repository": "kev-data",
+      "source_relative_path": "known_exploited_vulnerabilities.json",
+      "structured_catalog_match_count": 1
+    },
+    {
+      "chroma_match_count": 0,
+      "exists_in_chroma": false,
+      "exists_in_either": false,
+      "exists_in_structured_catalog": false,
+      "expected_id": "nuclei-CVE-2021-44228-info-1",
+      "parent_document_id": "nuclei-CVE-2021-44228",
+      "question_id": "RAGQ-110",
+      "repository": "Nuclei-Templates",
+      "source_relative_path": "http/cves/2021/CVE-2021-44228.yaml",
+      "structured_catalog_match_count": 0
+    },
+    {
+      "chroma_match_count": 0,
+      "exists_in_chroma": false,
+      "exists_in_either": false,
+      "exists_in_structured_catalog": false,
+      "expected_id": "exploitdb-exploit-51183-source",
+      "parent_document_id": "exploitdb-exploit-51183",
+      "question_id": "RAGQ-110",
+      "repository": "ExploitDB",
+      "source_relative_path": "exploits/java/remote/51183.txt",
+      "structured_catalog_match_count": 0
+    }
+  ]
+}

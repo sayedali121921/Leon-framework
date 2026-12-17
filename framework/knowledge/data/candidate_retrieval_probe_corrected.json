@@ -168,19 +168,12 @@
       "parent_hit@5": 0
     }
   },
-  "embedding_runtime_settings": {
-    "embedding": "nomic-embed-text-v1.5-gguf",
-    "model_path": "C:\\Users\\user\\models\\nomic-embed-text-v1.5.Q4_K_M.gguf",
-    "n_batch": 2048,
-    "n_ctx": 2048,
-    "n_ubatch": 2048
-  },
   "evaluated_questions": 23,
   "evaluation_reference_corpus": {
-    "excluded_expected_references": 92,
+    "structured_path": "C:\\Users\\user\\Desktop\\Project Leon Framework\\framework\\knowledge\\data\\curated_structured_catalog.jsonl",
     "structured_records": 31446,
-    "vector_records": 3695,
-    "verified_expected_references": 25
+    "vector_path": "C:\\Users\\user\\Desktop\\Project Leon Framework\\framework\\knowledge\\data\\curated_vector_pilot.jsonl",
+    "vector_records": 3695
   },
   "excluded_questions_no_indexed_reference": 87,
   "expected_parent_document_absent_from_curated_slice": 87,
@@ -189,17 +182,9 @@
   "expected_source_absent_from_indexed_corpus": 87,
   "expected_source_present_in_curated_slice": 23,
   "expected_source_present_in_indexed_corpus": 23,
-  "isolation_test": {
-    "documents": 10,
-    "questions": 10,
-    "recall_at_1": 1.0,
-    "recall_at_3": 1.0,
-    "recall_at_5": 1.0,
-    "report": "framework/knowledge/data/known_good_subset_isolation_20261217.json"
-  },
   "latency_ms": {
-    "mean": 104.52376181811732,
-    "p50": 106.93809999975201
+    "mean": 104.37312363630389,
+    "p50": 106.76320000038686
   },
   "mrr": 0.07641388023740965,
   "parent_document_match_definition": "same expected repository and path, with a citation ID equal to the explicit parent_document_id resolved from the pinned archive and present in the selected slice; diagnostic document-level match, not chunk-level relevance or entailment",
@@ -208,43 +193,22 @@
     "5": 0
   },
   "parent_document_mrr": 0.0026515151515151512,
-  "precision": 0.12,
-  "precision_review": {
-    "evaluated_question_ids": [
-      "RAGQ-029",
-      "RAGQ-030",
-      "RAGQ-031",
-      "RAGQ-035",
-      "RAGQ-037",
-      "RAGQ-042",
-      "RAGQ-044",
-      "RAGQ-048",
-      "RAGQ-049",
-      "RAGQ-066",
-      "RAGQ-068",
-      "RAGQ-070",
-      "RAGQ-075",
-      "RAGQ-076",
-      "RAGQ-094",
-      "RAGQ-097",
-      "RAGQ-098",
-      "RAGQ-100",
-      "RAGQ-102",
-      "RAGQ-106"
-    ],
-    "judged_unique_parent_candidates": 100,
-    "label_counts": {
-      "not_relevant": 78,
-      "partially_relevant": 10,
-      "relevant": 12
-    },
-    "label_file": "framework/knowledge/archive_audit/relevance_review_20261217.jsonl",
-    "precision_including_partial_at_5": 0.22,
-    "reviewed_questions": 20,
-    "reviewer": "Codex assistant; no independent human reviewer",
-    "strict_precision_at_5": 0.12
+  "precision": null,
+  "precision_evaluation": {
+    "candidate_count_for_reviewed_questions": 0,
+    "candidate_coverage": null,
+    "judged_candidate_count": 0,
+    "k": 5,
+    "method": "strict_precision_relevant_only; partially_relevant reported separately",
+    "not_relevant_count": 0,
+    "partially_relevant_count": 0,
+    "relevant_count": 0,
+    "reviewable_question_count": 23,
+    "reviewed_question_count": 0,
+    "reviewed_question_coverage": 0.0,
+    "reviewers": [],
+    "unjudged_candidate_count": 0
   },
-  "precision_scope": "P@5 on a manually adjudicated 20-question sample; first five unique-source-parent candidates after source interleaving, with k=5 requested per backend. Partial labels are reported separately and are not counted as fully relevant.",
   "questions": 110,
   "recall_against_all_questions": {
     "10": 0.12727272727272726,
@@ -266,16 +230,7 @@
     "10": 0.08695652173913043,
     "5": 0.0
   },
-  "relevance_review": "partial_manual_adjudication_completed: 20 fully reference-verified questions, 100 parent-deduplicated top-5 candidates; labels are not independently reviewed by a second human.",
-  "retrieval_config": {
-    "backend_request_k_per_source": 10,
-    "evaluation_k": [
-      5,
-      10
-    ],
-    "production_k_per_source": 5,
-    "production_max_merged_results": 10
-  },
+  "relevance_review": "not_completed; archive guide requires independent review before interpreting as retrieval quality",
   "status": "partially_reference_validated_candidate_probe",
   "structured_catalog": {
     "backend": "jsonl_fts5",

@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import argparse
+import csv
 from collections import Counter, defaultdict
+import hashlib
 import json
 from pathlib import Path
 import re
@@ -44,6 +46,32 @@ def load_indexed_source_records(*paths: str | Path) -> list[dict[str, Any]]:
                 },
             })
     return records
+
+
+def load_relevance_labels(path: str | Path) -> list[dict[str, str]]:
+    """Load nonblank human labels from the review CSV without accepting AI labels."""
+    labels: list[dict[str, str]] = []
+    with Path(path).open("r", encoding="utf-8-sig", newline="") as handle:
+        reader = csv.DictReader(handle)
+        required = {"question_id", "candidate_sha256", "human_label", "reviewer", "review_method"}
+        if not required.issubset(reader.fieldnames or ()):
+            raise ValueError(f"relevance label CSV must include columns: {', '.join(sorted(required))}")
+        for line_number, row in enumerate(reader, start=2):
+            label = (row.get("human_label") or "").strip().casefold()
+            if not label:
+                continue
+            reviewer = (row.get("reviewer") or "").strip()
+            method = (row.get("review_method") or "").strip().casefold()
+            if not reviewer or method != "human" or reviewer.casefold() in {"codex", "codex assistant", "chatgpt", "openai"}:
+                raise ValueError(f"relevance label at CSV row {line_number} must identify a human reviewer")
+            labels.append({
+                "question_id": (row.get("question_id") or "").strip(),
+                "candidate_sha256": (row.get("candidate_sha256") or "").strip().casefold(),
+                "human_label": label,
+                "reviewer": reviewer,
+                "review_method": method,
+            })
+    return labels
 
 
 def _expectations(question: dict[str, Any]) -> list[dict[str, Any]]:
@@ -148,6 +176,7 @@ def evaluate_candidate_retrieval(
     *,
     source_commits: dict[str, str],
     ks: tuple[int, ...] = (5, 10),
+    relevance_labels: list[dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
     available = 0
     hits: Counter[int] = Counter()
@@ -158,6 +187,8 @@ def evaluate_candidate_retrieval(
     latencies: list[float] = []
     correctness = 0
     citation_total = 0
+    candidate_hashes: dict[str, set[str]] = {}
+    candidate_counts: dict[str, int] = {}
     by_domain: dict[str, dict[str, int]] = defaultdict(lambda: {f"available@{k}": 0 for k in ks} | {f"hit@{k}": 0 for k in ks})
 
     for question in questions:
@@ -170,6 +201,12 @@ def evaluate_candidate_retrieval(
         by_domain[domain]["available_questions"] = by_domain[domain].get("available_questions", 0) + int(source_present)
         started = time.perf_counter()
         results = retrieve(str(question["question"]), max(ks))
+        question_id = str(question.get("question_id", ""))
+        selected_candidates = results[:5]
+        candidate_hashes[question_id] = {
+            hashlib.sha256(str(document).encode("utf-8")).hexdigest() for document in selected_candidates
+        }
+        candidate_counts[question_id] = len(selected_candidates)
         latencies.append((time.perf_counter() - started) * 1000)
         for document in results:
             for match in _CITATION.finditer(document):
@@ -203,6 +240,61 @@ def evaluate_candidate_retrieval(
     corrected_references = any("reference_validation" in question for question in questions)
     reference_denominator = available if corrected_references else total
     parent_denominator = parent_available if corrected_references else total
+    question_by_id = {str(question.get("question_id", "")): question for question in questions}
+    if relevance_labels is None:
+        relevance_labels = []
+    allowed_labels = {"relevant", "partially_relevant", "not_relevant"}
+    judged: dict[tuple[str, str], dict[str, Any]] = {}
+    for item in relevance_labels:
+        question_id = str(item.get("question_id", "")).strip()
+        digest = str(item.get("candidate_sha256", "")).strip().casefold()
+        label = str(item.get("human_label", "")).strip().casefold()
+        reviewer = str(item.get("reviewer", "")).strip()
+        method = str(item.get("review_method", "")).strip().casefold()
+        if label not in allowed_labels:
+            raise ValueError(f"unsupported human relevance label: {label}")
+        if not reviewer or method != "human" or reviewer.casefold() in {"codex", "codex assistant", "chatgpt", "openai"}:
+            raise ValueError("relevance labels must be human-reviewed")
+        key = (question_id, digest)
+        if key in judged:
+            raise ValueError(f"duplicate relevance label for question/candidate: {question_id}")
+        judged[key] = item
+    valid_question_ids = {
+        question_id for question_id, question in question_by_id.items()
+        if not corrected_references or _source_available(question, source_records)
+    }
+    stale = [
+        question_id for question_id, digest in judged
+        if question_id not in valid_question_ids or digest not in candidate_hashes.get(question_id, set())
+    ]
+    if stale:
+        raise ValueError(
+            "relevance labels do not match current top-K candidates: "
+            + ", ".join(sorted(set(stale))[:10])
+        )
+    reviewed_question_ids = {question_id for question_id, _digest in judged}
+    relevant_count = sum(item["human_label"] == "relevant" for item in judged.values())
+    partial_count = sum(item["human_label"] == "partially_relevant" for item in judged.values())
+    not_relevant_count = sum(item["human_label"] == "not_relevant" for item in judged.values())
+    reviewable_candidates = sum(candidate_counts[question_id] for question_id in reviewed_question_ids)
+    precision = relevant_count / len(judged) if judged else None
+    precision_evaluation = {
+        "k": 5,
+        "method": "strict_precision_relevant_only; partially_relevant reported separately",
+        "relevant_count": relevant_count,
+        "partially_relevant_count": partial_count,
+        "not_relevant_count": not_relevant_count,
+        "judged_candidate_count": len(judged),
+        "unjudged_candidate_count": max(0, reviewable_candidates - len(judged)),
+        "candidate_count_for_reviewed_questions": reviewable_candidates,
+        "candidate_coverage": len(judged) / reviewable_candidates if reviewable_candidates else None,
+        "reviewed_question_count": len(reviewed_question_ids),
+        "reviewable_question_count": reference_denominator,
+        "reviewed_question_coverage": (
+            len(reviewed_question_ids) / reference_denominator if reference_denominator else None
+        ),
+        "reviewers": sorted({str(item["reviewer"]).strip() for item in judged.values()}),
+    }
     return {
         "status": "partially_reference_validated_candidate_probe" if corrected_references else "candidate_reference_probe_not_gold",
         "relevance_review": "not_completed; archive guide requires independent review before interpreting as retrieval quality",
@@ -238,7 +330,8 @@ def evaluate_candidate_retrieval(
         "parent_document_mrr": (
             statistics.mean(parent_reciprocal_ranks) if parent_reciprocal_ranks else 0.0
         ),
-        "precision": None,
+        "precision": precision,
+        "precision_evaluation": precision_evaluation,
         "citation_commit_correctness": correctness / citation_total if citation_total else None,
         "citation_count": citation_total,
         "latency_ms": {
@@ -256,6 +349,7 @@ def main() -> int:
     parser.add_argument("--indexed-vector", type=Path, default=DATA_DIR / "curated_vector_pilot.jsonl")
     parser.add_argument("--indexed-structured", type=Path, default=DATA_DIR / "curated_structured_catalog.jsonl")
     parser.add_argument("--output", type=Path, default=Path(__file__).with_name("data") / "candidate_retrieval_probe_corrected.json")
+    parser.add_argument("--relevance-labels", type=Path)
     args = parser.parse_args()
 
     config = load_config(args.config_dir)
@@ -269,7 +363,10 @@ def main() -> int:
     source_records = load_indexed_source_records(args.indexed_vector, args.indexed_structured)
     lock = json.loads((Path(__file__).with_name("archive_audit") / "source_lock.json").read_text(encoding="utf-8"))
     commits = {item["name"]: item["source_commit"] for item in lock["repositories"]}
-    report = evaluate_candidate_retrieval(questions, source_records, sources.query, source_commits=commits)
+    labels = load_relevance_labels(args.relevance_labels) if args.relevance_labels else None
+    report = evaluate_candidate_retrieval(
+        questions, source_records, sources.query, source_commits=commits, relevance_labels=labels,
+    )
     vector_snapshot = sources.sources["pentest_docs"].snapshot_info()
     vector_snapshot.pop("path", None)
     report["vector_snapshot"] = vector_snapshot
