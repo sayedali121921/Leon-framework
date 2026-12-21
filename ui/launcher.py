@@ -188,6 +188,9 @@ class SetupBridge:
     def start_runtime(self) -> None:
         """Start the pinned local llama-swap proxy after setup has passed."""
         if self.swap_process is not None and self.swap_process.poll() is None:
+            if not self.swap_api_url:
+                raise RuntimeError("The existing llama-swap process has no recorded health URL.")
+            self._wait_for_runtime(self.swap_api_url, self.log_path.parent / "llama-swap.log")
             return
         executable = self.root / "bin" / "llama-swap.exe"
         server_binary = self.root / "bin" / "llama-server.exe"
@@ -218,16 +221,22 @@ class SetupBridge:
                 cwd=str(self.root), stdout=output, stderr=subprocess.STDOUT,
                 creationflags=getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0),
             )
+        self._wait_for_runtime(self.swap_api_url, log_path)
+
+    def _wait_for_runtime(self, base_url: str, log_path: Path) -> None:
         deadline = time.monotonic() + 20
         while time.monotonic() < deadline:
-            if self.swap_process.poll() is not None:
-                self.runtime_error = f"llama-swap exited during startup (code {self.swap_process.returncode}). Check {log_path}."
+            process = self.swap_process
+            if process is None or process.poll() is not None:
+                return_code = process.returncode if process is not None else "unknown"
+                self.runtime_error = f"llama-swap exited during startup (code {return_code}). Check {log_path}."
                 raise RuntimeError(self.runtime_error)
             try:
-                with urlopen(Request(f"http://{listen}/health"), timeout=1) as response:
+                with urlopen(Request(f"{base_url.rstrip('/')}/health"), timeout=1) as response:
                     if response.status == 200:
                         self.runtime_error = None
                         return
+                time.sleep(0.2)
             except OSError:
                 time.sleep(0.2)
         self.runtime_error = f"llama-swap did not become ready. Check {log_path}."
