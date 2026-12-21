@@ -8,16 +8,6 @@ from typing import Any
 from framework.config import AppConfig
 
 
-LLAMA_SWAP_VERSION = "v272"
-LLAMA_SWAP_WINDOWS_SHA256 = "a1784767d662503bdc85649f939747109229306bd818e77a417c52da28c0084c"
-LLAMA_CPP_BUILD = "b12644"
-LLAMA_CPP_ARCHIVE_SHA256 = {
-    "cpu": "245c62729788171ee29259cc7c6a69ed2af79701dc537983d677c841d9076029",
-    "cuda-12.4": "b72264d4a3222828ce9c6a818e38766797948f8503742b217937bfc823929a5d",
-    "cuda-13.5": "410e321c23a55d7422a95b9a18ee8733ff654f3382608a87dd28047ecdf39fcf",
-}
-
-
 def _path_for_llama_swap(value: str | Path) -> str:
     """Serialize native paths and Windows absolute paths independently of host OS."""
     text = str(value)
