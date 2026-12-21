@@ -140,7 +140,7 @@ class TaskStore:
         """Return newest task summaries, optionally scoped to one exact target."""
         if not 1 <= limit <= 1000:
             raise ValueError("limit must be between 1 and 1000")
-        query = "SELECT task_id FROM tasks"
+        query = "SELECT task_id, created_at, updated_at, status, result_json, request_json FROM tasks"
         values: tuple[Any, ...] = ()
         if target is not None:
             query += " WHERE json_extract(request_json, '$.target') = ?"
@@ -148,8 +148,15 @@ class TaskStore:
         query += " ORDER BY created_at DESC LIMIT ?"
         values += (limit,)
         with closing(sqlite3.connect(self.database_path)) as connection:
-            ids = [row[0] for row in connection.execute(query, values).fetchall()]
-        return [self.get_task(task_id) for task_id in ids]
+            rows = connection.execute(query, values).fetchall()
+        return [
+            {
+                "task_id": row[0], "created_at": row[1], "updated_at": row[2],
+                "status": row[3], "result": json.loads(row[4]) if row[4] else None,
+                "request": json.loads(row[5]) if row[5] else None,
+            }
+            for row in rows
+        ]
 
     def list_active_tasks(self) -> list[dict[str, Any]]:
         """Return only queued or executing task records for status reporting."""
@@ -173,7 +180,7 @@ class TaskStore:
             rows = connection.execute(
                 "SELECT task_id, status, request_json FROM tasks "
                 "WHERE status IN ('queued', 'running', 'pending_approval') "
-                "AND request_json IS NOT NULL ORDER BY created_at"
+                "AND request_json IS NOT NULL ORDER BY created_at, rowid"
             ).fetchall()
         return [{"task_id": row[0], "status": row[1], "request": json.loads(row[2])} for row in rows]
 
@@ -232,7 +239,6 @@ class TaskStateStore:
         self.database_path.parent.mkdir(parents=True, exist_ok=True)
         self._lock = threading.Lock()
         self._compaction_lock = threading.Lock()
-        self._compaction_disabled_tasks: set[str] = set()
         self.compactor = compactor
         self.compaction_interval = compaction_interval
         with closing(sqlite3.connect(self.database_path)) as connection, connection:
@@ -297,7 +303,7 @@ class TaskStateStore:
 
     def compact_task_event_history_if_due(self, task_id: str) -> bool:
         """Summarize a configured batch of raw events and persist the structured result."""
-        if self.compactor is None or task_id in self._compaction_disabled_tasks:
+        if self.compactor is None:
             return False
         with self._compaction_lock:
             with closing(sqlite3.connect(self.database_path)) as connection:
@@ -306,6 +312,13 @@ class TaskStateStore:
                     (task_id,),
                 ).fetchone()
                 since_sequence = int(json.loads(previous[1]).get("through_sequence", previous[0])) if previous else 0
+                failure = connection.execute(
+                    "SELECT 1 FROM task_events WHERE task_id = ? AND sequence > ? "
+                    "AND event_type = 'compaction_failure' LIMIT 1",
+                    (task_id, since_sequence),
+                ).fetchone()
+                if failure:
+                    return False
                 rows = connection.execute(
                     "SELECT sequence, timestamp, agent, event_type, content, metadata_json FROM task_events WHERE task_id = ? AND sequence > ? AND event_type != 'compaction_summary' ORDER BY sequence",
                     (task_id, since_sequence),
@@ -324,13 +337,18 @@ class TaskStateStore:
                 })
             try:
                 summary = self.compactor(events)
+                if not isinstance(summary, dict) or set(summary) != {"tried", "confirmed", "open"}:
+                    raise ValueError("compactor must return tried, confirmed, and open sections")
+                for section in ("tried", "confirmed", "open"):
+                    if not isinstance(summary[section], list) or any(not isinstance(item, str) for item in summary[section]):
+                        raise ValueError(f"compaction section {section} must be a list of strings")
+                summary = {section: summary[section][:30] for section in ("tried", "confirmed", "open")}
             except Exception as exc:
                 # Compaction is an optional context optimization. A failed
                 # summarizer must not turn a successfully persisted observation
                 # or verification result into a failed investigation task.
                 # Keep the original append-only events and fall back to the
                 # orchestrator's bounded raw-event handoff for this task.
-                self._compaction_disabled_tasks.add(task_id)
                 timestamp = datetime.now(UTC).isoformat()
                 metadata = {
                     "failure_type": type(exc).__name__,
@@ -348,12 +366,6 @@ class TaskStateStore:
                         ),
                     )
                 return False
-            if not isinstance(summary, dict) or set(summary) != {"tried", "confirmed", "open"}:
-                raise ValueError("compactor must return tried, confirmed, and open sections")
-            for section in ("tried", "confirmed", "open"):
-                if not isinstance(summary[section], list) or any(not isinstance(item, str) for item in summary[section]):
-                    raise ValueError(f"compaction section {section} must be a list of strings")
-            summary = {section: summary[section][:30] for section in ("tried", "confirmed", "open")}
             timestamp = datetime.now(UTC).isoformat()
             metadata = {"through_sequence": events[-1]["sequence"], "event_count": len(events)}
             with self._lock, closing(sqlite3.connect(self.database_path)) as connection, connection:
