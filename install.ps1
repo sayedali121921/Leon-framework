@@ -29,7 +29,7 @@ $python = Get-Command python -ErrorAction SilentlyContinue
 $pythonReady = $false
 if ($python) {
     try {
-        & $python.Source -c 'import sys; raise SystemExit(0 if sys.version_info >= (3,11) else 1)' 2>$null
+        & $python.Source -c 'import sys; raise SystemExit(0 if sys.version_info >= (3,11) and sys.version_info < (3,14) else 1)' 2>$null
         $pythonReady = $LASTEXITCODE -eq 0
     } catch { $pythonReady = $false }
 }
@@ -37,8 +37,8 @@ if (-not $pythonReady) {
     Install-WingetPackage 'Python.Python.3.12'
     $python = Get-Command python -ErrorAction SilentlyContinue
     if (-not $python) { throw 'Python installed, but python.exe is still not discoverable. Restart PowerShell and rerun install.ps1.' }
-    & $python.Source -c 'import sys; raise SystemExit(0 if sys.version_info >= (3,11) else 1)'
-    if ($LASTEXITCODE -ne 0) { throw 'Python 3.11 or newer is required.' }
+    & $python.Source -c 'import sys; raise SystemExit(0 if sys.version_info >= (3,11) and sys.version_info < (3,14) else 1)'
+    if ($LASTEXITCODE -ne 0) { throw 'Python 3.11, 3.12, or 3.13 is required. Select a supported Python interpreter, then rerun install.ps1.' }
 }
 
 if (-not (Test-Path -LiteralPath $VenvPython)) {
