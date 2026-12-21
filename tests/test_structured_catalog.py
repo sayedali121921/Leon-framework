@@ -48,6 +48,17 @@ class StructuredJSONLRAGTests(unittest.TestCase):
 
             self.assertEqual(results, [exact["document"]])
 
+    def test_exact_index_stores_each_record_once_per_normalized_key(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            record = {
+                "id": "cve-record",
+                "document": "CVE-2025-49704 details",
+                "metadata": {"cve_ids": ["CVE-2025-49704"]},
+            }
+            rag = StructuredJSONLRAG(self._write_records(Path(directory), [record]))
+
+            self.assertEqual(rag._exact["cve-2025-49704"], ["cve-record"])
+
     def test_natural_language_terms_use_bm25_instead_of_metadata_insertion_order(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             path = self._write_records(Path(directory), [

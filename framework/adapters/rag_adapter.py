@@ -423,6 +423,7 @@ class StructuredJSONLRAG(RAGSource):
                 record_id = record["id"]
                 self._db.execute("INSERT INTO records(row_id, record_id, document) VALUES (?, ?, ?)", (self._count, record_id, doc))
                 self._db.execute("INSERT INTO record_search(rowid, document) VALUES (?, ?)", (self._count, doc))
+                indexed_terms: set[str] = set()
                 for field in self._EXACT_FIELDS:
                     value = metadata.get(field)
                     if value is None:
@@ -433,12 +434,14 @@ class StructuredJSONLRAG(RAGSource):
                         exact_values = [item_text, *self._IDENTIFIERS.findall(item_text)]
                         for item in exact_values:
                             normalized = item.strip().casefold()
-                            if len(normalized) >= 3:
+                            if len(normalized) >= 3 and normalized not in indexed_terms:
                                 self._exact.setdefault(normalized, []).append(record_id)
+                                indexed_terms.add(normalized)
                         for item in re.split(r"[,;\s]+", item_text):
                             normalized = item.strip().casefold()
-                            if len(normalized) >= 3:
+                            if len(normalized) >= 3 and normalized not in indexed_terms:
                                 self._exact.setdefault(normalized, []).append(record_id)
+                                indexed_terms.add(normalized)
         self._db.commit()
         self._version = digest.hexdigest()
         self._documents_by_id = {
