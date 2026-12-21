@@ -1,5 +1,8 @@
 import unittest
 import tempfile
+import threading
+import time
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from unittest.mock import patch
 
@@ -16,6 +19,32 @@ class FakeModel:
 
 
 class LocalEmbeddingTests(unittest.TestCase):
+    def test_concurrent_cold_requests_load_one_embedding_model(self):
+        from framework.adapters.local_embeddings import _load_embedding_model
+
+        _load_embedding_model.cache_clear()
+        calls = []
+        start = threading.Barrier(8)
+
+        def load_model(**kwargs):
+            calls.append(kwargs)
+            time.sleep(0.05)
+            return FakeModel()
+
+        try:
+            with patch("llama_cpp.Llama", side_effect=load_model):
+                def load():
+                    start.wait(timeout=2)
+                    return _load_embedding_model("concurrent-fixture.gguf", 2048)
+
+                with ThreadPoolExecutor(max_workers=8) as pool:
+                    models = list(pool.map(lambda _index: load(), range(8)))
+        finally:
+            _load_embedding_model.cache_clear()
+
+        self.assertEqual(len(calls), 1)
+        self.assertTrue(all(model is models[0] for model in models))
+
     def test_llama_batch_size_covers_the_embedding_context(self):
         from llama_cpp import Llama
 
