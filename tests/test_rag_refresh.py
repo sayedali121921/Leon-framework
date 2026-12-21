@@ -13,10 +13,12 @@ class FakeCollection:
     def __init__(self, fail_add: bool = False) -> None:
         self.documents = []
         self.fail_add = fail_add
+        self.batch_sizes = []
 
     def add(self, ids, documents, embeddings, metadatas) -> None:
         if self.fail_add:
             raise RuntimeError("add failed")
+        self.batch_sizes.append(len(documents))
         self.documents.extend(zip(documents, embeddings))
 
     def query(self, query_embeddings, n_results):
@@ -41,6 +43,8 @@ class FakeClient:
 
 
 class FakeEmbedding:
+    batch_sizes = []
+
     def __init__(self):
         self.model_path = Path("nomic-fixture.gguf")
 
@@ -48,6 +52,7 @@ class FakeEmbedding:
         return "nomic-embed-text-v1.5-gguf"
 
     def embed_documents(self, documents):
+        self.batch_sizes.append(len(documents))
         return [[float(index + 1)] for index, _ in enumerate(documents)]
 
     def embed_queries(self, queries):
@@ -55,6 +60,28 @@ class FakeEmbedding:
 
 
 class RAGRefreshTests(unittest.TestCase):
+    def test_refresh_embeds_and_writes_a_snapshot_in_bounded_batches(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            source = root / "snapshot.jsonl"
+            records = [
+                {"id": f"record-{index}", "document": f"document {index}", "metadata": {}}
+                for index in range(260)
+            ]
+            source.write_text("".join(json.dumps(record) + "\n" for record in records), encoding="utf-8")
+            client = FakeClient()
+            chromadb = SimpleNamespace(PersistentClient=lambda path: client)
+            FakeEmbedding.batch_sizes = []
+            with patch.dict("sys.modules", {"chromadb": chromadb}), \
+                    patch("framework.rag_refresh.NomicGGUFEmbedding", FakeEmbedding):
+                manifest = refresh_chroma_snapshot(source, root / "store", "catalog", "v1")
+
+            collection = client.collections[manifest["collection"]]
+
+        self.assertEqual(FakeEmbedding.batch_sizes, [128, 128, 4])
+        self.assertEqual(collection.batch_sizes, [128, 128, 4])
+        self.assertEqual([document for document, _embedding in collection.documents], [record["document"] for record in records])
+
     def test_reads_only_operator_prepared_local_jsonl(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             source = Path(directory) / "snapshot.jsonl"

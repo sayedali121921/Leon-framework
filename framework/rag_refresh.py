@@ -12,6 +12,8 @@ from uuid import uuid4
 from framework.orchestrator import EventLogger
 from framework.adapters.local_embeddings import ExplicitHashEmbedding, NomicGGUFEmbedding
 
+RAG_REFRESH_BATCH_SIZE = 128
+
 
 def _read_manifest(path: Path) -> dict[str, Any] | None:
     if not path.is_file():
@@ -115,12 +117,14 @@ def refresh_chroma_snapshot(
         metadata={"hnsw:space": "cosine"},
     )
     try:
-        if documents:
+        for offset in range(0, len(documents), RAG_REFRESH_BATCH_SIZE):
+            end = offset + RAG_REFRESH_BATCH_SIZE
+            batch_documents = documents[offset:end]
             target.add(
-                ids=ids,
-                documents=documents,
-                embeddings=embedding.embed_documents(documents),
-                metadatas=metadata,
+                ids=ids[offset:end],
+                documents=batch_documents,
+                embeddings=embedding.embed_documents(batch_documents),
+                metadatas=metadata[offset:end],
             )
     except Exception as exc:
         try:
