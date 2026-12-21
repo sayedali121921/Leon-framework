@@ -505,7 +505,12 @@ class UnavailableRAG(RAGSource):
         self._nomic_source: RAGSource | None = None
 
     def query(self, text: str, k: int = 5) -> list[str]:
-        if os.environ.get("CYBER_AGENT_EMBEDDING_MODE") == "hash" and self.hash_fallback is not None:
+        if os.environ.get("CYBER_AGENT_EMBEDDING_MODE") == "hash":
+            if self.hash_fallback is None:
+                raise RAGError(
+                    f"local RAG source {self.source_name!r} is unavailable: "
+                    "hash embedding fallback is unavailable"
+                )
             if self._hash_source is None:
                 self._hash_source = self.hash_fallback()
             return self._hash_source.query(text, k)
@@ -520,7 +525,14 @@ class UnavailableRAG(RAGSource):
         raise RAGError(f"local RAG source {self.source_name!r} is unavailable: {self.reason}")
 
     def snapshot_info(self) -> dict[str, object]:
-        if os.environ.get("CYBER_AGENT_EMBEDDING_MODE") == "hash" and self.hash_fallback is not None:
+        if os.environ.get("CYBER_AGENT_EMBEDDING_MODE") == "hash":
+            if self.hash_fallback is None:
+                return {
+                    "backend": "unavailable",
+                    "source": self.source_name,
+                    "version": "unavailable",
+                    "reason": "hash embedding fallback is unavailable",
+                }
             if self._hash_source is None:
                 self._hash_source = self.hash_fallback()
             return self._hash_source.snapshot_info()

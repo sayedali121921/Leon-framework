@@ -24,6 +24,18 @@ class InMemoryRAGTests(unittest.TestCase):
             self.assertEqual(rag.query("fixture"), ["fixture result"])
             self.assertTrue(rag.snapshot_info()["version"])
 
+    def test_explicit_hash_mode_does_not_fall_through_to_nomic(self) -> None:
+        nomic = InMemoryRAG(["nomic result"])
+        rag = UnavailableRAG(
+            "fixture", "native embedding is unavailable",
+            nomic_fallback=lambda: nomic,
+        )
+        with patch.dict("os.environ", {"CYBER_AGENT_EMBEDDING_MODE": "hash"}):
+            with self.assertRaisesRegex(RAGError, "hash embedding fallback is unavailable"):
+                rag.query("fixture")
+
+        self.assertIsNone(rag._nomic_source)
+
 
 class ChromaRAGIdentifierTests(unittest.TestCase):
     def test_exact_cve_identifier_is_resolved_without_vector_search(self) -> None:
