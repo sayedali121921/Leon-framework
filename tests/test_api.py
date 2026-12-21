@@ -497,7 +497,7 @@ class ApiInterfaceTests(unittest.TestCase):
                 missing = client.get("/assets/unknown.js")
             self.assertEqual(page.status_code, 200)
             self.assertIn('id="setup"', page.text)
-            self.assertIn("Project Leon", page.text)
+            self.assertIn("LEON", page.text)
             self.assertIn("tool-capability", page.text)
             self.assertEqual(script.status_code, 200)
             self.assertIn("live_tools_enabled", script.text)
