@@ -29,7 +29,7 @@ def build_app():
         from textual.binding import Binding
         from textual.containers import Horizontal, Vertical
         from textual.screen import ModalScreen, Screen
-        from textual.widgets import Button, Footer, Header, Input, Label, OptionList, RichLog, Select, Static, TextArea
+        from textual.widgets import Button, Footer, Input, Label, OptionList, RichLog, Select, Static, TextArea
         from textual.widgets.option_list import Option
     except ImportError as exc:
         raise RuntimeError("TUI support requires `pip install .[tui]`.") from exc
@@ -78,30 +78,30 @@ def build_app():
     class CyberAgentTUI(App):
         TITLE = "LEON / FIELD CONSOLE"
         CSS = """
-        Screen { layout: vertical; background: #101820; color: #e8eef2; }
-        Header { background: #172630; color: #e8eef2; }
-        Footer { background: #172630; color: #a8b7bf; }
-        #brand { height: 1; padding-left: 1; color: #58d6c3; text-style: bold; }
-        #status { height: 3; margin: 0 1; border: round #38505b; padding: 0 1; background: #172630; color: #e8eef2; }
-        #activity { height: 2; margin: 0 1; border: round #31594f; padding: 0 1; background: #152923; color: #c8f2e8; }
-        #logs { height: 1fr; min-height: 4; margin: 0 1; border: round #2b414b; padding: 0 1; background: #111d25; color: #dce6eb; scrollbar-color: #45616c; }
-        #form { height: auto; margin: 0 1; border: round #38505b; padding: 0 1; background: #172630; }
+        Screen { layout: vertical; background: #090909; color: #e7e7e7; }
+        Footer { background: #000000; color: #aaaaaa; }
+        #brand { height: 1; padding-left: 1; color: #e6b437; text-style: bold; }
+        #status { height: 3; margin: 0 1; border: solid #383838; padding: 0 1; background: #111111; color: #e7e7e7; }
+        #activity { height: 2; margin: 0 1; border: solid #383838; padding: 0 1; background: #111111; color: #e6b437; }
+        #logs { height: 1fr; min-height: 4; margin: 0 1; border: solid #303030; padding: 0 1; background: #0c0c0c; color: #dddddd; scrollbar-color: #a9852b; }
+        #form { height: 11; margin: 0 1; border: solid #383838; padding: 0 1; background: #111111; }
         #target, #preset { width: 1fr; }
-        #target, #preset, #task { background: #101820; color: #e8eef2; border: round #405762; }
+        #target, #preset, #task { background: #090909; color: #e7e7e7; border: solid #444444; }
+        #target:focus, #preset:focus, #task:focus { border: solid #e6b437; }
         #task { height: 3; }
         #form-row { height: 3; }
-        #notice { height: 1; padding-left: 2; color: #f0c477; }
-        Button { min-width: 16; border: none; background: #263c46; color: #e8eef2; }
-        Button:focus { border: tall #58d6c3; }
-        Button.-primary { background: #278f83; color: #071c1a; text-style: bold; }
-        Button.-success { background: #25766c; color: #f3fffc; text-style: bold; }
-        Button.-warning { background: #775a2d; color: #fff4dc; text-style: bold; }
-        Button.-error { background: #754344; color: #fff0ef; text-style: bold; }
-        #approval-box { width: 80%; height: auto; max-height: 85%; margin: 2 0; padding: 1 2; border: thick #f0c477; background: #1b2b34; align: center middle; }
-        #approval-title { text-style: bold; color: #f0c477; }
-        #approval-task-id { color: #58d6c3; text-style: bold; }
-        #approval-description { color: #e8eef2; }
-        #history-title { text-style: bold; color: #58d6c3; }
+        #notice { height: 1; padding-left: 2; color: #e6b437; }
+        Button { min-width: 16; border: none; background: #252525; color: #e7e7e7; }
+        Button:focus { border: solid #e6b437; }
+        Button.-primary { background: #e6b437; color: #111111; text-style: bold; }
+        Button.-success { background: #e6b437; color: #111111; text-style: bold; }
+        Button.-warning { background: #5a481b; color: #f5df9d; text-style: bold; }
+        Button.-error { background: #562b2b; color: #f0dede; text-style: bold; }
+        #approval-box { width: 80%; height: auto; max-height: 85%; margin: 2 0; padding: 1 2; border: solid #e6b437; background: #111111; align: center middle; }
+        #approval-title { text-style: bold; color: #e6b437; }
+        #approval-task-id { color: #e6b437; text-style: bold; }
+        #approval-description { color: #e7e7e7; }
+        #history-title { text-style: bold; color: #e6b437; }
         """
         BINDINGS = [
             Binding("d", "toggle_details", "Raw details"),
@@ -123,8 +123,7 @@ def build_app():
             self._approval_sent: set[str] = set()
 
         def compose(self) -> ComposeResult:
-            yield Header()
-            yield Static("LEON  /  FIELD CONSOLE  ·  Local security workspace", id="brand")
+            yield Static(">--o--o  LEON / FIELD CONSOLE", id="brand", markup=False)
             yield Static("Connecting to backend…", id="status")
             yield Static("No task selected. Submit a task or open one from history.", id="activity")
             yield Static("SAFE MODE ON | d details | h history | s safety mode | Ctrl+C quit", id="notice")
