@@ -1,5 +1,6 @@
 import tempfile
 import unittest
+import zipfile
 from pathlib import Path
 from subprocess import CompletedProcess
 from types import SimpleNamespace
@@ -13,6 +14,7 @@ from framework.system_check import (
     install_embedding_binding,
     _read_llama_runtime_selection,
     _write_llama_runtime_selection,
+    _extract_verified_zip,
     app_data_dir,
     app_log_dir,
     run_system_check,
@@ -21,6 +23,18 @@ from framework.system_check import (
 
 
 class SystemCheckTests(unittest.TestCase):
+    def test_verified_zip_extraction_rejects_paths_outside_destination(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            archive = root / "runtime.zip"
+            with zipfile.ZipFile(archive, "w") as bundle:
+                bundle.writestr("../outside.txt", "unsafe")
+
+            with self.assertRaisesRegex(RuntimeError, "llama-swap archive contains an unsafe path"):
+                _extract_verified_zip(archive, root / "bin", "llama-swap")
+
+            self.assertFalse((root / "outside.txt").exists())
+
     def test_default_application_data_and_logs_use_platformdirs(self):
         with patch("framework.paths.user_data_dir", return_value="/home/operator/.local/share/CyberAgentFramework"), \
                 patch("framework.paths.user_log_dir", return_value="/home/operator/.local/state/CyberAgentFramework/log"):
