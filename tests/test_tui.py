@@ -14,7 +14,7 @@ class FakeClient:
     def get_backend_status(self):
         return {"active_agent": "recon", "resources": {"ram_used_gb": 2, "ram_total_gb": 8}, "running_tasks": []}
 
-    def stream_task_events(self, _task_id=None):
+    def stream_task_events(self, _task_id=None, *, stop_event=None):
         raise APIUnavailable("fixture disconnect")
         yield {}
 
@@ -23,6 +23,46 @@ class FakeClient:
 
 
 class TUITests(unittest.IsolatedAsyncioTestCase):
+    async def test_status_poll_does_not_start_a_second_request_while_one_is_running(self):
+        started = threading.Event()
+        release = threading.Event()
+        calls = []
+
+        class SlowClient(FakeClient):
+            def get_backend_status(self):
+                calls.append(True)
+                started.set()
+                release.wait(timeout=2)
+                return super().get_backend_status()
+
+        with patch("framework.interface.tui.APIClient", SlowClient):
+            app = build_app()()
+            async with app.run_test(size=(80, 24)) as _pilot:
+                await asyncio.to_thread(started.wait, 1)
+                app._refresh_status()
+                await asyncio.sleep(0.05)
+                self.assertEqual(len(calls), 1)
+                release.set()
+
+    async def test_unmount_stops_and_joins_the_event_reader(self):
+        started = threading.Event()
+        stopped = threading.Event()
+
+        class WaitingClient(FakeClient):
+            def stream_task_events(self, _task_id=None, *, stop_event=None):
+                started.set()
+                while not stop_event.wait(0.05):
+                    yield {"task_id": "task-1", "message": "still connected"}
+                stopped.set()
+
+        with patch("framework.interface.tui.APIClient", WaitingClient):
+            app = build_app()()
+            async with app.run_test(size=(80, 24)) as _pilot:
+                await asyncio.to_thread(started.wait, 1)
+
+        self.assertTrue(stopped.is_set())
+        self.assertFalse(app._stream_thread.is_alive())
+
     async def test_app_renders_with_basic_terminal_size_and_disconnect_notice(self):
         with patch("framework.interface.tui.APIClient", FakeClient):
             app = build_app()()

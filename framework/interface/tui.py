@@ -118,6 +118,7 @@ def build_app():
             self.task_id: str | None = None
             self._stream_thread: threading.Thread | None = None
             self._stop = threading.Event()
+            self._status_request_lock = threading.Lock()
             self._pending_task: str | None = None
             self._approval_sent: set[str] = set()
 
@@ -157,7 +158,7 @@ def build_app():
         def _stream_events(self) -> None:
             while not self._stop.is_set():
                 try:
-                    for event in self.client.stream_task_events(self.task_id):
+                    for event in self.client.stream_task_events(self.task_id, stop_event=self._stop):
                         if self._stop.is_set():
                             break
                         if not self.task_id or event.get("task_id") != self.task_id:
@@ -181,6 +182,9 @@ def build_app():
                 pass
 
         def _refresh_status(self) -> None:
+            if not self._status_request_lock.acquire(blocking=False):
+                return
+
             def request():
                 try:
                     status = self.client.get_backend_status()
@@ -213,6 +217,8 @@ def build_app():
                     self.call_from_thread(self._set_status, f"Backend unavailable: {exc}")
                 except Exception as exc:
                     self.call_from_thread(self._set_status, f"Could not read backend status: {exc}")
+                finally:
+                    self._status_request_lock.release()
             threading.Thread(target=request, name="agenttui-status", daemon=True).start()
 
         def _set_status(self, text: str) -> None:
@@ -336,6 +342,8 @@ def build_app():
         def on_unmount(self) -> None:
             self._stop.set()
             self.client.close()
+            if self._stream_thread is not None:
+                self._stream_thread.join(timeout=1)
 
     class ConfirmScreen(ModalScreen[bool]):
         BINDINGS = [Binding("y", "yes", "Confirm"), Binding("n", "no", "Cancel"), Binding("escape", "no", "Cancel")]

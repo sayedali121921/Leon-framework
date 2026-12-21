@@ -6,6 +6,7 @@ const state = {
   selectedTask: null,
   degraded: false,
   ws: null,
+  statusRefreshInFlight: false,
   backendUnavailableReported: false,
 };
 const terminal = new Set(['completed', 'error', 'rejected', 'timed_out']);
@@ -202,6 +203,8 @@ function updateActivityVisual(runningTasks, activeAgent) {
 }
 
 async function refreshStatus() {
+  if (state.statusRefreshInFlight) return;
+  state.statusRefreshInFlight = true;
   try {
     const status = await api('/status');
     $('connection').textContent = 'Backend connected';
@@ -240,6 +243,8 @@ async function refreshStatus() {
       addLog({ message: friendly(error), raw: error.message });
       state.backendUnavailableReported = true;
     }
+  } finally {
+    state.statusRefreshInFlight = false;
   }
 }
 
