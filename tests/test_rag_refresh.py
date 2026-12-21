@@ -82,6 +82,31 @@ class RAGRefreshTests(unittest.TestCase):
         self.assertEqual(collection.batch_sizes, [128, 128, 4])
         self.assertEqual([document for document, _embedding in collection.documents], [record["document"] for record in records])
 
+    def test_late_invalid_record_cleans_staging_collection_and_keeps_active_snapshot(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            persist = root / "store"
+            persist.mkdir()
+            previous_manifest = '{"collection":"legacy","version":"v1"}'
+            (persist / "snapshot.json").write_text(previous_manifest, encoding="utf-8")
+            source = root / "snapshot.jsonl"
+            records = [
+                {"id": f"record-{index}", "document": f"document {index}", "metadata": {}}
+                for index in range(128)
+            ]
+            records.append({"id": "record-0", "document": "duplicate", "metadata": {}})
+            source.write_text("".join(json.dumps(record) + "\n" for record in records), encoding="utf-8")
+            client = FakeClient()
+            chromadb = SimpleNamespace(PersistentClient=lambda path: client)
+            FakeEmbedding.batch_sizes = []
+            with patch.dict("sys.modules", {"chromadb": chromadb}), \
+                    patch("framework.rag_refresh.NomicGGUFEmbedding", FakeEmbedding):
+                with self.assertRaisesRegex(ValueError, "document ids must be unique"):
+                    refresh_chroma_snapshot(source, persist, "catalog", "v2")
+            self.assertEqual(FakeEmbedding.batch_sizes, [128])
+            self.assertEqual(set(client.collections), {"legacy"})
+            self.assertEqual((persist / "snapshot.json").read_text(encoding="utf-8"), previous_manifest)
+
     def test_reads_only_operator_prepared_local_jsonl(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             source = Path(directory) / "snapshot.jsonl"
