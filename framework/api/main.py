@@ -229,6 +229,7 @@ def create_app(
     app.state.max_queued_tasks = max_queued_tasks
     app.state.task_wakeup = asyncio.Event()
     app.state.task_shutdown = asyncio.Event()
+    app.state.stream_loop = None
     active_verification_scope = verification_scope or load_target_scope()
     verifier = DeterministicVerifier(orchestrator.state, active_verification_scope)
     app.state.deterministic_verifier = verifier
@@ -238,6 +239,17 @@ def create_app(
     event_lock = threading.Lock()
     stream_ticket_lock = threading.Lock()
     stream_tickets: dict[str, float] = {}
+    stream_subscribers: set[asyncio.Queue[None]] = set()
+
+    def _notify_stream_subscribers() -> None:
+        for subscriber in tuple(stream_subscribers):
+            if not subscriber.full():
+                subscriber.put_nowait(None)
+
+    def notify_streams() -> None:
+        loop = app.state.stream_loop
+        if loop is not None and loop.is_running():
+            loop.call_soon_threadsafe(_notify_stream_subscribers)
 
     def publish(task_id: str, event_type: str, raw: dict[str, Any], message: str | None = None) -> None:
         detail = {"event": event_type, "message": message or format_task_activity_message({"detail": {"event": event_type}}), **raw}
@@ -251,6 +263,7 @@ def create_app(
                     "detail": detail, "task_id": task_id, "latency_ms": 0,
                     "previous_hash": "", "event_hash": str(uuid.uuid4()),
                 })
+        notify_streams()
 
     approval_gate = ApprovalGate(task_store, publish)
     app.state.approval_gate = approval_gate
@@ -648,11 +661,18 @@ def create_app(
         app.state.running_tasks = workers
         app.state.recovery_tasks = workers
         app.state.task_wakeup.set()
+        app.state.stream_loop = asyncio.get_running_loop()
+        event_logger = getattr(orchestrator, "logger", None)
+        if event_logger:
+            event_logger.add_listener(notify_streams)
         try:
             yield
         finally:
             app.state.task_shutdown.set()
             app.state.task_wakeup.set()
+            if event_logger:
+                event_logger.remove_listener(notify_streams)
+            app.state.stream_loop = None
             approval_gate.interrupt_pending()
             _done, pending = await asyncio.wait(workers, timeout=10)
             if pending:
@@ -857,10 +877,12 @@ def create_app(
             await websocket.close(code=4401, reason="authentication required")
             return
         logger = getattr(orchestrator, "logger", None)
-        last_event_id, initial_events = logger.snapshot_events_for_stream(task_id) if logger else (0, [])
-        await websocket.accept()
+        subscriber: asyncio.Queue[None] = asyncio.Queue(maxsize=1)
+        stream_subscribers.add(subscriber)
         seen: set[str] = set()
         try:
+            last_event_id, initial_events = logger.snapshot_events_for_stream(task_id) if logger else (0, [])
+            await websocket.accept()
             while True:
                 if logger:
                     events = initial_events
@@ -890,8 +912,13 @@ def create_app(
                             "type": event.get("detail", {}).get("event", event.get("component")),
                             "message": format_task_activity_message(event), "raw": event,
                         })
-                await asyncio.sleep(0.25)
+                try:
+                    await asyncio.wait_for(subscriber.get(), timeout=1.0)
+                except TimeoutError:
+                    continue
         except WebSocketDisconnect:
             return
+        finally:
+            stream_subscribers.discard(subscriber)
 
     return app

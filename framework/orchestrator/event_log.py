@@ -10,7 +10,7 @@ from contextlib import closing
 from dataclasses import asdict, dataclass
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any, Iterable
+from typing import Any, Callable, Iterable
 
 
 VALID_EVENT_STATUSES = {"ok", "low_confidence", "fallback", "error", "sandbox_violation"}
@@ -35,10 +35,21 @@ class EventLogger:
         self.database_path = Path(database_path)
         self.database_path.parent.mkdir(parents=True, exist_ok=True)
         self._lock = threading.Lock()
+        self._listener_lock = threading.Lock()
+        self._listeners: set[Callable[[], None]] = set()
         self._initialize()
 
     def _connect(self) -> sqlite3.Connection:
         return sqlite3.connect(self.database_path, timeout=5, check_same_thread=False)
+
+    def add_listener(self, listener: Callable[[], None]) -> None:
+        """Register a lightweight callback after a durable event is written."""
+        with self._listener_lock:
+            self._listeners.add(listener)
+
+    def remove_listener(self, listener: Callable[[], None]) -> None:
+        with self._listener_lock:
+            self._listeners.discard(listener)
 
     def _initialize(self) -> None:
         with closing(self._connect()) as connection, connection:
@@ -122,6 +133,14 @@ class EventLogger:
                 "INSERT INTO events(timestamp, component, status, detail_json, latency_ms, task_id, previous_hash, event_hash) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
                 (event.timestamp, event.component, event.status, json.dumps(event.detail, sort_keys=True), event.latency_ms, event.task_id, previous_hash, digest),
             )
+        with self._listener_lock:
+            listeners = tuple(self._listeners)
+        for listener in listeners:
+            try:
+                listener()
+            except Exception:
+                # A notification must never invalidate a committed audit event.
+                continue
         return event
 
     def list_recent_events(self, limit: int = 100, task_id: str | None = None) -> list[Event]:

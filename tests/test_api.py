@@ -548,6 +548,46 @@ class ApiInterfaceTests(unittest.TestCase):
             self.assertIsInstance(event["message"], str)
             self.assertIn("raw", event)
 
+    def test_websocket_waits_for_new_activity_and_delivers_it_once(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            logger = EventLogger(root / "events.db")
+            orchestrator = Orchestrator(logger=logger)
+            app = create_app(
+                orchestrator, TaskStore(root / "tasks.db"), expected_token="test-token",
+                task_runner=lambda *_: {"status": "ok", "response": "ready"},
+            )
+            received = []
+
+            with TestClient(app) as client:
+                ticket = client.post("/stream-ticket", headers={"X-Token": "test-token"}).json()["ticket"]
+                with patch.object(logger, "export_events_after", wraps=logger.export_events_after) as fetch_events:
+                    with client.websocket_connect(f"/stream?ticket={ticket}&task_id=live-task") as socket:
+                        fetch_events.reset_mock()
+                        time.sleep(0.35)
+                        self.assertEqual(fetch_events.call_count, 0)
+
+                        def receive_one():
+                            try:
+                                received.append(socket.receive_json())
+                            except Exception:
+                                pass
+
+                        receiver = threading.Thread(target=receive_one, daemon=True)
+                        receiver.start()
+                        logger.log("agent", "ok", {"event": "progress"}, task_id="live-task")
+                        receiver.join(timeout=2)
+                        self.assertFalse(receiver.is_alive())
+                        self.assertEqual(received[0]["raw"]["detail"]["event"], "progress")
+
+                        duplicate_receiver = threading.Thread(target=receive_one, daemon=True)
+                        duplicate_receiver.start()
+                        time.sleep(0.35)
+                        self.assertTrue(duplicate_receiver.is_alive())
+
+            duplicate_receiver.join(timeout=1)
+            self.assertEqual(len(received), 1)
+
     def test_websocket_stream_ticket_requires_api_token(self):
         with tempfile.TemporaryDirectory() as directory:
             app, _ = self.make_stub_app(Path(directory), lambda *_: {"status": "ok"})
