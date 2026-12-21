@@ -633,6 +633,7 @@ class Orchestrator:
                 failure_summary = {
                     "step_id": step["id"], "agent": step["agent"],
                     "task": step["task"], "status": result.get("status"),
+                    "review_required": bool(result.get("review_required")),
                     "failure_class": result.get("failure_class"),
                     "response": str(result.get("response", ""))[:1_200],
                     "error": str(result.get("error", ""))[:500],
@@ -757,6 +758,9 @@ class Orchestrator:
         final["steps"] = completed_results
         final["planning_mode"] = "adaptive"
         final["_investigation_plan"] = plan
+        if plan.get("superseded_results"):
+            final["review_required"] = True
+            final.setdefault("failure_class", "adaptive_prior_step_failure")
         return final
 
     def get_loaded_models(self) -> list[dict[str, Any]]:

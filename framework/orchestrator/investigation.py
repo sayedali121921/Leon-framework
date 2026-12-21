@@ -10,6 +10,25 @@ from typing import Any
 
 MAX_INVESTIGATION_STEPS = 24
 MAX_PLAN_HORIZON = 3
+FAILED_TOOL_EVENT_KINDS = frozenset({
+    "tool_execution_failed", "tool_execution_error", "tool_execution_rejected",
+    "tool_approval_failed", "tool_approval_rejected", "tool_parsing_failed",
+})
+
+
+def _failed_tool_evidence(events: Sequence[Mapping[str, Any]]) -> list[dict[str, Any]]:
+    failed = []
+    for event in events:
+        detail = event.get("detail") if isinstance(event.get("detail"), Mapping) else {}
+        kind = event.get("kind")
+        if kind in FAILED_TOOL_EVENT_KINDS or (
+            kind == "tool_execution"
+            and (detail.get("returncode") not in (None, 0)
+                 or detail.get("timed_out") is True
+                 or detail.get("output_limited") is True)
+        ):
+            failed.append(dict(event))
+    return failed
 
 
 def create_investigation_plan(
@@ -270,6 +289,12 @@ def finalize_investigation_report(
             "error_type": str(detail.get("error", "")).split(":", 1)[0] or None,
         })
 
+    superseded_results = [
+        dict(item) for item in plan.get("superseded_results", [])
+        if isinstance(item, Mapping)
+    ]
+    failed_tool_evidence = _failed_tool_evidence(task_events)
+
     checks = result.get("verification_results", [])
     verified_findings = [
         {"classification": "deterministically_verified", **dict(check)}
@@ -279,7 +304,12 @@ def finalize_investigation_report(
         {"classification": "not_verified", **dict(check)}
         for check in checks if isinstance(check, Mapping) and check.get("passed") is not True
     ]
-    status = "review_required" if result.get("status") == "error" or result.get("review_required") else "completed"
+    status = "review_required" if (
+        result.get("status") == "error"
+        or result.get("review_required")
+        or bool(superseded_results)
+        or bool(failed_tool_evidence)
+    ) else "completed"
     return {
         "plan_id": plan["plan_id"],
         "objective": plan["objective"],
@@ -288,7 +318,9 @@ def finalize_investigation_report(
         "route_kind": plan["route_kind"],
         "status": status,
         "steps": final_steps,
+        "superseded_results": superseded_results,
         "tool_evidence": tool_evidence,
+        "failed_tool_evidence": failed_tool_evidence,
         "agent_assertions": assertions,
         "retrieval_provenance": citation_records,
         "verified_findings": verified_findings,

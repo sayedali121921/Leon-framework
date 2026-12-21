@@ -7,6 +7,7 @@ from framework.adapters.model_adapter import ModelBackend
 from framework.orchestrator import EventLogger, Orchestrator
 from framework.orchestrator.investigation import (
     append_plan_horizon,
+    finalize_investigation_report,
     replace_plan_branch,
 )
 
@@ -142,13 +143,23 @@ class AdaptivePlanTests(unittest.TestCase):
             writer = self.Agent("report_writer")
             orchestrator = self._orchestrator(backend, [recon, triage, planner, writer], directory)
             plan = orchestrator.create_adaptive_plan("Assess evidence", "fixture", preset="web")
-            result = orchestrator.dispatch_planned_task("Assess evidence", plan, disable_tools=True)
+            task_id = "patched-task"
+            result = orchestrator.dispatch_planned_task(
+                "Assess evidence", plan, task_id=task_id, disable_tools=True,
+            )
+            report = finalize_investigation_report(
+                result["_investigation_plan"], result,
+                orchestrator.state.list_recent_task_state_events(task_id),
+            )
 
         final_plan = result["_investigation_plan"]
         self.assertEqual([step["agent"] for step in result["steps"]], ["recon", "planner", "report_writer"])
         self.assertEqual(recon.calls, 1)
         self.assertEqual(final_plan["superseded_steps"][0]["agent"], "vuln_triage")
         self.assertEqual(final_plan["superseded_results"][0]["failure_class"], "fallback_chain_exhausted")
+        self.assertTrue(result["review_required"])
+        self.assertEqual(report["status"], "review_required")
+        self.assertEqual(report["superseded_results"], final_plan["superseded_results"])
         self.assertTrue(any('"step_id": "step_2"' in prompt for prompt in backend.prompts))
 
     def test_two_invalid_plans_fall_back_to_one_reactive_route(self):

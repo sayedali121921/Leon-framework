@@ -545,6 +545,8 @@ class TaskScopedExecutionTests(unittest.TestCase):
         self.assertEqual(report["verified_findings"], [])
         self.assertEqual(report["checks_not_passed"][0]["classification"], "not_verified")
         self.assertEqual(report["tool_evidence"][0]["error_type"], "FileNotFoundError")
+        self.assertEqual(report["status"], "review_required")
+        self.assertEqual(report["failed_tool_evidence"][0]["kind"], "tool_execution_error")
         self.assertEqual(report["retrieval_provenance"][0]["claim_entailment"], "not_assessed")
 
 

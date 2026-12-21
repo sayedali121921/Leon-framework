@@ -509,6 +509,9 @@ def create_app(
                 orchestrator.state.list_recent_task_state_events(task_id) if orchestrator.state else [],
             )
             result["investigation_report"] = report
+            if report["status"] == "review_required":
+                result["review_required"] = True
+                result.setdefault("failure_class", "review_required")
             record_plan_status(report["status"], steps=report["steps"])
             task_events = orchestrator.state.list_recent_task_state_events(task_id) if orchestrator.state else []
             result["tool_availability"] = {
