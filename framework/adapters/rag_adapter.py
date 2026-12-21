@@ -10,7 +10,7 @@ import hashlib
 import threading
 from abc import ABC, abstractmethod
 from pathlib import Path
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 
 from framework.adapters.local_embeddings import EMBEDDING_NAME, ExplicitHashEmbedding, NomicGGUFEmbedding
 
@@ -503,6 +503,18 @@ class UnavailableRAG(RAGSource):
         self.nomic_fallback = nomic_fallback
         self._hash_source: RAGSource | None = None
         self._nomic_source: RAGSource | None = None
+        self._source_lock = threading.Lock()
+
+    def _get_source(self, name: str, factory: Callable[[], RAGSource]) -> RAGSource:
+        source = getattr(self, name)
+        if source is not None:
+            return source
+        with self._source_lock:
+            source = getattr(self, name)
+            if source is None:
+                source = factory()
+                setattr(self, name, source)
+            return source
 
     def query(self, text: str, k: int = 5) -> list[str]:
         if os.environ.get("CYBER_AGENT_EMBEDDING_MODE") == "hash":
@@ -511,17 +523,14 @@ class UnavailableRAG(RAGSource):
                     f"local RAG source {self.source_name!r} is unavailable: "
                     "hash embedding fallback is unavailable"
                 )
-            if self._hash_source is None:
-                self._hash_source = self.hash_fallback()
-            return self._hash_source.query(text, k)
+            return self._get_source("_hash_source", self.hash_fallback).query(text, k)
         if self.nomic_fallback is not None:
-            if self._nomic_source is None:
-                try:
-                    self._nomic_source = self.nomic_fallback()
-                except RAGError as exc:
-                    self.reason = str(exc)
-                    raise RAGError(f"local RAG source {self.source_name!r} is unavailable: {self.reason}") from exc
-            return self._nomic_source.query(text, k)
+            try:
+                source = self._get_source("_nomic_source", self.nomic_fallback)
+            except RAGError as exc:
+                self.reason = str(exc)
+                raise RAGError(f"local RAG source {self.source_name!r} is unavailable: {self.reason}") from exc
+            return source.query(text, k)
         raise RAGError(f"local RAG source {self.source_name!r} is unavailable: {self.reason}")
 
     def snapshot_info(self) -> dict[str, object]:
@@ -533,9 +542,7 @@ class UnavailableRAG(RAGSource):
                     "version": "unavailable",
                     "reason": "hash embedding fallback is unavailable",
                 }
-            if self._hash_source is None:
-                self._hash_source = self.hash_fallback()
-            return self._hash_source.snapshot_info()
+            return self._get_source("_hash_source", self.hash_fallback).snapshot_info()
         if self._nomic_source is not None:
             return self._nomic_source.snapshot_info()
         return {"backend": "unavailable", "source": self.source_name, "version": "unavailable", "reason": self.reason}

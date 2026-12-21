@@ -1,4 +1,7 @@
 import unittest
+import threading
+import time
+from concurrent.futures import ThreadPoolExecutor
 from unittest.mock import patch
 
 from framework.adapters import InMemoryRAG
@@ -35,6 +38,35 @@ class InMemoryRAGTests(unittest.TestCase):
                 rag.query("fixture")
 
         self.assertIsNone(rag._nomic_source)
+
+    def test_concurrent_first_query_creates_one_fallback_source(self) -> None:
+        factory_started = threading.Event()
+        release_factory = threading.Event()
+        calls = 0
+        call_lock = threading.Lock()
+
+        def create_source():
+            nonlocal calls
+            with call_lock:
+                calls += 1
+                first_call = calls == 1
+            if first_call:
+                factory_started.set()
+                release_factory.wait(timeout=2)
+            return InMemoryRAG(["fixture result"])
+
+        rag = UnavailableRAG("fixture", "native embedding is unavailable", hash_fallback=create_source)
+        with patch.dict("os.environ", {"CYBER_AGENT_EMBEDDING_MODE": "hash"}):
+            with ThreadPoolExecutor(max_workers=2) as pool:
+                first = pool.submit(rag.query, "fixture")
+                self.assertTrue(factory_started.wait(timeout=2))
+                second = pool.submit(rag.query, "fixture")
+                time.sleep(0.05)
+                release_factory.set()
+                self.assertEqual(first.result(timeout=2), ["fixture result"])
+                self.assertEqual(second.result(timeout=2), ["fixture result"])
+
+        self.assertEqual(calls, 1)
 
 
 class ChromaRAGIdentifierTests(unittest.TestCase):
