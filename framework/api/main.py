@@ -856,29 +856,40 @@ def create_app(
         if expires_at is None or expires_at <= now:
             await websocket.close(code=4401, reason="authentication required")
             return
+        logger = getattr(orchestrator, "logger", None)
+        last_event_id, initial_events = logger.snapshot_events_for_stream(task_id) if logger else (0, [])
         await websocket.accept()
         seen: set[str] = set()
-        logger = getattr(orchestrator, "logger", None)
         try:
             while True:
                 if logger:
-                    events = logger.export_events(limit=250, task_id=task_id)
+                    events = initial_events
+                    initial_events = []
+                    if not events:
+                        events = logger.export_events_after(last_event_id, limit=250, task_id=task_id)
+                    for event in events:
+                        await websocket.send_json({
+                            "task_id": event.get("task_id"), "timestamp": event.get("timestamp"),
+                            "type": event.get("detail", {}).get("event", event.get("component")),
+                            "message": format_task_activity_message(event), "raw": event,
+                        })
+                        last_event_id = max(last_event_id, event["sequence"])
                 else:
                     with event_lock:
                         events = [event for event in fallback_events if task_id is None or event.get("task_id") == task_id]
-                for event in reversed(events):
-                    identifier = event.get("event_hash") or f"{event.get('timestamp')}:{event.get('task_id')}:{event.get('component')}"
-                    if identifier in seen:
-                        continue
-                    seen.add(identifier)
-                    if len(seen) > 5000:
-                        seen.clear()
+                    for event in reversed(events):
+                        identifier = event.get("event_hash") or f"{event.get('timestamp')}:{event.get('task_id')}:{event.get('component')}"
+                        if identifier in seen:
+                            continue
                         seen.add(identifier)
-                    await websocket.send_json({
-                        "task_id": event.get("task_id"), "timestamp": event.get("timestamp"),
-                        "type": event.get("detail", {}).get("event", event.get("component")),
-                        "message": format_task_activity_message(event), "raw": event,
-                    })
+                        if len(seen) > 5000:
+                            seen.clear()
+                            seen.add(identifier)
+                        await websocket.send_json({
+                            "task_id": event.get("task_id"), "timestamp": event.get("timestamp"),
+                            "type": event.get("detail", {}).get("event", event.get("component")),
+                            "message": format_task_activity_message(event), "raw": event,
+                        })
                 await asyncio.sleep(0.25)
         except WebSocketDisconnect:
             return

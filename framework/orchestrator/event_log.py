@@ -144,6 +144,63 @@ class EventLogger:
     def export_events(self, limit: int = 100, task_id: str | None = None) -> list[dict[str, Any]]:
         return [asdict(event) for event in self.list_recent_events(limit=limit, task_id=task_id)]
 
+    def snapshot_events_for_stream(
+        self, task_id: str | None = None, limit: int = 250,
+    ) -> tuple[int, list[dict[str, Any]]]:
+        """Return the live-stream backlog and a cursor from one SQLite snapshot."""
+        if not 1 <= limit <= 10_000:
+            raise ValueError("limit must be between 1 and 10000")
+        with closing(self._connect()) as connection:
+            connection.execute("BEGIN")
+            latest_id = int(connection.execute("SELECT COALESCE(MAX(id), 0) FROM events").fetchone()[0])
+            sql = (
+                "SELECT id, timestamp, component, status, detail_json, latency_ms, task_id, previous_hash, event_hash "
+                "FROM events WHERE id <= ?"
+            )
+            values: tuple[Any, ...] = (latest_id,)
+            if task_id is not None:
+                sql += " AND task_id = ?"
+                values += (task_id,)
+            sql += " ORDER BY id DESC LIMIT ?"
+            values += (limit,)
+            rows = connection.execute(sql, values).fetchall()
+        events = [
+            {
+                "sequence": row[0], "timestamp": row[1], "component": row[2], "status": row[3],
+                "detail": json.loads(row[4]), "latency_ms": row[5], "task_id": row[6],
+                "previous_hash": row[7], "event_hash": row[8],
+            }
+            for row in reversed(rows)
+        ]
+        return latest_id, events
+
+    def export_events_after(
+        self, event_id: int, limit: int = 250, task_id: str | None = None,
+    ) -> list[dict[str, Any]]:
+        """Return new events in append order for an incremental live stream."""
+        if event_id < 0 or not 1 <= limit <= 10_000:
+            raise ValueError("event_id must be non-negative and limit must be between 1 and 10000")
+        sql = (
+            "SELECT id, timestamp, component, status, detail_json, latency_ms, task_id, previous_hash, event_hash "
+            "FROM events WHERE id > ?"
+        )
+        values: tuple[Any, ...] = (event_id,)
+        if task_id is not None:
+            sql += " AND task_id = ?"
+            values += (task_id,)
+        sql += " ORDER BY id ASC LIMIT ?"
+        values += (limit,)
+        with closing(self._connect()) as connection:
+            rows = connection.execute(sql, values).fetchall()
+        return [
+            {
+                "sequence": row[0], "timestamp": row[1], "component": row[2], "status": row[3],
+                "detail": json.loads(row[4]), "latency_ms": row[5], "task_id": row[6],
+                "previous_hash": row[7], "event_hash": row[8],
+            }
+            for row in rows
+        ]
+
     def verify_event_hash_chain(self) -> bool:
         """Check every stored digest and link from the genesis hash onward."""
         previous_hash = "0" * 64

@@ -21,6 +21,23 @@ class EventLoggerTests(unittest.TestCase):
             self.assertEqual(events[0].detail["chosen"], "recon")
             self.assertEqual(events[0].status, "ok")
 
+    def test_incremental_export_returns_each_new_event_in_order(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            log = EventLogger(Path(directory) / "events.db")
+            first = log.log("agent", "ok", {"event": "started"}, task_id="task-1")
+            log.log("agent", "ok", {"event": "other"}, task_id="task-2")
+            last = log.log("agent", "ok", {"event": "finished"}, task_id="task-1")
+
+            batch = log.export_events_after(0, task_id="task-1")
+            next_batch = log.export_events_after(batch[-1]["sequence"], task_id="task-1")
+            cursor, backlog = log.snapshot_events_for_stream("task-1")
+
+        self.assertEqual([event["event_hash"] for event in batch], [first.event_hash, last.event_hash])
+        self.assertEqual([event["detail"]["event"] for event in batch], ["started", "finished"])
+        self.assertEqual(next_batch, [])
+        self.assertEqual(cursor, 3)
+        self.assertEqual([event["event_hash"] for event in backlog], [first.event_hash, last.event_hash])
+
     def test_startup_does_not_load_the_full_event_history_when_hashes_exist(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             database = Path(directory) / "events.db"
