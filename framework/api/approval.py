@@ -32,6 +32,8 @@ class ApprovalGate:
         self.timeout_seconds = timeout_seconds
         self._lock = threading.Lock()
         self._pending: dict[str, dict[str, Any]] = {}
+        self._checkpoint_locks: dict[str, tuple[threading.Lock, int]] = {}
+        self._interrupted = threading.Event()
 
     def checkpoint(
         self,
@@ -52,24 +54,37 @@ class ApprovalGate:
             "auto_approvable": risk == "low" and bool(idempotent),
         }
         with self._lock:
-            if task_id in self._pending:
-                raise RuntimeError("a task cannot have multiple pending approval checkpoints")
-            self._pending[task_id] = {**checkpoint, **decision}
-        self.task_store.update(task_id, "pending_approval")
-        self.publish(task_id, "approval_required", checkpoint)
-        if not ready.wait(self.timeout_seconds):
+            checkpoint_lock, users = self._checkpoint_locks.get(task_id, (threading.Lock(), 0))
+            self._checkpoint_locks[task_id] = (checkpoint_lock, users + 1)
+        checkpoint_lock.acquire()
+        try:
+            if self._interrupted.is_set():
+                raise TaskInterrupted("task was interrupted while the service was shutting down")
             with self._lock:
-                self._pending.pop(task_id, None)
-            self.task_store.update(task_id, "timed_out", {"status": "timed_out", "error": "approval timed out"})
-            raise TimeoutError("human approval timed out")
-        with self._lock:
-            resolved = self._pending.pop(task_id, {})
-        if resolved.get("decision") == "interrupt":
-            raise TaskInterrupted("task was interrupted while the service was shutting down")
-        if resolved.get("decision") != "approve":
-            raise TaskRejected("human approval was rejected")
-        self.task_store.update(task_id, "running")
-        self.publish(task_id, "approval_granted", checkpoint)
+                self._pending[task_id] = {**checkpoint, **decision}
+            self.task_store.update(task_id, "pending_approval")
+            self.publish(task_id, "approval_required", checkpoint)
+            if not ready.wait(self.timeout_seconds):
+                with self._lock:
+                    self._pending.pop(task_id, None)
+                self.task_store.update(task_id, "timed_out", {"status": "timed_out", "error": "approval timed out"})
+                raise TimeoutError("human approval timed out")
+            with self._lock:
+                resolved = self._pending.pop(task_id, {})
+            if resolved.get("decision") == "interrupt":
+                raise TaskInterrupted("task was interrupted while the service was shutting down")
+            if resolved.get("decision") != "approve":
+                raise TaskRejected("human approval was rejected")
+            self.task_store.update(task_id, "running")
+            self.publish(task_id, "approval_granted", checkpoint)
+        finally:
+            checkpoint_lock.release()
+            with self._lock:
+                _lock, remaining = self._checkpoint_locks[task_id]
+                if remaining == 1:
+                    del self._checkpoint_locks[task_id]
+                else:
+                    self._checkpoint_locks[task_id] = (_lock, remaining - 1)
 
     def resolve(self, task_id: str, decision: str, auto_safe: bool = False) -> dict[str, Any]:
         if decision not in {"approve", "reject"}:
@@ -95,6 +110,7 @@ class ApprovalGate:
 
     def interrupt_pending(self) -> int:
         """Wake approval waiters during shutdown without treating it as rejection."""
+        self._interrupted.set()
         interrupted = 0
         with self._lock:
             for pending in self._pending.values():
