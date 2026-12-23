@@ -1,6 +1,8 @@
 import json
 import tempfile
 import unittest
+from concurrent.futures import ThreadPoolExecutor
+from threading import Barrier
 from types import SimpleNamespace
 from pathlib import Path
 from unittest.mock import patch
@@ -60,6 +62,45 @@ class FakeEmbedding:
 
 
 class RAGRefreshTests(unittest.TestCase):
+    def test_concurrent_refreshes_keep_each_superseded_snapshot_rollbackable(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            persist = root / "store"
+            persist.mkdir()
+            old_manifest = {
+                "collection": "legacy", "version": "v1",
+                "embedding": "nomic-embed-text-v1.5-gguf",
+            }
+            (persist / "snapshot.json").write_text(json.dumps(old_manifest), encoding="utf-8")
+            source = root / "snapshot.jsonl"
+            source.write_text('{"id":"x","document":"new document"}\n', encoding="utf-8")
+            client = FakeClient()
+            chromadb = SimpleNamespace(PersistentClient=lambda path: client)
+            both_indexing = Barrier(2)
+
+            class ConcurrentEmbedding(FakeEmbedding):
+                def embed_documents(self, documents):
+                    both_indexing.wait(timeout=5)
+                    return [[1.0] for _ in documents]
+
+            with patch.dict("sys.modules", {"chromadb": chromadb}), \
+                    patch("framework.rag_refresh.NomicGGUFEmbedding", ConcurrentEmbedding):
+                with ThreadPoolExecutor(max_workers=2) as pool:
+                    futures = [
+                        pool.submit(refresh_chroma_snapshot, source, persist, "catalog", version)
+                        for version in ("v2", "v3")
+                    ]
+                    for future in futures:
+                        future.result(timeout=10)
+
+            active = json.loads((persist / "snapshot.json").read_text(encoding="utf-8"))
+            history = json.loads((persist / "snapshot_history.json").read_text(encoding="utf-8"))
+
+        retained_versions = {item["version"] for item in history}
+        self.assertIn(active["version"], {"v2", "v3"})
+        self.assertIn("v1", retained_versions)
+        self.assertEqual(retained_versions & {"v2", "v3"}, {"v2", "v3"} - {active["version"]})
+
     def test_refresh_embeds_and_writes_a_snapshot_in_bounded_batches(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -159,6 +200,15 @@ class RAGRefreshTests(unittest.TestCase):
             self.assertEqual(set(client.collections), {"legacy"})
             history = json.loads((persist / "snapshot_history.json").read_text(encoding="utf-8"))
             self.assertEqual({item["version"] for item in history}, {"v1", "v2"})
+
+    def test_rollback_without_active_snapshot_does_not_create_snapshot_directory(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            persist = Path(directory) / "missing-snapshot"
+            chromadb = SimpleNamespace(PersistentClient=lambda path: self.fail("client should not be opened"))
+            with patch.dict("sys.modules", {"chromadb": chromadb}):
+                with self.assertRaisesRegex(RuntimeError, "no active RAG snapshot"):
+                    rollback_chroma_snapshot(persist, "v1")
+            self.assertFalse(persist.exists())
 
     def test_failed_refresh_keeps_the_active_manifest(self) -> None:
         with tempfile.TemporaryDirectory() as directory:

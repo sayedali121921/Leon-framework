@@ -106,6 +106,14 @@ class StructuredJSONLRAGTests(unittest.TestCase):
             with self.assertRaisesRegex(RAGError, "requires metadata"):
                 StructuredJSONLRAG(path)
 
+    def test_duplicate_record_ids_are_rejected_with_the_later_line_number(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            record = {"id": "same-id", "document": "record content", "metadata": {}}
+            path = self._write_records(Path(directory), [record, record])
+
+            with self.assertRaisesRegex(RAGError, r"duplicate structured catalog id at line 2: same-id"):
+                StructuredJSONLRAG(path)
+
 
 if __name__ == "__main__":
     unittest.main()

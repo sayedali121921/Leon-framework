@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import json
 import os
+import threading
+from contextlib import contextmanager
 from collections.abc import Iterator
 from datetime import UTC, datetime
 from pathlib import Path
@@ -14,6 +16,36 @@ from framework.orchestrator import EventLogger
 from framework.adapters.local_embeddings import ExplicitHashEmbedding, NomicGGUFEmbedding
 
 RAG_REFRESH_BATCH_SIZE = 128
+_SNAPSHOT_UPDATE_LOCK = threading.Lock()
+
+
+@contextmanager
+def _snapshot_update_lock(destination: Path) -> Iterator[None]:
+    """Serialize manifest/history updates across threads and refresh processes."""
+    lock_path = destination / ".snapshot-update.lock"
+    with _SNAPSHOT_UPDATE_LOCK, lock_path.open("a+b") as lock_file:
+        if os.name == "nt":
+            import msvcrt
+
+            lock_file.seek(0, os.SEEK_END)
+            if lock_file.tell() == 0:
+                lock_file.write(b"\0")
+                lock_file.flush()
+            lock_file.seek(0)
+            msvcrt.locking(lock_file.fileno(), msvcrt.LK_LOCK, 1)
+            try:
+                yield
+            finally:
+                lock_file.seek(0)
+                msvcrt.locking(lock_file.fileno(), msvcrt.LK_UNLCK, 1)
+        else:
+            import fcntl
+
+            fcntl.flock(lock_file.fileno(), fcntl.LOCK_EX)
+            try:
+                yield
+            finally:
+                fcntl.flock(lock_file.fileno(), fcntl.LOCK_UN)
 
 
 def _read_manifest(path: Path) -> dict[str, Any] | None:
@@ -120,9 +152,6 @@ def refresh_chroma_snapshot(
     embedding = ExplicitHashEmbedding() if degraded_hash else NomicGGUFEmbedding()
     manifest_path = destination / "snapshot.json"
     history_path = destination / "snapshot_history.json"
-    previous_manifest = _read_manifest(manifest_path)
-    previous_collection = str(previous_manifest.get("collection")) if previous_manifest and previous_manifest.get("collection") else None
-    history = _append_history(_read_history(history_path), previous_manifest)
     collection_version = f"{collection[:40].strip('-_') or 'snapshot'}_{uuid4().hex[:12]}"
     target = client.create_collection(
         collection_version,
@@ -175,11 +204,16 @@ def refresh_chroma_snapshot(
     else:
         manifest["embedding_model"] = str(embedding.model_path)
     try:
-        # Persist the old active snapshot before switching the pointer. If the
-        # process stops between these writes, the old collection remains active.
-        if history:
-            _write_json_atomically(history_path, history)
-        _write_json_atomically(manifest_path, manifest)
+        with _snapshot_update_lock(destination):
+            # Read the active pointer and history only after acquiring the lock:
+            # another refresh may have switched snapshots while this one indexed.
+            active_manifest = _read_manifest(manifest_path)
+            history = _append_history(_read_history(history_path), active_manifest)
+            # Persist the old active snapshot before switching the pointer. If
+            # the process stops between these writes, the old collection stays active.
+            if history:
+                _write_json_atomically(history_path, history)
+            _write_json_atomically(manifest_path, manifest)
     except Exception as exc:
         try:
             client.delete_collection(collection_version)
@@ -202,26 +236,29 @@ def rollback_chroma_snapshot(
     destination = Path(persist_dir)
     manifest_path = destination / "snapshot.json"
     history_path = destination / "snapshot_history.json"
-    active = _read_manifest(manifest_path)
-    if active is None:
+    if _read_manifest(manifest_path) is None:
         raise RuntimeError("no active RAG snapshot is available to roll back")
-    history = _read_history(history_path)
-    candidates = [item for item in history if item.get("version") == version]
-    if not candidates:
-        raise ValueError(f"snapshot version {version!r} is not retained")
-    target = candidates[-1]
-    try:
-        import chromadb
-    except ImportError as exc:
-        raise RuntimeError("rollback requires `pip install .[rag]`") from exc
-    client = chromadb.PersistentClient(path=str(destination))
-    try:
-        client.get_collection(str(target["collection"]))
-    except Exception as exc:
-        raise RuntimeError(f"retained snapshot collection {target.get('collection')!r} is unavailable") from exc
-    history = _append_history(history, active)
-    _write_json_atomically(history_path, history)
-    _write_json_atomically(manifest_path, target)
+    with _snapshot_update_lock(destination):
+        active = _read_manifest(manifest_path)
+        if active is None:
+            raise RuntimeError("no active RAG snapshot is available to roll back")
+        history = _read_history(history_path)
+        candidates = [item for item in history if item.get("version") == version]
+        if not candidates:
+            raise ValueError(f"snapshot version {version!r} is not retained")
+        target = candidates[-1]
+        try:
+            import chromadb
+        except ImportError as exc:
+            raise RuntimeError("rollback requires `pip install .[rag]`") from exc
+        client = chromadb.PersistentClient(path=str(destination))
+        try:
+            client.get_collection(str(target["collection"]))
+        except Exception as exc:
+            raise RuntimeError(f"retained snapshot collection {target.get('collection')!r} is unavailable") from exc
+        history = _append_history(history, active)
+        _write_json_atomically(history_path, history)
+        _write_json_atomically(manifest_path, target)
     if logger:
         logger.log("rag_rollback", "ok", {"path": str(destination), "from": active, "to": target})
     return target

@@ -70,6 +70,30 @@ class InMemoryRAGTests(unittest.TestCase):
 
 
 class ChromaRAGIdentifierTests(unittest.TestCase):
+    def test_vector_ranked_semantic_result_survives_without_literal_word_overlap(self) -> None:
+        semantic_result = "Kerberos tickets can enable movement across Windows hosts."
+
+        class Collection:
+            def get(self, **kwargs):
+                return {"documents": [], "metadatas": [], "ids": []}
+
+            def query(self, **kwargs):
+                return {
+                    "documents": [[semantic_result]],
+                    "metadatas": [[None]],
+                    "ids": [["kerberos-lateral-movement"]],
+                }
+
+        class Embedding:
+            def embed_queries(self, queries):
+                return [[0.1, 0.2]]
+
+        rag = ChromaRAG.__new__(ChromaRAG)
+        rag.collection = Collection()
+        rag.embedding = Embedding()
+
+        self.assertEqual(rag.query("Locate lateral traversal options"), [semantic_result])
+
     def test_exact_cve_identifier_is_resolved_without_vector_search(self) -> None:
         class Collection:
             def get(self, ids, include):
