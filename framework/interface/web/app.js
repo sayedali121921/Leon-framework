@@ -4,6 +4,7 @@ const state = {
   token: '',
   safe: true,
   selectedTask: null,
+  pendingApprovalTask: null,
   degraded: false,
   ws: null,
   statusRefreshInFlight: false,
@@ -338,7 +339,7 @@ async function submitTask() {
 function showApproval(task) {
   const approval = task.approval;
   if (!approval) return;
-  state.selectedTask = task.task_id;
+  state.pendingApprovalTask = task.task_id;
   $('approval-title').textContent = 'Approve this action?';
   $('approval-text').textContent = approval.description || 'A task step needs your review before it can continue.';
   $('approval-risk').textContent = `Risk: ${approval.risk || 'unknown'} · Can repeat safely: ${approval.idempotent === true ? 'yes' : 'no'}`;
@@ -347,12 +348,15 @@ function showApproval(task) {
 }
 
 async function resolveApproval(approve) {
-  const id = state.selectedTask;
+  const id = state.pendingApprovalTask;
   if (!id) return;
   try {
     await api(`/${approve ? 'approve' : 'reject'}/${encodeURIComponent(id)}`, { method: 'POST' });
-    $('approval').classList.add('hidden');
-    addLog({ message: approve ? 'Approval sent. The task will continue.' : 'Task rejected. It stopped at this checkpoint.' });
+    if (state.pendingApprovalTask === id) {
+      state.pendingApprovalTask = null;
+      $('approval').classList.add('hidden');
+      addLog({ task_id: id, message: approve ? 'Approval sent. The task will continue.' : 'Task rejected. It stopped at this checkpoint.' });
+    }
     await refreshStatus();
     await loadHistory();
   } catch (error) {
