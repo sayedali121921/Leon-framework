@@ -13,6 +13,19 @@ from framework.orchestrator.investigation import (
 
 
 class AdaptivePlanTests(unittest.TestCase):
+    def test_investigation_report_preserves_adaptive_step_ids(self):
+        plan = {
+            "plan_id": "plan", "objective": "review", "target": "fixture",
+            "authorized_cidrs": [], "route_kind": "adaptive", "steps": [{"id": "replacement-7", "agent": "general"}],
+        }
+        result = {
+            "status": "ok", "steps": [{"step_id": "replacement-7", "agent": "general", "status": "ok"}],
+        }
+
+        report = finalize_investigation_report(plan, result, [])
+
+        self.assertEqual(report["steps"][0]["id"], "replacement-7")
+
     class PlanBackend(ModelBackend):
         def __init__(self, responses):
             self.responses = list(responses)

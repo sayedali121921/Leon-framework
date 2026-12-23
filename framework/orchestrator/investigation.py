@@ -237,9 +237,12 @@ def finalize_investigation_report(
         if not isinstance(stage, Mapping):
             continue
         stage_name = str(stage.get("agent") or plan["steps"][min(index, len(plan["steps"]) - 1)]["agent"])
+        step_id = stage.get("step_id")
+        if not isinstance(step_id, str) or not step_id:
+            step_id = plan["steps"][min(index, len(plan["steps"]) - 1)]["id"]
         citation_validation = stage.get("citation_validation")
         final_steps.append({
-            "id": f"step_{index + 1}",
+            "id": step_id,
             "agent": stage_name,
             "status": stage.get("status", "unknown"),
             "review_required": bool(stage.get("review_required")),
