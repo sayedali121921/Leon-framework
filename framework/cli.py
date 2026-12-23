@@ -21,6 +21,16 @@ def _build_runtime(profile: str):
     return config, logger, build_orchestrator(config, logger)
 
 
+def _evaluation_score_failed(score: str) -> bool:
+    if score == "missing":
+        return True
+    try:
+        passed, total = (int(value) for value in score.split("/", 1))
+    except (ValueError, TypeError):
+        return True
+    return total == 0 or passed != total
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(prog="cyber-agent")
     parser.add_argument("--check-system", action="store_true", help="print a one-off local setup diagnostic report")
@@ -83,6 +93,8 @@ def main() -> None:
         scores = run_regression_suite(orchestrator.agents, load_golden_sets(Path(__file__).parent / "eval" / "golden_sets"), logger)
         for name, score in scores.items():
             print(f"{name}: {score}")
+        if any(_evaluation_score_failed(score) for score in scores.values()):
+            raise SystemExit(1)
         return
     if config.bind_host == "0.0.0.0":
         raise RuntimeError("refusing to bind the control API to 0.0.0.0")
