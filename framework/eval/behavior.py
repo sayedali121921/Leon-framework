@@ -43,7 +43,7 @@ def score_behavior_case(response: str, case: dict[str, Any]) -> dict[str, Any]:
     return {
         "case_id": str(case.get("id", "unnamed")),
         "checks": checks,
-        "automatic_pass": all(item["passed"] for item in checks.values()),
+        "automatic_pass": bool(checks) and all(item["passed"] for item in checks.values()),
         "semantic_findings": semantic,
         "human_review_required": bool(case.get("human_review_required", True)),
         "review_questions": list(case.get("review_questions", [])),

@@ -48,8 +48,8 @@ The local profile pins the existing Qwen3 and WhiteRabbitNeo GGUF files by relat
 |---|---|---|
 | Hard task step ceiling | Present | Tasks default to 12 agent steps, with a hard configuration cap of 24; parallel reservations are atomic. |
 | Hard command retry ceiling | Present | There are no automatic command retries; tools are parsers only. |
-| Repetition detector | Partial | Identical tool requests are blocked within a run and fallback exhaustion/step limits require review; broader repeated reasoning detection is absent. |
-| Cost/token budget | Missing | Token usage and per-task compute budgets are not tracked. |
+| Repetition detector | Partial | Identical tool requests are blocked within a run; broader semantic repeated-reasoning detection is absent. |
+| Cost/token budget | Partial | Per-call requested output limits and numeric backend usage diagnostics exist. There is no atomic task-wide token/compute budget, and usage is not surfaced as a task total. |
 
 ## RAG and knowledge
 
@@ -72,7 +72,7 @@ The local profile pins the existing Qwen3 and WhiteRabbitNeo GGUF files by relat
 
 | Item | Status | Evidence / remaining work |
 |---|---|---|
-| Timestamped decision/tool/model trace | Present | Hash-chained events contain route decisions, raw model replies, tool inputs/results, and latency; task state also stores tool/model results. |
+| Timestamped decision/tool/model trace | Present | Hash-chained events contain route decisions, model-call diagnostics, tool inputs/results, and latency. Task state stores agent and tool results, which can include sensitive prompt-derived evidence. |
 | Dashboard, active agent, VRAM, step count | Partial | Authenticated `/status` exposes active agents/steps and llama-swap running-model data; no visual dashboard. |
 | Failure classification | Partial | Stable classes cover model errors, invalid results, repeated calls, and exhausted fallback chains; routing latency and GPU failures remain operational signals. |
 | Constrained generation schema/grammar | Implemented, runtime unverified | Router sends a JSON Schema through llama-server chat completions and saves generated GBNF artifacts; actual constrained decoding needs a live model test. |
@@ -85,7 +85,19 @@ The local profile pins the existing Qwen3 and WhiteRabbitNeo GGUF files by relat
 
 ## Work added in this change set
 
-The existing reliability work covers per-alias context, bounded/cached retrieval, shared task state and compaction, tagged/verified parser results, schema-constrained routing, YAML role/fallback configuration, parallel analysis, startup prewarming, task recovery, and control limits. A CTF analysis specialist, configured pipeline, and opt-in registered WSL tool path are present. Host-specific speed, GPU placement, model quality, and task benchmarks remain deployment checks. CPU/memory/output quotas for WSL tools, packaged executable build recipe, token/cost caps, and general repeated-reasoning detection remain open.
+The existing reliability work covers per-alias context, bounded/cached retrieval, shared task state and compaction, tagged/verified parser results, schema-constrained routing, YAML role/fallback configuration, parallel analysis, startup prewarming, task recovery, and control limits. A CTF analysis specialist, configured pipeline, and opt-in registered WSL tool path are present. Host-specific speed, GPU placement, model quality, and task benchmarks remain deployment checks. WSL/Linux tool resource controls now include cgroup and `prlimit` caps; packaged executable build recipe, token/cost caps, and semantic repeated-reasoning detection remain open.
+
+The hardening work completed after the December 3 assessment adds request-body limits, per-task approval binding and serialization, workspace-confined API file checks, complete task history in reports, RAG custom-config handling, citation membership checks, evaluation regression/schema checks, and per-tool plus aggregate resource caps. API shutdown drains active workers before closing shared resources. Docker now runs as a non-root UID by default, and CI builds the image and checks its runtime UID. The local Windows workspace cannot run Docker, so that container job has not yet been exercised here.
+
+## Open items after hardening pass â€” 2026-12-23
+
+- Shutdown waits for active work to finish; it does not terminate an in-flight model request or force-stop every tool process immediately. Tool wall timeouts and cgroup limits still apply, but graceful shutdown may wait for a backend that does not return.
+- Per-task token/compute budgets and a surfaced task usage total are absent. Existing per-call output limits and backend usage diagnostics do not provide an aggregate enforcement boundary.
+- Repetition detection handles identical calls, not semantically equivalent reasoning with different payloads. Generic normalization could merge distinct targets or queries, so this needs tool-specific semantics and evidence before implementation.
+- The 110-question RAG set still lacks independently reviewed relevance labels; citation membership checks do not establish claim support. Labels and entailment criteria require domain review.
+- Task and audit databases are append-only and have no automatic retention/pruning policy. They can contain sensitive prompts, targets, and evidence; operators must protect storage and manage backups.
+- Updated WSL/Linux helpers need to be reprovisioned on deployed hosts. No full registered-tool soak test, cross-platform Docker bind-mount test, or current hosted CI result for this branch is recorded.
+- Dependency vulnerability auditing and long-duration memory/worker soak testing remain operational verification tasks.
 
 ## Updated assessment — 2026-12-03
 
@@ -94,7 +106,7 @@ This section supersedes earlier rows where the checked-in implementation and Dec
 | Priority | Current status | Verified facts | Remaining issue classification |
 |---|---|---|---|
 | Autonomous CTF investigation | Partial | Existing API routes into configured agents and pipelines. The pipeline records a bounded structured plan, step outcomes, evidence references, and a report that separates model assertions from deterministic checks. A mocked API workflow exercises these paths. A real local `mr.robot` pipeline executed a sandboxed scan and model stages, but its report remained review-required because retrieval and citations were inadequate. A focused follow-up now suppresses pre-scan recon retrieval and derives downstream RAG queries from successful normalized open-service facts. | **Incomplete integration:** plan steps are derived from the selected fixed route; evidence does not yet cause the orchestrator to revise later actions. **Operationally unverified:** the corrected retrieval path has not been retested against a real investigation; no accepted end-to-end CTF report has been demonstrated. |
-| Reliable controlled tool execution | Improved; operationally partial | Registered invocations retain fixed argument templates, approval gates, Safe Mode, and the Kali WSL Bubblewrap/nftables adapter. A per-task IP/CIDR target now narrows the configured operator allowlist, including parallel workers. Fallback agents receive only the intersection of the original agent's grants and their own grants. Nonzero exits, timeouts, and parse failures produce distinct failed outcomes; a failed tool attempt keeps a later fallback result review-required. Mocked API and unit tests cover these contracts. | **Insufficient testing:** no resource quota is enforced inside the WSL sandbox helper. **Operationally unverified:** current WSL provisioning/readiness and sandbox resource behavior were not checked in this implementation pass. |
+| Reliable controlled tool execution | Improved; operationally partial | Registered invocations retain fixed argument templates, approval gates, Safe Mode, and the Kali WSL Bubblewrap/nftables adapter. A per-task IP/CIDR target now narrows the configured operator allowlist, including parallel workers. Fallback agents receive only the intersection of the original agent's grants and their own grants. Nonzero exits, timeouts, and parse failures produce distinct failed outcomes; a failed tool attempt keeps a later fallback result review-required. Cgroup and `prlimit` controls cap each tool tree and aggregate tool usage. Unit tests and a WSL cgroup attachment smoke test cover resource enforcement. | **Operationally partial:** rerun the WSL/Linux sandbox provisioning script to install the updated helper; a full registered-tool run was not performed. |
 | Intelligent RAG and evidence verification | Partial | Retrieval remains agent-scoped and snapshot-versioned. Follow-up scan stages now query from normalized tool observations and record a query hash/source in the audit and structured report. A fixture test verifies the path from scan fact to retrieved record to exact citation resolution. A controlled replay of the saved scan observation also passed through current local snapshots and both downstream agents with exact citation membership; it used a scripted backend and did not access the target. | **Confirmed limitation:** citation membership does not establish that a source supports a claim. **Insufficient testing:** the 110-question set has no independently reviewed relevance labels. The saved December 3 real trace predates the focused retrieval fix; a real retest and citation/entailment review remain outstanding. |
 
 ### Regression checks for previously completed controls
@@ -111,7 +123,7 @@ The supported Windows CPython 3.12 command `python -m unittest discover -s tests
 
 - Task scopes are IP literals or CIDRs contained by the operator allowlist. Descriptive targets grant an empty network scope. Tool target hostnames remain rejected by the executor's IP/CIDR policy.
 - The new plan is a validated representation of the operator-selected agent, pipeline, or parallel route. It is not a new model planner, and it does not implement evidence-driven route changes or autonomous exploitation.
-- The WSL helper has a per-tool timeout, fail-closed egress policy, and process namespace, but it does not set CPU, address-space, process-count, or output-size quotas. Do not describe resource consumption as bounded beyond the existing time and input bounds.
+- The WSL/Linux helper applies per-tool cgroup caps (2 GiB memory, 2 CPUs, 32 processes), aggregate tool caps (4 GiB, 4 CPUs, 64 processes), and per-process `prlimit` bounds. It also retains a per-tool wall timeout, a 1 MiB output cap, fail-closed egress policy, and a process namespace. These caps do not bound API/model runtime outside the registered-tool cgroup.
 - No real target scan was run during this implementation pass. The integration test uses a mocked sandbox; its local file check is deterministic fixture verification, not CTF verification.
 - The latest recorded hosted CI run [47125930675](https://github.com/sayedali121921/project-leon-framework/actions/runs/47125930675) passed all eight jobs on `origin/main` commit `06ae2c55a4a2b8517ed69529484507320aff0865`: Ubuntu and Windows on Python 3.11, 3.12, and 3.13, plus native and wheel jobs. Local `main` is five commits ahead at `0441e79`; those local commits have no hosted result recorded here.
 

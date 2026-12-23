@@ -19,6 +19,10 @@ import sys
 import time
 import binascii
 from bwrap_mounts import append_nikto_data_mount
+from sandbox_limits import (
+    MAX_TOOL_CPU_SECONDS, cgroup_attach_preexec, create_tool_cgroup,
+    initialize_cgroup_root, new_tool_cgroup_name, remove_tool_cgroup, resource_limited_command,
+)
 
 
 TABLE = "leon_framework_sandbox"
@@ -165,6 +169,7 @@ def bwrap_command(
     tool: str,
     arguments: list[str],
     binary_path: str | None = None,
+    timeout_seconds: int = MAX_TOOL_CPU_SECONDS,
 ) -> list[str]:
     if not TOOL_NAME_PATTERN.fullmatch(tool):
         raise SandboxSetupError("tool name contains unsupported characters")
@@ -228,7 +233,9 @@ def bwrap_command(
     if Path("/etc/ssl/certs").is_dir():
         command.extend(["--dir", "/etc/ssl"])
         command.extend(["--ro-bind", "/etc/ssl/certs", "/etc/ssl/certs"])
-    command.extend(["--", str(selected_binary), *arguments])
+    command.extend(["--", *resource_limited_command(
+        [str(selected_binary), *arguments], cpu_seconds=min(timeout_seconds, MAX_TOOL_CPU_SECONDS),
+    )])
     return [
         "/usr/sbin/runuser",
         "--user", account.pw_name,
@@ -309,22 +316,28 @@ def execute_request(payload: object) -> dict[str, object]:
     with LOCK_PATH.open("a", encoding="utf-8") as lock:
         fcntl.flock(lock.fileno(), fcntl.LOCK_EX)
         apply_scope(ipv4, ipv6)
-        if generated is not None:
-            script_name = write_generated_script(task_dir, account, generated)
-            arguments = [f"/workspace/{script_name}", *arguments]
-        command = bwrap_command(account, task_dir, tool, arguments, binary_path)
-        environment = {"PATH": "/usr/sbin:/usr/bin:/sbin:/bin", "LANG": "C.UTF-8"}
-        process = subprocess.Popen(
-            command,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
-            text=True,
-            encoding="utf-8",
-            errors="replace",
-            env=environment,
-            start_new_session=True,
-        )
-        stdout, stderr, timed_out, output_limited = _collect_output(process, timeout)
+        cgroup_root = initialize_cgroup_root()
+        cgroup_path = create_tool_cgroup(cgroup_root, new_tool_cgroup_name())
+        try:
+            if generated is not None:
+                script_name = write_generated_script(task_dir, account, generated)
+                arguments = [f"/workspace/{script_name}", *arguments]
+            command = bwrap_command(account, task_dir, tool, arguments, binary_path, timeout)
+            environment = {"PATH": "/usr/sbin:/usr/bin:/sbin:/bin", "LANG": "C.UTF-8"}
+            process = subprocess.Popen(
+                command,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                env=environment,
+                start_new_session=True,
+                preexec_fn=cgroup_attach_preexec(cgroup_path),
+            )
+            stdout, stderr, timed_out, output_limited = _collect_output(process, timeout)
+        finally:
+            remove_tool_cgroup(cgroup_path)
 
     return {
         "returncode": process.returncode,
@@ -422,13 +435,14 @@ def _kill_process_group(process_id: int) -> None:
 def provision() -> None:
     if os.geteuid() != 0:
         raise SandboxSetupError("sandbox provisioning requires WSL root")
-    for command in ("/usr/bin/bwrap", "/usr/sbin/nft", "/usr/sbin/runuser"):
+    for command in ("/usr/bin/bwrap", "/usr/sbin/nft", "/usr/sbin/runuser", "/usr/bin/prlimit"):
         if not Path(command).is_file():
             raise SandboxSetupError(f"required command {command!r} is missing")
     account = sandbox_account()
     TASK_ROOT.mkdir(mode=0o755, parents=True, exist_ok=True)
     os.chown(TASK_ROOT, 0, 0)
     os.chmod(TASK_ROOT, 0o755)
+    initialize_cgroup_root()
     LOCK_PATH.parent.mkdir(mode=0o755, parents=True, exist_ok=True)
     ensure_firewall(account)
     apply_scope([], [])

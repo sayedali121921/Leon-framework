@@ -45,7 +45,7 @@ def resolve_model_path(model_path: str | Path | None = None) -> Path:
 
 
 @lru_cache(maxsize=2)
-def _load_embedding_model(model_path: str, n_ctx: int) -> Any:
+def _create_embedding_model(model_path: str, n_ctx: int) -> Any:
     try:
         from llama_cpp import Llama
     except (ImportError, OSError) as exc:
@@ -53,9 +53,28 @@ def _load_embedding_model(model_path: str, n_ctx: int) -> Any:
             "Nomic embeddings require llama-cpp-python. Install the project with its [rag] dependencies."
         ) from exc
     try:
-        return Llama(model_path=model_path, embedding=True, n_ctx=n_ctx, verbose=False)
+        # llama.cpp's default n_batch=512 silently truncates Llama.embed inputs
+        # to 512 tokens. Its default n_ubatch=512 also makes BERT encoder decode
+        # fail for longer inputs. Align both capacities with the model context.
+        return Llama(
+            model_path=model_path, embedding=True, n_ctx=n_ctx,
+            n_batch=n_ctx, n_ubatch=n_ctx, verbose=False,
+        )
     except Exception as exc:
         raise EmbeddingError(f"Could not load Nomic embedding model {model_path}: {exc}") from exc
+
+
+_EMBEDDING_MODEL_LOAD_LOCK = threading.Lock()
+
+
+def _load_embedding_model(model_path: str, n_ctx: int) -> Any:
+    """Serialize cache misses so concurrent cold starts share one model load."""
+    with _EMBEDDING_MODEL_LOAD_LOCK:
+        return _create_embedding_model(model_path, n_ctx)
+
+
+_load_embedding_model.cache_clear = _create_embedding_model.cache_clear
+_load_embedding_model.cache_info = _create_embedding_model.cache_info
 
 
 _EMBEDDING_CALL_LOCK = threading.Lock()

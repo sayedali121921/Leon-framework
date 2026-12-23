@@ -1,0 +1,248 @@
+{
+  "citation_commit_correctness": 1.0,
+  "citation_count": 2181,
+  "domains": {
+    "01 Reconnaissance and information gathering": {
+      "available@10": 0,
+      "available@5": 0,
+      "available_questions": 0,
+      "hit@10": 0,
+      "hit@5": 0,
+      "parent_available@10": 0,
+      "parent_available@5": 0,
+      "parent_hit@10": 0,
+      "parent_hit@5": 0
+    },
+    "02 Network penetration testing": {
+      "available@10": 0,
+      "available@5": 0,
+      "available_questions": 0,
+      "hit@10": 0,
+      "hit@5": 0,
+      "parent_available@10": 0,
+      "parent_available@5": 0,
+      "parent_hit@10": 0,
+      "parent_hit@5": 0
+    },
+    "03 Web application penetration testing": {
+      "available@10": 1,
+      "available@5": 1,
+      "available_questions": 1,
+      "hit@10": 1,
+      "hit@5": 1,
+      "parent_available@10": 1,
+      "parent_available@5": 1,
+      "parent_hit@10": 0,
+      "parent_hit@5": 0
+    },
+    "04 API penetration testing": {
+      "available@10": 0,
+      "available@5": 0,
+      "available_questions": 0,
+      "hit@10": 0,
+      "hit@5": 0,
+      "parent_available@10": 0,
+      "parent_available@5": 0,
+      "parent_hit@10": 0,
+      "parent_hit@5": 0
+    },
+    "05 Authentication and credential attacks": {
+      "available@10": 4,
+      "available@5": 4,
+      "available_questions": 4,
+      "hit@10": 2,
+      "hit@5": 2,
+      "parent_available@10": 4,
+      "parent_available@5": 4,
+      "parent_hit@10": 0,
+      "parent_hit@5": 0
+    },
+    "06 Linux security and privilege escalation": {
+      "available@10": 3,
+      "available@5": 3,
+      "available_questions": 3,
+      "hit@10": 2,
+      "hit@5": 2,
+      "parent_available@10": 3,
+      "parent_available@5": 3,
+      "parent_hit@10": 0,
+      "parent_hit@5": 0
+    },
+    "07 Windows and Active Directory": {
+      "available@10": 3,
+      "available@5": 3,
+      "available_questions": 3,
+      "hit@10": 1,
+      "hit@5": 1,
+      "parent_available@10": 3,
+      "parent_available@5": 3,
+      "parent_hit@10": 0,
+      "parent_hit@5": 0
+    },
+    "08 Exploitation and vulnerability research": {
+      "available@10": 1,
+      "available@5": 1,
+      "available_questions": 1,
+      "hit@10": 1,
+      "hit@5": 1,
+      "parent_available@10": 1,
+      "parent_available@5": 1,
+      "parent_hit@10": 0,
+      "parent_hit@5": 0
+    },
+    "09 Binary exploitation and reverse engineering": {
+      "available@10": 1,
+      "available@5": 1,
+      "available_questions": 1,
+      "hit@10": 0,
+      "hit@5": 0,
+      "parent_available@10": 1,
+      "parent_available@5": 1,
+      "parent_hit@10": 0,
+      "parent_hit@5": 0
+    },
+    "10 Cryptography and cryptographic attacks": {
+      "available@10": 3,
+      "available@5": 3,
+      "available_questions": 3,
+      "hit@10": 2,
+      "hit@5": 2,
+      "parent_available@10": 3,
+      "parent_available@5": 3,
+      "parent_hit@10": 0,
+      "parent_hit@5": 0
+    },
+    "11 Post-exploitation and lateral movement": {
+      "available@10": 2,
+      "available@5": 2,
+      "available_questions": 2,
+      "hit@10": 2,
+      "hit@5": 0,
+      "parent_available@10": 2,
+      "parent_available@5": 2,
+      "parent_hit@10": 1,
+      "parent_hit@5": 0
+    },
+    "12 Cloud, containers, and infrastructure": {
+      "available@10": 0,
+      "available@5": 0,
+      "available_questions": 0,
+      "hit@10": 0,
+      "hit@5": 0,
+      "parent_available@10": 0,
+      "parent_available@5": 0,
+      "parent_hit@10": 0,
+      "parent_hit@5": 0
+    },
+    "13 Wireless, mobile, and specialized security": {
+      "available@10": 0,
+      "available@5": 0,
+      "available_questions": 0,
+      "hit@10": 0,
+      "hit@5": 0,
+      "parent_available@10": 0,
+      "parent_available@5": 0,
+      "parent_hit@10": 0,
+      "parent_hit@5": 0
+    },
+    "14 Digital forensics and incident analysis": {
+      "available@10": 3,
+      "available@5": 3,
+      "available_questions": 3,
+      "hit@10": 2,
+      "hit@5": 1,
+      "parent_available@10": 3,
+      "parent_available@5": 3,
+      "parent_hit@10": 0,
+      "parent_hit@5": 0
+    },
+    "15 Detection, threat intelligence, and reporting": {
+      "available@10": 2,
+      "available@5": 2,
+      "available_questions": 2,
+      "hit@10": 1,
+      "hit@5": 0,
+      "parent_available@10": 2,
+      "parent_available@5": 2,
+      "parent_hit@10": 1,
+      "parent_hit@5": 0
+    }
+  },
+  "evaluated_questions": 23,
+  "evaluation_reference_corpus": {
+    "structured_path": "C:\\Users\\user\\Desktop\\Project Leon Framework\\framework\\knowledge\\data\\curated_structured_catalog.jsonl",
+    "structured_records": 31446,
+    "vector_path": "C:\\Users\\user\\Desktop\\Project Leon Framework\\framework\\knowledge\\data\\curated_vector_pilot.jsonl",
+    "vector_records": 3695
+  },
+  "excluded_questions_no_indexed_reference": 87,
+  "expected_parent_document_absent_from_curated_slice": 87,
+  "expected_parent_document_present_in_curated_slice": 23,
+  "expected_source_absent_from_curated_slice": 87,
+  "expected_source_absent_from_indexed_corpus": 87,
+  "expected_source_present_in_curated_slice": 23,
+  "expected_source_present_in_indexed_corpus": 23,
+  "latency_ms": {
+    "mean": 104.37312363630389,
+    "p50": 106.76320000038686
+  },
+  "mrr": 0.07641388023740965,
+  "parent_document_match_definition": "same expected repository and path, with a citation ID equal to the explicit parent_document_id resolved from the pinned archive and present in the selected slice; diagnostic document-level match, not chunk-level relevance or entailment",
+  "parent_document_matches_at_k": {
+    "10": 2,
+    "5": 0
+  },
+  "parent_document_mrr": 0.0026515151515151512,
+  "precision": null,
+  "precision_evaluation": {
+    "candidate_count_for_reviewed_questions": 0,
+    "candidate_coverage": null,
+    "judged_candidate_count": 0,
+    "k": 5,
+    "method": "strict_precision_relevant_only; partially_relevant reported separately",
+    "not_relevant_count": 0,
+    "partially_relevant_count": 0,
+    "relevant_count": 0,
+    "reviewable_question_count": 23,
+    "reviewed_question_count": 0,
+    "reviewed_question_coverage": 0.0,
+    "reviewers": [],
+    "unjudged_candidate_count": 0
+  },
+  "questions": 110,
+  "recall_against_all_questions": {
+    "10": 0.12727272727272726,
+    "5": 0.09090909090909091
+  },
+  "recall_against_candidate_references": {
+    "10": 0.6086956521739131,
+    "5": 0.43478260869565216
+  },
+  "recall_against_parent_documents": {
+    "10": 0.08695652173913043,
+    "5": 0.0
+  },
+  "recall_on_available_candidate_sources": {
+    "10": 0.6086956521739131,
+    "5": 0.43478260869565216
+  },
+  "recall_on_available_parent_documents": {
+    "10": 0.08695652173913043,
+    "5": 0.0
+  },
+  "relevance_review": "not_completed; archive guide requires independent review before interpreting as retrieval quality",
+  "status": "partially_reference_validated_candidate_probe",
+  "structured_catalog": {
+    "backend": "jsonl_fts5",
+    "path": "framework/knowledge/data/curated_structured_catalog.jsonl",
+    "record_count": 31446,
+    "version": "baf2b118b48a57b545086f5cd739960cc15e2c34f8ef71aa05052dace5bccc13"
+  },
+  "vector_snapshot": {
+    "backend": "chroma",
+    "collection": "pentest_docs_corrected_20261217_8ffcd197_nomic",
+    "record_count": 3695,
+    "refreshed_at": "2026-12-17T14:57:17.012442+00:00",
+    "version": "archive-pilot-20261217-nbatch2048-8ffcd197"
+  }
+}

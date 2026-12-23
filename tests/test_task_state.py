@@ -6,13 +6,43 @@ import sys
 import json
 from contextlib import closing
 from pathlib import Path
+from unittest.mock import patch
 
 from framework.adapters.model_adapter import ModelBackendError
 from framework.orchestrator import TaskStateStore, TaskStore
 from framework.orchestrator.verifier import DeterministicVerifier
+import framework.orchestrator.task_state as task_state_module
 
 
 class TaskStoreTests(unittest.TestCase):
+    def test_task_history_reads_rows_in_one_select(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            store = TaskStore(Path(directory) / "tasks.db")
+            for task_id in ("first", "second", "third"):
+                store.create(task_id, {"target": "lab.local", "task": task_id})
+            with closing(sqlite3.connect(store.database_path)) as connection, connection:
+                connection.executemany(
+                    "UPDATE tasks SET created_at = ? WHERE task_id = ?",
+                    [("2026-01-01T00:00:00+00:00", "first"),
+                     ("2026-01-02T00:00:00+00:00", "second"),
+                     ("2026-01-03T00:00:00+00:00", "third")],
+                )
+            statements = []
+            connect = task_state_module.sqlite3.connect
+
+            def tracked_connect(*args, **kwargs):
+                connection = connect(*args, **kwargs)
+                connection.set_trace_callback(statements.append)
+                return connection
+
+            with patch("framework.orchestrator.task_state.sqlite3.connect", side_effect=tracked_connect):
+                records = store.list_tasks(limit=3)
+
+        selects = [sql for sql in statements if sql.lstrip().upper().startswith("SELECT") and "FROM tasks" in sql]
+        self.assertEqual(len(selects), 1)
+        self.assertEqual([record["task_id"] for record in records], ["third", "second", "first"])
+        self.assertTrue(all(record["request"]["target"] == "lab.local" for record in records))
+
     def test_persists_status_and_result(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             store = TaskStore(Path(directory) / "tasks.db")
@@ -214,6 +244,31 @@ class TaskStoreTests(unittest.TestCase):
         self.assertEqual(len(failures), 1)
         self.assertEqual(failures[0]["metadata"]["failure_type"], "ModelBackendError")
         self.assertIn("original events remain available", failures[0]["content"])
+
+    def test_invalid_compaction_summary_falls_back_without_failing_event_write(self) -> None:
+        compactor_calls = []
+
+        def malformed_compactor(_events):
+            compactor_calls.append(True)
+            return {"tried": "not a list", "confirmed": [], "open": []}
+
+        with tempfile.TemporaryDirectory() as directory:
+            store = TaskStateStore(
+                Path(directory) / "events.db", compactor=malformed_compactor, compaction_interval=15,
+            )
+            for index in range(14):
+                store.log_event("task-bad-summary", "agent", "command_result", f"evidence {index}")
+
+            persisted = store.log_event("task-bad-summary", "verifier", "verification_result", "check passed")
+            store.log_event("task-bad-summary", "agent", "follow_up", "review can continue")
+            history = store.get_task_state("task-bad-summary")
+
+        self.assertEqual(persisted["event_type"], "verification_result")
+        self.assertIn("verification_result", [event["event_type"] for event in history])
+        failures = [event for event in history if event["event_type"] == "compaction_failure"]
+        self.assertEqual(len(failures), 1)
+        self.assertEqual(failures[0]["metadata"]["failure_type"], "ValueError")
+        self.assertEqual(len(compactor_calls), 1)
 
 
 if __name__ == "__main__":

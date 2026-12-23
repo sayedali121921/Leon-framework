@@ -320,6 +320,54 @@ class RegisteredToolExecutorTests(unittest.TestCase):
         self.assertIn("tool_approval_requested", event_kinds)
         self.assertIn("tool_approval_granted", event_kinds)
 
+    def test_parallel_approval_checkpoints_for_one_task_are_serialized(self):
+        task_id = "parallel-approval"
+        task_store = TaskStore(Path(self.tempdir.name) / "parallel-tasks.sqlite3")
+        task_store.create(task_id, {"task": "parallel review"})
+        published = []
+        publish_lock = threading.Lock()
+        both_ready = threading.Barrier(2)
+
+        def publish(_task_id, event, _detail):
+            if event == "approval_required":
+                with publish_lock:
+                    published.append(event)
+
+        gate = ApprovalGate(task_store, publish, timeout_seconds=3)
+        errors = []
+
+        def checkpoint(description):
+            try:
+                both_ready.wait(timeout=1)
+                gate.checkpoint(task_id, description, "high", False)
+            except Exception as exc:
+                errors.append(exc)
+
+        workers = [threading.Thread(target=checkpoint, args=(f"step {index}",)) for index in range(2)]
+        for worker in workers:
+            worker.start()
+        deadline = time.monotonic() + 2
+        while time.monotonic() < deadline and not gate.list_pending_approvals():
+            time.sleep(0.01)
+
+        self.assertEqual(len(gate.list_pending_approvals()), 1)
+        gate.resolve(task_id, "approve")
+        deadline = time.monotonic() + 2
+        while time.monotonic() < deadline:
+            with publish_lock:
+                if len(published) == 2:
+                    break
+            time.sleep(0.01)
+        self.assertEqual(len(gate.list_pending_approvals()), 1)
+        gate.resolve(task_id, "approve")
+        for worker in workers:
+            worker.join(timeout=2)
+
+        self.assertEqual(errors, [])
+        self.assertTrue(all(not worker.is_alive() for worker in workers))
+        with publish_lock:
+            self.assertEqual(len(published), 2)
+
     def test_rejected_exploitation_approval_never_reaches_runner(self):
         runner = Mock()
         task_id = "task-rejected"

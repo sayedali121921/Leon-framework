@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import threading
 from typing import Any, Iterator
 from urllib.parse import urlencode
 
@@ -72,7 +73,11 @@ class APIClient:
     def reject_task(self, task_id: str) -> dict[str, Any]:
         return self._send_api_request("POST", f"/reject/{task_id}")
 
-    def stream_task_events(self, task_id: str | None = None) -> Iterator[dict[str, Any]]:
+    def stream_task_events(
+        self, task_id: str | None = None, *, stop_event: threading.Event | None = None,
+    ) -> Iterator[dict[str, Any]]:
+        if stop_event is not None and stop_event.is_set():
+            return
         try:
             from websockets.sync.client import connect
         except ImportError as exc:
@@ -86,10 +91,14 @@ class APIClient:
             params["task_id"] = task_id
         try:
             with connect(url + "?" + urlencode(params), open_timeout=self.connection.timeout_seconds) as socket:
-                while True:
+                while stop_event is None or not stop_event.is_set():
                     import json
 
-                    yield json.loads(socket.recv())
+                    try:
+                        message = socket.recv(timeout=0.5)
+                    except TimeoutError:
+                        continue
+                    yield json.loads(message)
         except (OSError, TimeoutError) as exc:
             raise APIUnavailable(f"Live event connection to {self.connection.base_url} was lost.") from exc
         except Exception as exc:

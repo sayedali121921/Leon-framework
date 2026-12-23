@@ -56,7 +56,7 @@ if [[ "$mode" == "--install" && -z "$app_user" ]]; then
 fi
 
 missing=()
-for command in python3 bwrap nft runuser sudo visudo groupadd useradd usermod getent install mktemp; do
+for command in python3 bwrap nft runuser prlimit sudo visudo groupadd useradd usermod getent install mktemp; do
   if ! command -v "$command" >/dev/null 2>&1; then
     missing+=("$command")
   fi
@@ -111,6 +111,9 @@ install -o root -g root -m 0755 \
 install -o root -g root -m 0644 \
   "$script_dir/bwrap_mounts.py" \
   /usr/local/libexec/bwrap_mounts.py
+install -o root -g root -m 0644 \
+  "$script_dir/sandbox_limits.py" \
+  /usr/local/libexec/sandbox_limits.py
 
 sudoers_temp="$(mktemp /etc/sudoers.d/leon-framework-sandbox.XXXXXX)"
 trap 'rm -f -- "$sudoers_temp"' EXIT

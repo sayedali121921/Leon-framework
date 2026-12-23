@@ -1,0 +1,108 @@
+{
+  "method": "real Chroma EphemeralClient cosine collection; Nomic Embed v1.5 GGUF; search_document and search_query prefixes; only these 10 manually checked documents were indexed",
+  "n_ctx": 2048,
+  "n_batch": 2048,
+  "n_ubatch": 2048,
+  "document_count": 10,
+  "question_count": 10,
+  "all_documents_le_512_actual_tokens": true,
+  "recall_at_k": {
+    "1": {
+      "hits": 10,
+      "total": 10,
+      "recall": 1.0
+    },
+    "3": {
+      "hits": 10,
+      "total": 10,
+      "recall": 1.0
+    },
+    "5": {
+      "hits": 10,
+      "total": 10,
+      "recall": 1.0
+    }
+  },
+  "cases": [
+    {
+      "question": "What does the Authentication Cheat Sheet recommend to prevent passwords from being easy to guess?",
+      "expected_document_id": "leon-archive-cheatsheetseries-890e221122dc0f1d2d7cc6982d658c0c",
+      "rank": 1,
+      "top1_cosine_similarity": 0.835146,
+      "actual_document_token_count": 296,
+      "document": "Source citation: [archive-source:CheatSheetSeries:cheatsheets/Authentication_Cheat_Sheet.md#owasp-cheatsheetseries-authentication-cheat-sheet--0001@5abf24e164dfa7246747d58163ea24dd7a3eaaad]\nSource: CheatSheetSeries / cheatsheets/Authentication_Cheat_Sheet.md @ 5abf24e164dfa7246747d58163ea24dd7a3eaaad\nTitle: Authentication Cheat Sheet\n\n# Authentication Cheat Sheet\n## Authentication General Guidelines\n### Authentication Solution and Sensitive Accounts\n\n- Do **NOT** allow login with sensitive accounts (i.e. accounts that can be used internally within the solution such as to a backend / middleware / database) to any front-end user interface\n- Do **NOT** use the same authentication solution (e.g. IDP / AD) used internally for unsecured access (e.g., public access / DMZ)\n\n### Implement Proper Password Strength Controls\n\nA key concern when using passwords for authentication is password strength. A \"strong\" password policy makes it difficult or even improbable for one to guess the password through either manual or automated means. The following characteristics define a strong password:"
+    },
+    {
+      "question": "Why does the File Upload Cheat Sheet say extension blocking is a weak control by itself?",
+      "expected_document_id": "leon-archive-cheatsheetseries-5b30ac704b62d1bc90a87ca1971d2676",
+      "rank": 1,
+      "top1_cosine_similarity": 0.786504,
+      "actual_document_token_count": 240,
+      "document": "Source citation: [archive-source:CheatSheetSeries:cheatsheets/File_Upload_Cheat_Sheet.md#owasp-cheatsheetseries-file-upload-cheat-sheet--0001@5abf24e164dfa7246747d58163ea24dd7a3eaaad]\nSource: CheatSheetSeries / cheatsheets/File_Upload_Cheat_Sheet.md @ 5abf24e164dfa7246747d58163ea24dd7a3eaaad\nTitle: File Upload Cheat Sheet\n\n# File Upload Cheat Sheet\n## File Upload Protection\n### Extension Validation\n#### Block Extensions\n\nPlease be aware that blocking specific extensions is a weak protection method on its own. The [Unrestricted File Upload vulnerability](https://owasp.org/www-community/vulnerabilities/Unrestricted_File_Upload) article describes how attackers may attempt\nto bypass such a check.\n\n### Content-Type Validation"
+    },
+    {
+      "question": "Which factors should guide an organization?s cryptoperiod risk assessment?",
+      "expected_document_id": "leon-archive-cheatsheetseries-d50496ec753be36821e6e3fa63962be7",
+      "rank": 1,
+      "top1_cosine_similarity": 0.777151,
+      "actual_document_token_count": 348,
+      "document": "Source citation: [archive-source:CheatSheetSeries:cheatsheets/Key_Management_Cheat_Sheet.md#owasp-cheatsheetseries-key-management-cheat-sheet--0003@5abf24e164dfa7246747d58163ea24dd7a3eaaad]\nSource: CheatSheetSeries / cheatsheets/Key_Management_Cheat_Sheet.md @ 5abf24e164dfa7246747d58163ea24dd7a3eaaad\nTitle: Key Management Cheat Sheet\n\n## Key Management Lifecycle Best Practices\n### Cryptoperiods and Rotation\n\nA cryptoperiod is the time span during which a specific cryptographic key is authorized for use. Limiting cryptoperiods restricts the amount of data protected by a single key and reduces the window of exposure if a key is compromised ([NIST SP 800-57 Part 1 Rev. 5](https://csrc.nist.gov/pubs/sp/800/57/pt1/r5/final) Section 5.3). For storage-level rotation fundamentals and criteria, see the [Cryptographic Storage Cheat Sheet](Cryptographic_Storage_Cheat_Sheet.md#key-lifetimes-and-rotation).\n\nRepresentative cryptoperiods vary depending on the algorithm, key strength, operational environment, threat model, and sensitivity of the protected data. Organizations should define cryptoperiods through risk assessment in accordance with NIST SP 800-57 Part 1 Rev. 5."
+    },
+    {
+      "question": "Which kinds of entry points should be included when mapping an application?s attack surface?",
+      "expected_document_id": "leon-archive-cheatsheetseries-3ebc39c7b06cd80c19c86ea32999ee77",
+      "rank": 1,
+      "top1_cosine_similarity": 0.80653,
+      "actual_document_token_count": 257,
+      "document": "Source citation: [archive-source:CheatSheetSeries:cheatsheets/Attack_Surface_Analysis_Cheat_Sheet.md#owasp-cheatsheetseries-attack-surface-analysis-cheat-sheet--0001@5abf24e164dfa7246747d58163ea24dd7a3eaaad]\nSource: CheatSheetSeries / cheatsheets/Attack_Surface_Analysis_Cheat_Sheet.md @ 5abf24e164dfa7246747d58163ea24dd7a3eaaad\nTitle: Attack Surface Analysis Cheat Sheet\n\n# Attack Surface Analysis Cheat Sheet\n## Identifying and Mapping the Attack Surface\n\nThe total number of different attack points can easily add up into the thousands or more. To make this manageable, break the model into different types based on function, design and technology:\n\n- Login/authentication entry points\n- Admin interfaces\n- Inquiries and search functions\n- Data entry (CRUD) forms\n- Business workflows\n- Transactional interfaces/APIs\n- Operational command and monitoring interfaces/APIs\n- Interfaces with other applications/systems\n- ...Your types"
+    },
+    {
+      "question": "Which Django middleware adds security-related response headers, and where is it configured?",
+      "expected_document_id": "leon-archive-cheatsheetseries-b2d5288b8be61a76918a998cf2d0f90b",
+      "rank": 1,
+      "top1_cosine_similarity": 0.736511,
+      "actual_document_token_count": 369,
+      "document": "Source citation: [archive-source:CheatSheetSeries:cheatsheets/Django_Security_Cheat_Sheet.md#owasp-cheatsheetseries-django-security-cheat-sheet--0001@5abf24e164dfa7246747d58163ea24dd7a3eaaad]\nSource: CheatSheetSeries / cheatsheets/Django_Security_Cheat_Sheet.md @ 5abf24e164dfa7246747d58163ea24dd7a3eaaad\nTitle: Django Security Cheat Sheet\n\n# Django Security Cheat Sheet\n## Key Management\n\n- Generate a key at least 50 characters or more, containing a mix of letters, digits, and symbols.\n- Ensure that the `SECRET_KEY` is generated using a strong random generator, such as `get_random_secret_key()` function in Django.\n- Avoid hard coding the `SECRET_KEY` value in settings.py or any other location. Consider storing the key-value in environment variables or secrets managers.\n\n  ```python\n  import os\n  SECRET_KEY = os.environ[\"DJANGO_SECRET_KEY\"]\n  ```\n\n- Regularly rotate the key, keeping in mind that this action can invalidate sessions, password reset tokens, etc. Rotate the key immediately it if it ever gets exposed.\n\n## Headers\n\nInclude the `django.middleware.security.SecurityMiddleware` module in the `MIDDLEWARE` setting in your project's `settings.py` to add security-related headers to your responses. This module is used to set the following parameters:"
+    },
+    {
+      "question": "For text inserted into an ordinary HTML element from JavaScript, which safe property should be used and what must not be placed in script content?",
+      "expected_document_id": "leon-archive-cheatsheetseries-983cb6db768fca12123fa7c32c430d48",
+      "rank": 1,
+      "top1_cosine_similarity": 0.751019,
+      "actual_document_token_count": 503,
+      "document": "Source citation: [archive-source:CheatSheetSeries:cheatsheets/Cross_Site_Scripting_Prevention_Cheat_Sheet.md#owasp-cheatsheetseries-cross-site-scripting-prevention-cheat-sheet--0001@5abf24e164dfa7246747d58163ea24dd7a3eaaad]\nSource: CheatSheetSeries / cheatsheets/Cross_Site_Scripting_Prevention_Cheat_Sheet.md @ 5abf24e164dfa7246747d58163ea24dd7a3eaaad\nTitle: Cross Site Scripting Prevention Cheat Sheet\n\n# Cross Site Scripting Prevention Cheat Sheet\n## Output Encoding\n### Output Encoding for “HTML Contexts”\n\n```HTML\n<div> $varUnsafe </div>\n```\n\nAn attacker could modify data that is rendered as `$varUnsafe`. This could lead to an attack being added to a webpage. For example:\n\n```HTML\n<div> <script>alert`1`</script> </div> // Example Attack\n```\n\nIn order to add a variable to a HTML context safely to a web template, use HTML entity encoding for that variable.\n\nHere are some examples of encoded values for specific characters:\n\nWhen displaying text with JavaScript, assign it to the [`textContent` property](https://developer.mozilla.org/en-US/docs/Web/API/Node/textContent) of an ordinary element such as a `<div>`. This creates a text node without parsing HTML; it does not HTML-encode the value. Pass the original text without pre-encoding it. Do not use it for untrusted script or style content; [`HTMLScriptElement.textContent`](https://developer.mozilla.org/en-US/docs/Web/API/HTMLScriptElement/textContent) sets executable code.\n\n```HTML\n&    &amp;\n<    &lt;\n>    &gt;\n\"    &quot;\n'    &#x27;\n```\n\n### Output Encoding for “HTML Attribute Contexts”"
+    },
+    {
+      "question": "What defense does OWASP recommend for SQL injection instead of concatenating untrusted input?",
+      "expected_document_id": "leon-archive-cheatsheetseries-7694b1df74c3f62921c85d14ff936d65",
+      "rank": 1,
+      "top1_cosine_similarity": 0.757456,
+      "actual_document_token_count": 248,
+      "document": "Source citation: [archive-source:CheatSheetSeries:cheatsheets/SQL_Injection_Prevention_Cheat_Sheet.md#owasp-cheatsheetseries-sql-injection-prevention-cheat-sheet--0001@5abf24e164dfa7246747d58163ea24dd7a3eaaad]\nSource: CheatSheetSeries / cheatsheets/SQL_Injection_Prevention_Cheat_Sheet.md @ 5abf24e164dfa7246747d58163ea24dd7a3eaaad\nTitle: SQL Injection Prevention Cheat Sheet\n\n# SQL Injection Prevention Cheat Sheet\n## Primary Defenses\n### Parameterized Queries\n\nSee the [Query Parameterization Cheat Sheet](Query_Parameterization_Cheat_Sheet.md) for additional examples of parameterized queries in several languages, including Java, .NET, Ruby, PHP, Cold Fusion, Perl, and Rust. Other examples can be found at [Bobby Tables](https://bobby-tables.com/).\n\n### Allow-List Input Validation"
+    },
+    {
+      "question": "How should a server handle TOTP shared seeds and verification attempts?",
+      "expected_document_id": "leon-archive-cheatsheetseries-c95d197a8cdc80c4920725ec62adc902",
+      "rank": 1,
+      "top1_cosine_similarity": 0.756807,
+      "actual_document_token_count": 451,
+      "document": "Source citation: [archive-source:CheatSheetSeries:cheatsheets/Multifactor_Authentication_Cheat_Sheet.md#owasp-cheatsheetseries-multifactor-authentication-cheat-sheet--0002@5abf24e164dfa7246747d58163ea24dd7a3eaaad]\nSource: CheatSheetSeries / cheatsheets/Multifactor_Authentication_Cheat_Sheet.md @ 5abf24e164dfa7246747d58163ea24dd7a3eaaad\nTitle: Multifactor Authentication Cheat Sheet\n\nTo further reduce risk and limit exposure, it is RECOMMENDED to:\n\n- Generate OTPs using a cryptographically secure random number generator\n- Consider 8-digit or longer codes where usability allows\n- On \"resend\", generate a new OTP and overwrite the old record\n\n#### Hashing OTPs\n\nHashing OTPs is still recommended, but for different reasons than password hashing. OTPs typically have a very small keyspace (for example, ~1 million possibilities for a 6-digit code), which means a database attacker can brute-force any OTP hash quickly.\n\nAs a result, hashing OTPs does not provide strong offline attack resistance in the way password hashing does.\n\nHowever, hashing remains useful to:\n\n- Prevent accidental disclosure via logs, metrics, or debugging tools\n- Reduce blast radius if the database is briefly exposed during the OTP’s validity window\n- Enforce good secret-handling discipline and avoid plaintext storage by default\n\nThe goal is short-term exposure protection, not long-term cryptographic secrecy.\n\n#### TOTP Seeds and Validation Window\n\nThe storage guidance above is for OTPs the server generates and sends. With TOTP the server instead keeps a long-lived shared seed and computes the expected codes from it, so the seed can't be hashed, and anyone who obtains it can generate valid codes until the user enrolls a new one. Strict attempt limits still apply to TOTP verification."
+    },
+    {
+      "question": "How does Laravel protect web routes and POST forms from CSRF by default?",
+      "expected_document_id": "leon-archive-cheatsheetseries-7fe445d51836bc630b2481b07b8b2017",
+      "rank": 1,
+      "top1_cosine_similarity": 0.775856,
+      "actual_document_token_count": 439,
+      "document": "Source citation: [archive-source:CheatSheetSeries:cheatsheets/Laravel_Cheat_Sheet.md#owasp-cheatsheetseries-laravel-cheat-sheet--0003@5abf24e164dfa7246747d58163ea24dd7a3eaaad]\nSource: CheatSheetSeries / cheatsheets/Laravel_Cheat_Sheet.md @ 5abf24e164dfa7246747d58163ea24dd7a3eaaad\nTitle: Laravel Cheat Sheet\n\n## Open Redirection\n\nThis code redirects the user to any external URL provided by user input. This could enable attackers to create seemingly safe URLs like `https://example.com/redirect?url=http://evil.com`. For instance, attackers may use a URL of this type to spoof password reset emails and lead victims to expose their credentials on the attacker's website.\n\n## Cross Site Request Forgery (CSRF)\n\n[Cross-Site Request Forgery (CSRF)](https://owasp.org/www-community/attacks/csrf) is a type of attack that occurs when a malicious web site, email, blog, instant message, or program causes a user's web browser to perform an unwanted action on a trusted site when the user is authenticated.\n\nLaravel provides CSRF protection out-of-the-box with its CSRF token validation middleware, which is part of the `web` middleware group by default, so routes in `routes/web.php` are protected. Keep it enabled ([Laravel: CSRF protection](https://laravel.com/docs/12.x/csrf#preventing-csrf-requests)).\n\nNext, for all your `POST` request forms, you may use the `@csrf` blade directive to generate the hidden CSRF input token fields:"
+    },
+    {
+      "question": "What properties should CSRF tokens have, and what must the server verify?",
+      "expected_document_id": "leon-archive-cheatsheetseries-ea34423ec829c08d69762c92aedfd183",
+      "rank": 1,
+      "top1_cosine_similarity": 0.744209,
+      "actual_document_token_count": 349,
+      "document": "Source citation: [archive-source:CheatSheetSeries:cheatsheets/Cross-Site_Request_Forgery_Prevention_Cheat_Sheet.md#owasp-cheatsheetseries-cross-site-request-forgery-prevention-cheat-sheet--0001@5abf24e164dfa7246747d58163ea24dd7a3eaaad]\nSource: CheatSheetSeries / cheatsheets/Cross-Site_Request_Forgery_Prevention_Cheat_Sheet.md @ 5abf24e164dfa7246747d58163ea24dd7a3eaaad\nTitle: Cross-Site Request Forgery Prevention Cheat Sheet\n\n# Cross-Site Request Forgery Prevention Cheat Sheet\n## Token-Based Mitigation\n### Synchronizer Token Pattern\n\nWhen a client issues a request, the server-side component must verify the existence and validity of the token in that request and compare it to the token found in the user session. The request should be rejected if that token was not found within the request or the value provided does not match the value within the user session. Additional actions such as logging the event as a potential CSRF attack in progress should also be considered.\n\nCSRF tokens should be:\n\n- Unique per user session.\n- Secret\n- Unpredictable (large random value generated by a [secure method](https://cheatsheetseries.owasp.org/cheatsheets/Cryptographic_Storage_Cheat_Sheet.html#secure-random-number-generation))."
+    }
+  ]
+}

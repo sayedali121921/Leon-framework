@@ -26,6 +26,9 @@ published only on host loopback. Inference uses the explicit
 `host.docker.internal:8080` mapping to llama-swap on the same machine. The
 container must also be configured with model paths it can verify; the checked-in
 Windows `local.yaml` paths are not valid inside a Linux container.
+The image runs as UID/GID 1000. On Linux, set `CYBER_AGENT_UID` and
+`CYBER_AGENT_GID` in the Compose environment to the owner of the host `data/`
+directory so the non-root container can write its database and RAG snapshots.
 
 ## Routine maintenance
 

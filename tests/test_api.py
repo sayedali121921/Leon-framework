@@ -1,3 +1,5 @@
+import asyncio
+import json
 import tempfile
 import threading
 import time
@@ -13,7 +15,7 @@ from starlette.websockets import WebSocketDisconnect
 
 from framework.adapters import InMemoryRAG, StaticBackend
 from framework.api.main import _validate_live_tools_platform, create_app, format_task_activity_message
-from framework.orchestrator import EventLogger, Orchestrator, TaskStore
+from framework.orchestrator import EventLogger, Orchestrator, TaskStateStore, TaskStore
 from framework.agents import create_role_agent
 from framework.interface.api_client import APIClient
 from framework.interface.cli import agentctl
@@ -31,6 +33,49 @@ class _VerificationStatusHandler(BaseHTTPRequestHandler):
 
 
 class ApiRecoveryTests(unittest.TestCase):
+    def test_adaptive_planning_is_opt_in_validated_and_persisted_through_completion(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            logger = EventLogger(root / "events.db")
+            store = TaskStore(root / "tasks.db")
+            plan = {"complete": True, "tasks": [{"agent": "general", "task": "Review the supplied task."}]}
+            orchestrator = Orchestrator(logger=logger, router_model=StaticBackend(json.dumps(plan)))
+            orchestrator.register_agent(create_role_agent(
+                "general", StaticBackend("Reviewed the supplied evidence."), logger=logger,
+            ))
+            app = create_app(
+                orchestrator, store, expected_token="fixture",
+                verification_scope=TargetScope(),
+            )
+
+            with TestClient(app) as client:
+                rejected = client.post("/task", headers={"X-Token": "fixture"}, json={
+                    "task": "Assess fixture evidence", "target": "local fixture",
+                    "planning_mode": "adaptive", "agent": "general",
+                })
+                self.assertEqual(rejected.status_code, 422)
+
+                response = client.post("/task", headers={"X-Token": "fixture"}, json={
+                    "task": "Assess fixture evidence", "target": "local fixture",
+                    "planning_mode": "adaptive",
+                })
+                self.assertEqual(response.status_code, 202)
+                task_id = response.json()["task_id"]
+                deadline = time.monotonic() + 5
+                while time.monotonic() < deadline:
+                    record = store.get_task(task_id)
+                    if record["status"] in {"completed", "error"}:
+                        break
+                    time.sleep(0.01)
+
+            self.assertEqual(record["status"], "completed", record)
+            self.assertEqual(record["result"]["investigation_report"]["route_kind"], "adaptive")
+            events = orchestrator.state.list_recent_task_state_events(task_id)
+            created = next(event for event in events if event["kind"] == "investigation_plan_created")
+            updates = [event for event in events if event["kind"] == "investigation_plan_updated"]
+            self.assertEqual(created["detail"]["steps"][0]["agent"], "general")
+            self.assertTrue(any(event["detail"]["steps"][0]["status"] == "completed" for event in updates))
+
     def test_startup_resumes_persisted_queued_task(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -73,6 +118,130 @@ class ApiRecoveryTests(unittest.TestCase):
 
 
 class ApiInterfaceTests(unittest.TestCase):
+    def test_shutdown_timeout_uses_a_supported_audit_status(self):
+        with tempfile.TemporaryDirectory() as directory:
+            event_logger = EventLogger(Path(directory) / "events.db")
+            with patch.object(event_logger, "log", wraps=event_logger.log) as logged:
+                orchestrator = Orchestrator(logger=event_logger)
+                store = TaskStore(Path(directory) / "tasks.db")
+                app = create_app(orchestrator, store, expected_token="test-token", task_runner=lambda *_: {})
+
+                async def report_workers_pending(workers, timeout):
+                    return set(), set(workers)
+
+                with patch("framework.api.main.asyncio.wait", side_effect=report_workers_pending):
+                    with TestClient(app):
+                        pass
+
+            shutdown_event = next(
+                call for call in logged.call_args_list
+                if call.args[0] == "api" and call.args[2].get("event") == "task_workers_shutdown_timeout"
+            )
+            self.assertEqual(shutdown_event.args[1], "error")
+
+    def test_shutdown_waits_for_active_worker_thread_to_finish(self):
+        with tempfile.TemporaryDirectory() as directory:
+            started = threading.Event()
+            release = threading.Event()
+
+            def runner(_request, _task_id, _checkpoint):
+                started.set()
+                release.wait(timeout=5)
+                return {"status": "ok", "response": "finished"}
+
+            app, store = self.make_stub_app(Path(directory), runner)
+            task_id = "shutdown-drain"
+            store.create(task_id, {"task": "wait for controlled worker", "target": "lab.local"})
+
+            async def report_workers_pending(workers, timeout):
+                return set(), set(workers)
+
+            async def exercise_lifespan():
+                manager = app.router.lifespan_context(app)
+                await manager.__aenter__()
+                app.state.task_wakeup.set()
+                self.assertTrue(await asyncio.to_thread(started.wait, 2))
+                shutdown = asyncio.create_task(manager.__aexit__(None, None, None))
+                await asyncio.sleep(0.05)
+                self.assertFalse(shutdown.done())
+                release.set()
+                await asyncio.wait_for(shutdown, timeout=2)
+
+            try:
+                with patch("framework.api.main.asyncio.wait", side_effect=report_workers_pending):
+                    asyncio.run(exercise_lifespan())
+            finally:
+                release.set()
+            task_status = store.get_task(task_id)["status"]
+
+        self.assertEqual(task_status, "completed")
+
+    def test_investigation_report_includes_early_failures_in_long_task_history(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            logger = EventLogger(root / "events.db")
+            orchestrator = Orchestrator(logger=logger)
+
+            def runner(_request, task_id, _checkpoint):
+                orchestrator.state.append_task_state_event(
+                    task_id, "tool_execution_failed", {"tool": "first_tool", "returncode": 1},
+                )
+                for index in range(100):
+                    orchestrator.state.append_task_state_event(task_id, "progress", {"index": index})
+                return {"status": "ok", "response": "Partial result."}
+
+            store = TaskStore(root / "tasks.db")
+            app = create_app(orchestrator, store, expected_token="test-token", task_runner=runner)
+            with TestClient(app) as client:
+                submitted = client.post("/task", headers={"X-Token": "test-token"}, json={
+                    "task": "Review fixture", "target": "local fixture",
+                })
+                task_id = submitted.json()["task_id"]
+                deadline = time.monotonic() + 3
+                while time.monotonic() < deadline and store.get_task(task_id)["status"] not in {"completed", "error"}:
+                    time.sleep(0.01)
+                result = store.get_task(task_id)["result"]
+
+        self.assertTrue(any(
+            item["kind"] == "tool_execution_failed"
+            for item in result["investigation_report"]["failed_tool_evidence"]
+        ))
+
+    def test_task_logs_include_durable_verifier_and_watchdog_events(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            orchestrator = Orchestrator(logger=EventLogger(root / "events.db"))
+            orchestrator.state = TaskStateStore(root / "state.db")
+            store = TaskStore(root / "tasks.db")
+            task_id = "durable-events"
+            store.create(task_id, {"task": "review", "target": "lab.local"})
+            orchestrator.state.log_event(task_id, "verifier", "verification_result", "file exists", {"passed": True})
+            orchestrator.state.log_event(task_id, "watchdog", "watchdog_triggered", "repeat blocked", {"tool": "probe"})
+            app = create_app(orchestrator, store, expected_token="test-token")
+
+            with TestClient(app) as client:
+                response = client.get(f"/history/{task_id}/logs", headers={"X-Token": "test-token"})
+
+        self.assertEqual(response.status_code, 200)
+        event_types = [
+            event.get("detail", {}).get("event") for event in response.json()["events"]
+        ]
+        self.assertIn("verification_result", event_types)
+        self.assertIn("watchdog_triggered", event_types)
+
+    def test_task_request_rejects_oversized_json_before_validation(self):
+        with tempfile.TemporaryDirectory() as directory:
+            app, _store = self.make_stub_app(Path(directory), lambda *_args: {"status": "ok"})
+            oversized = b'{"task":"review","target":"lab.local","ignored":"' + b"x" * (1024 * 1024) + b'"}'
+            with TestClient(app) as client:
+                response = client.post(
+                    "/task", headers={"X-Token": "test-token", "Content-Type": "application/json"},
+                    content=oversized,
+                )
+
+        self.assertEqual(response.status_code, 413)
+        self.assertEqual(response.json()["detail"], "request body too large")
+
     def test_activity_messages_describe_agent_and_tool_progress(self):
         self.assertEqual(format_task_activity_message({
             "detail": {"event": "agent_started", "agent": "vuln_triage"},
@@ -453,7 +622,7 @@ class ApiInterfaceTests(unittest.TestCase):
                 missing = client.get("/assets/unknown.js")
             self.assertEqual(page.status_code, 200)
             self.assertIn('id="setup"', page.text)
-            self.assertIn("Project Leon", page.text)
+            self.assertIn("LEON", page.text)
             self.assertIn("tool-capability", page.text)
             self.assertEqual(script.status_code, 200)
             self.assertIn("live_tools_enabled", script.text)
@@ -504,12 +673,65 @@ class ApiInterfaceTests(unittest.TestCase):
             self.assertIsInstance(event["message"], str)
             self.assertIn("raw", event)
 
+    def test_websocket_waits_for_new_activity_and_delivers_it_once(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            logger = EventLogger(root / "events.db")
+            orchestrator = Orchestrator(logger=logger)
+            app = create_app(
+                orchestrator, TaskStore(root / "tasks.db"), expected_token="test-token",
+                task_runner=lambda *_: {"status": "ok", "response": "ready"},
+            )
+            received = []
+
+            with TestClient(app) as client:
+                ticket = client.post("/stream-ticket", headers={"X-Token": "test-token"}).json()["ticket"]
+                with patch.object(logger, "export_events_after", wraps=logger.export_events_after) as fetch_events:
+                    with client.websocket_connect(f"/stream?ticket={ticket}&task_id=live-task") as socket:
+                        fetch_events.reset_mock()
+                        time.sleep(0.35)
+                        self.assertEqual(fetch_events.call_count, 0)
+
+                        def receive_one():
+                            try:
+                                received.append(socket.receive_json())
+                            except Exception:
+                                pass
+
+                        receiver = threading.Thread(target=receive_one, daemon=True)
+                        receiver.start()
+                        logger.log("agent", "ok", {"event": "progress"}, task_id="live-task")
+                        receiver.join(timeout=2)
+                        self.assertFalse(receiver.is_alive())
+                        self.assertEqual(received[0]["raw"]["detail"]["event"], "progress")
+
+                        duplicate_receiver = threading.Thread(target=receive_one, daemon=True)
+                        duplicate_receiver.start()
+                        time.sleep(0.35)
+                        self.assertTrue(duplicate_receiver.is_alive())
+
+            duplicate_receiver.join(timeout=1)
+            self.assertEqual(len(received), 1)
+
     def test_websocket_stream_ticket_requires_api_token(self):
         with tempfile.TemporaryDirectory() as directory:
             app, _ = self.make_stub_app(Path(directory), lambda *_: {"status": "ok"})
             with TestClient(app) as client:
                 response = client.post("/stream-ticket")
         self.assertEqual(response.status_code, 401)
+
+    def test_websocket_stream_tickets_have_a_bounded_pending_capacity(self):
+        with tempfile.TemporaryDirectory() as directory:
+            app, _ = self.make_stub_app(Path(directory), lambda *_: {"status": "ok"})
+            with TestClient(app) as client, patch("framework.api.main.MAX_PENDING_STREAM_TICKETS", 1, create=True), \
+                    patch("framework.api.main.monotonic", side_effect=[10.0, 11.0, 41.0]):
+                headers = {"X-Token": "test-token"}
+                first = client.post("/stream-ticket", headers=headers)
+                second = client.post("/stream-ticket", headers=headers)
+                after_expiry = client.post("/stream-ticket", headers=headers)
+        self.assertEqual(first.status_code, 200)
+        self.assertEqual(second.status_code, 429)
+        self.assertEqual(after_expiry.status_code, 200)
 
     def test_shutdown_interrupts_pending_approval_and_marks_task_for_review(self):
         with tempfile.TemporaryDirectory() as directory:

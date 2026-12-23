@@ -28,6 +28,19 @@ def load_golden_sets(directory: str | Path) -> dict[str, list[dict[str, Any]]]:
         cases = json.loads(path.read_text(encoding="utf-8"))
         if not isinstance(cases, list):
             raise ValueError(f"golden set must be a list: {path}")
+        for index, case in enumerate(cases, start=1):
+            if not isinstance(case, dict):
+                raise ValueError(f"golden case {index} must be an object: {path}")
+            prompt = case.get("input")
+            if not isinstance(prompt, str) or not prompt.strip():
+                raise ValueError(f"golden case {index} input must be non-empty text: {path}")
+            expected = case.get("expected_keywords")
+            if (
+                not isinstance(expected, list)
+                or not expected
+                or any(not isinstance(keyword, str) or not keyword.strip() for keyword in expected)
+            ):
+                raise ValueError(f"golden case {index} expected_keywords must be a non-empty list of text: {path}")
         sets[path.stem] = cases
     return sets
 

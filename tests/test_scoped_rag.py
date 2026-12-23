@@ -14,15 +14,17 @@ class OrderedRAG(InMemoryRAG):
 
 
 class ScopedRAGTests(unittest.TestCase):
-    def test_interleaves_source_rankings_and_fills_odd_result_count(self) -> None:
+    def test_k_is_requested_from_each_source_and_results_are_interleaved(self) -> None:
         vector = OrderedRAG(["vector-1", "vector-2", "vector-3"])
         catalog = OrderedRAG(["catalog-1", "catalog-2", "catalog-3"])
 
         results = ScopedRAG({"vector": vector, "catalog": catalog}).query("query", k=5)
 
-        self.assertEqual(results, ["vector-1", "catalog-1", "vector-2", "catalog-2", "vector-3"])
-        self.assertEqual(vector.requested_k, [3])
-        self.assertEqual(catalog.requested_k, [3])
+        self.assertEqual(results, [
+            "vector-1", "catalog-1", "vector-2", "catalog-2", "vector-3", "catalog-3",
+        ])
+        self.assertEqual(vector.requested_k, [5])
+        self.assertEqual(catalog.requested_k, [5])
 
     def test_deduplicates_identical_documents_across_sources(self) -> None:
         vector = OrderedRAG(["shared", "vector-only"])

@@ -28,6 +28,9 @@ from framework.tools.scope import (
     load_target_scope, task_target_scope,
 )
 
+MAX_PENDING_STREAM_TICKETS = 10_000
+MAX_TASK_REQUEST_BODY_BYTES = 1_048_576
+
 
 def _validate_live_tools_platform(platform_name: str) -> str:
     if platform_name in {"nt", "win32"}:
@@ -194,6 +197,7 @@ def create_app(
         target: str = Field(min_length=1, max_length=2048)
         preset: str | None = None
         safe_mode: bool = True
+        planning_mode: Literal["reactive", "adaptive"] = "reactive"
         agent: str | None = None
         pipeline: str | None = None
         agents: list[str] | None = Field(default=None, min_length=1, max_length=24)
@@ -220,14 +224,39 @@ def create_app(
             return value
 
     app = FastAPI(title="Project Leon Framework API", version="0.2.0")
+
+    @app.middleware("http")
+    async def limit_task_request_body(request: Request, call_next):
+        if request.method != "POST" or request.url.path != "/task":
+            return await call_next(request)
+        content_length = request.headers.get("content-length")
+        if content_length is not None:
+            try:
+                if int(content_length) > MAX_TASK_REQUEST_BODY_BYTES:
+                    return JSONResponse(status_code=413, content={"detail": "request body too large"})
+            except ValueError:
+                return JSONResponse(status_code=400, content={"detail": "invalid content-length"})
+        body = bytearray()
+        async for chunk in request.stream():
+            if len(body) + len(chunk) > MAX_TASK_REQUEST_BODY_BYTES:
+                return JSONResponse(status_code=413, content={"detail": "request body too large"})
+            body.extend(chunk)
+        request._body = bytes(body)
+        return await call_next(request)
+
     app.state.recovery_tasks = []
     app.state.running_tasks = []
     app.state.max_concurrent_tasks = max_concurrent_tasks
     app.state.max_queued_tasks = max_queued_tasks
     app.state.task_wakeup = asyncio.Event()
     app.state.task_shutdown = asyncio.Event()
+    app.state.stream_loop = None
     active_verification_scope = verification_scope or load_target_scope()
-    verifier = DeterministicVerifier(orchestrator.state, active_verification_scope)
+    verifier = DeterministicVerifier(
+        orchestrator.state,
+        active_verification_scope,
+        file_roots=(task_store.database_path.parent,),
+    )
     app.state.deterministic_verifier = verifier
     limiter = SlidingWindowRateLimiter() if rate_limit else None
     configured_pipelines = {name: tuple(stages) for name, stages in (pipelines or {}).items()}
@@ -235,6 +264,17 @@ def create_app(
     event_lock = threading.Lock()
     stream_ticket_lock = threading.Lock()
     stream_tickets: dict[str, float] = {}
+    stream_subscribers: set[asyncio.Queue[None]] = set()
+
+    def _notify_stream_subscribers() -> None:
+        for subscriber in tuple(stream_subscribers):
+            if not subscriber.full():
+                subscriber.put_nowait(None)
+
+    def notify_streams() -> None:
+        loop = app.state.stream_loop
+        if loop is not None and loop.is_running():
+            loop.call_soon_threadsafe(_notify_stream_subscribers)
 
     def publish(task_id: str, event_type: str, raw: dict[str, Any], message: str | None = None) -> None:
         detail = {"event": event_type, "message": message or format_task_activity_message({"detail": {"event": event_type}}), **raw}
@@ -248,6 +288,7 @@ def create_app(
                     "detail": detail, "task_id": task_id, "latency_ms": 0,
                     "previous_hash": "", "event_hash": str(uuid.uuid4()),
                 })
+        notify_streams()
 
     approval_gate = ApprovalGate(task_store, publish)
     app.state.approval_gate = approval_gate
@@ -350,12 +391,23 @@ def create_app(
             for value, expires_at in list(stream_tickets.items()):
                 if expires_at <= now:
                     del stream_tickets[value]
+            if len(stream_tickets) >= MAX_PENDING_STREAM_TICKETS:
+                raise HTTPException(
+                    status_code=429,
+                    detail="too many pending WebSocket tickets",
+                    headers={"Retry-After": "1"},
+                )
             stream_tickets[ticket] = now + 30
         return {"ticket": ticket}
 
     def default_runner(request: dict[str, Any], task_id: str, checkpoint: Callable[..., None]) -> dict[str, Any]:
         prompt = f"Target/scope: {request['target']}\nPreset: {request.get('preset') or 'general'}\n\nTask: {request['task']}"
         disable_tools = request.get("safe_mode", True)
+        if request.get("planning_mode") == "adaptive":
+            plan = request.get("_investigation_plan")
+            if not isinstance(plan, dict):
+                raise ValueError("adaptive task is missing its validated investigation plan")
+            return orchestrator.dispatch_planned_task(prompt, plan, task_id, disable_tools)
         if request.get("pipeline"):
             steps = orchestrator.run_pipeline(
                 prompt, configured_pipelines[request["pipeline"]], task_id, disable_tools,
@@ -409,14 +461,26 @@ def create_app(
         request_data = request.model_dump()
         if (
             request_data.get("preset") == "web"
+            and request_data.get("planning_mode") != "adaptive"
             and not any(request_data.get(key) for key in ("agent", "pipeline", "agents"))
             and "scan_triage_report" in configured_pipelines
         ):
             request_data["pipeline"] = "scan_triage_report"
-        plan = create_investigation_plan(
-            request_data, configured_pipelines,
-            current_task_target_scope(active_verification_scope).allowed_cidrs,
-        )
+        authorized_cidrs = current_task_target_scope(active_verification_scope).allowed_cidrs
+        if request_data.get("planning_mode") == "adaptive":
+            plan = orchestrator.create_adaptive_plan(
+                request_data["task"], request_data["target"], request_data.get("preset"),
+                authorized_cidrs, task_id,
+            )
+            request_data["_investigation_plan"] = plan
+        else:
+            plan_agents = set(orchestrator.agents)
+            if task_runner is not None:
+                plan_agents.update(agent for stages in configured_pipelines.values() for agent in stages)
+            plan = create_investigation_plan(
+                request_data, configured_pipelines, authorized_cidrs,
+                available_agents=plan_agents,
+            )
         if orchestrator.state:
             orchestrator.state.append_task_state_event(task_id, "investigation_plan_created", plan)
 
@@ -432,6 +496,9 @@ def create_app(
 
         try:
             result = runner(request_data, task_id, approval_gate.checkpoint)
+            adaptive_plan = result.pop("_investigation_plan", None)
+            if isinstance(adaptive_plan, dict):
+                plan = adaptive_plan
             verification_results = []
             for check in request.verifications:
                 try:
@@ -477,11 +544,14 @@ def create_app(
                 result["verification_status"] = "not_requested"
             report = finalize_investigation_report(
                 plan, result,
-                orchestrator.state.list_recent_task_state_events(task_id) if orchestrator.state else [],
+                orchestrator.state.list_recent_task_state_events(task_id, limit=10_000) if orchestrator.state else [],
             )
             result["investigation_report"] = report
+            if report["status"] == "review_required":
+                result["review_required"] = True
+                result.setdefault("failure_class", "review_required")
             record_plan_status(report["status"], steps=report["steps"])
-            task_events = orchestrator.state.list_recent_task_state_events(task_id) if orchestrator.state else []
+            task_events = orchestrator.state.list_recent_task_state_events(task_id, limit=10_000) if orchestrator.state else []
             result["tool_availability"] = {
                 "available": sorted(getattr(app.state, "live_tool_registry", {})),
                 "unavailable": dict(app.state.live_tool_unavailable),
@@ -616,19 +686,27 @@ def create_app(
         app.state.running_tasks = workers
         app.state.recovery_tasks = workers
         app.state.task_wakeup.set()
+        app.state.stream_loop = asyncio.get_running_loop()
+        event_logger = getattr(orchestrator, "logger", None)
+        if event_logger:
+            event_logger.add_listener(notify_streams)
         try:
             yield
         finally:
             app.state.task_shutdown.set()
             app.state.task_wakeup.set()
+            if event_logger:
+                event_logger.remove_listener(notify_streams)
+            app.state.stream_loop = None
             approval_gate.interrupt_pending()
             _done, pending = await asyncio.wait(workers, timeout=10)
             if pending:
                 logger = getattr(orchestrator, "logger", None)
                 if logger:
-                    logger.log("api", "warning", {"event": "task_workers_shutdown_timeout", "workers": len(pending)})
-                for worker in pending:
-                    worker.cancel()
+                    logger.log("api", "error", {"event": "task_workers_shutdown_timeout", "workers": len(pending)})
+                # Cancelling asyncio.to_thread only cancels its awaiter; the
+                # model/tool thread keeps running. Drain the workers so no task
+                # thread survives a successful application shutdown.
                 await asyncio.gather(*pending, return_exceptions=True)
 
     app.router.lifespan_context = lifespan
@@ -662,6 +740,10 @@ def create_app(
                 raise HTTPException(status_code=403, detail=str(exc)) from None
         if sum(bool(value) for value in (request.agent, request.pipeline, request.agents)) > 1:
             raise HTTPException(status_code=422, detail="agent, pipeline, and parallel agents are mutually exclusive")
+        if request.planning_mode == "adaptive" and any((request.agent, request.pipeline, request.agents)):
+            raise HTTPException(status_code=422, detail="adaptive planning cannot be combined with a fixed agent or pipeline")
+        if request.planning_mode == "adaptive" and not orchestrator.agents:
+            raise HTTPException(status_code=503, detail="adaptive planning requires registered agents")
         if request.tools is not None and not (request.agent or request.pipeline):
             raise HTTPException(status_code=422, detail="tool selection requires a selected agent or pipeline")
         if request.pipeline and request.pipeline not in configured_pipelines:
@@ -806,6 +888,21 @@ def create_app(
         else:
             with event_lock:
                 events = [event for event in fallback_events if event.get("task_id") == task_id]
+        state_store = getattr(orchestrator, "state", None)
+        if state_store is not None and hasattr(state_store, "get_task_state"):
+            state_events = state_store.get_task_state(task_id, limit=10_000)
+            events.extend({
+                "timestamp": event["timestamp"],
+                "component": event["agent"],
+                "status": event["metadata"].get("status", "ok"),
+                "detail": {
+                    **event["metadata"], "event": event["event_type"], "message": event["content"],
+                },
+                "latency_ms": 0,
+                "task_id": task_id,
+                "task_state_sequence": event["sequence"],
+            } for event in state_events)
+            events.sort(key=lambda event: event["timestamp"])
         return {"task_id": task_id, "events": [
             {**event, "message": format_task_activity_message(event), "raw": event}
             for event in events
@@ -820,31 +917,49 @@ def create_app(
         if expires_at is None or expires_at <= now:
             await websocket.close(code=4401, reason="authentication required")
             return
-        await websocket.accept()
-        seen: set[str] = set()
         logger = getattr(orchestrator, "logger", None)
+        subscriber: asyncio.Queue[None] = asyncio.Queue(maxsize=1)
+        stream_subscribers.add(subscriber)
+        seen: set[str] = set()
         try:
+            last_event_id, initial_events = logger.snapshot_events_for_stream(task_id) if logger else (0, [])
+            await websocket.accept()
             while True:
                 if logger:
-                    events = logger.export_events(limit=250, task_id=task_id)
+                    events = initial_events
+                    initial_events = []
+                    if not events:
+                        events = logger.export_events_after(last_event_id, limit=250, task_id=task_id)
+                    for event in events:
+                        await websocket.send_json({
+                            "task_id": event.get("task_id"), "timestamp": event.get("timestamp"),
+                            "type": event.get("detail", {}).get("event", event.get("component")),
+                            "message": format_task_activity_message(event), "raw": event,
+                        })
+                        last_event_id = max(last_event_id, event["sequence"])
                 else:
                     with event_lock:
                         events = [event for event in fallback_events if task_id is None or event.get("task_id") == task_id]
-                for event in reversed(events):
-                    identifier = event.get("event_hash") or f"{event.get('timestamp')}:{event.get('task_id')}:{event.get('component')}"
-                    if identifier in seen:
-                        continue
-                    seen.add(identifier)
-                    if len(seen) > 5000:
-                        seen.clear()
+                    for event in reversed(events):
+                        identifier = event.get("event_hash") or f"{event.get('timestamp')}:{event.get('task_id')}:{event.get('component')}"
+                        if identifier in seen:
+                            continue
                         seen.add(identifier)
-                    await websocket.send_json({
-                        "task_id": event.get("task_id"), "timestamp": event.get("timestamp"),
-                        "type": event.get("detail", {}).get("event", event.get("component")),
-                        "message": format_task_activity_message(event), "raw": event,
-                    })
-                await asyncio.sleep(0.25)
+                        if len(seen) > 5000:
+                            seen.clear()
+                            seen.add(identifier)
+                        await websocket.send_json({
+                            "task_id": event.get("task_id"), "timestamp": event.get("timestamp"),
+                            "type": event.get("detail", {}).get("event", event.get("component")),
+                            "message": format_task_activity_message(event), "raw": event,
+                        })
+                try:
+                    await asyncio.wait_for(subscriber.get(), timeout=1.0)
+                except TimeoutError:
+                    continue
         except WebSocketDisconnect:
             return
+        finally:
+            stream_subscribers.discard(subscriber)
 
     return app

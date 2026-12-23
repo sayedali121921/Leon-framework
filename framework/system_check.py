@@ -512,7 +512,7 @@ def _read_llama_runtime_selection(root: Path) -> dict[str, str | None]:
     return selection
 
 
-def _extract_verified_zip(archive: Path, destination: Path) -> None:
+def _extract_verified_zip(archive: Path, destination: Path, archive_name: str = "official llama.cpp") -> None:
     import zipfile
 
     destination.mkdir(parents=True, exist_ok=True)
@@ -520,7 +520,7 @@ def _extract_verified_zip(archive: Path, destination: Path) -> None:
         for member in bundle.infolist():
             candidate = (destination / member.filename).resolve()
             if destination.resolve() not in candidate.parents and candidate != destination.resolve():
-                raise RuntimeError(f"The official llama.cpp archive contains an unsafe path: {member.filename}")
+                raise RuntimeError(f"The {archive_name} archive contains an unsafe path: {member.filename}")
         bundle.extractall(destination)
 
 
@@ -692,15 +692,8 @@ def install_llama_swap(root: str | Path | None = None, progress: Callable[[str],
     if actual_hash.casefold() != WINDOWS_LLAMA_SWAP_SHA256:
         archive.unlink(missing_ok=True)
         raise RuntimeError(f"The llama-swap archive failed SHA256 verification (expected {WINDOWS_LLAMA_SWAP_SHA256}, got {actual_hash}); it was removed.")
-    import zipfile
     destination = root_path / "bin"
-    destination.mkdir(parents=True, exist_ok=True)
-    with zipfile.ZipFile(archive) as bundle:
-        for member in bundle.infolist():
-            candidate = (destination / member.filename).resolve()
-            if destination.resolve() not in candidate.parents and candidate != destination.resolve():
-                raise RuntimeError("The llama-swap archive contains an unsafe path and was not extracted.")
-        bundle.extractall(destination)
+    _extract_verified_zip(archive, destination, "llama-swap")
     archive.unlink(missing_ok=True)
     executable = destination / "llama-swap.exe"
     if not executable.is_file():

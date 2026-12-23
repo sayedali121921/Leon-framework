@@ -6,7 +6,7 @@ if [[ "$(id -u)" -ne 0 ]]; then
   exit 2
 fi
 
-if ! command -v bwrap >/dev/null || ! command -v nft >/dev/null || ! command -v runuser >/dev/null; then
+if ! command -v bwrap >/dev/null || ! command -v nft >/dev/null || ! command -v runuser >/dev/null || ! command -v prlimit >/dev/null; then
   apt-get install -y bubblewrap nftables util-linux
 fi
 
@@ -23,6 +23,9 @@ install -o root -g root -m 0755 \
 install -o root -g root -m 0644 \
   "$script_dir/bwrap_mounts.py" \
   /usr/local/libexec/bwrap_mounts.py
+install -o root -g root -m 0644 \
+  "$script_dir/sandbox_limits.py" \
+  /usr/local/libexec/sandbox_limits.py
 python3 /usr/local/libexec/leon-framework-sandbox-runner --provision
 
 echo "Kali WSL sandbox provisioned. Its network allowlist is empty until configured by the framework."

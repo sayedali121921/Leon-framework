@@ -3,16 +3,16 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="color-scheme" content="light">
-  <title>Project Leon</title>
+  <meta name="color-scheme" content="light dark">
+  <title>LEON</title>
   <link rel="stylesheet" href="/assets/style.css">
 </head>
 <body>
   <section id="setup" class="setup hidden" aria-live="polite" aria-labelledby="setup-title">
     <div class="setup-card">
       <div class="brand-lockup">
-        <span class="brand-mark" aria-hidden="true">L</span>
-        <span class="brand-name">Project Leon</span>
+        <span class="brand-mark" aria-hidden="true"><svg viewBox="0 0 32 32" focusable="false"><rect x="1" y="1" width="30" height="30" rx="8" fill="#173f7a"/><path d="M7.4 10.3 12.8 16l-5.4 5.7" fill="none" stroke="#fff" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/><path d="M13.2 16h3.6m0 0 5-4.8m-5 4.8 5 4.8" fill="none" stroke="#e6b437" stroke-width="1.55" stroke-linecap="round" stroke-linejoin="round"/><g fill="#e6b437"><circle cx="16.8" cy="16" r="1.25"/><circle cx="22.1" cy="11" r="1.45"/><circle cx="22.1" cy="21" r="1.45"/></g></svg></span>
+        <span class="brand-name">LEON</span>
       </div>
       <p class="eyebrow">FIRST-TIME SETUP</p>
       <h1 id="setup-title">Let’s prepare your workspace</h1>
@@ -30,13 +30,14 @@
 
   <div id="app" class="shell hidden">
     <header class="topbar">
-      <a class="brand-lockup" href="#main" aria-label="Project Leon home">
-        <span class="brand-mark" aria-hidden="true">L</span>
-        <span class="brand-name">Project Leon</span>
+      <a class="brand-lockup" href="#main" aria-label="LEON home">
+        <span class="brand-mark" aria-hidden="true"><svg viewBox="0 0 32 32" focusable="false"><rect x="1" y="1" width="30" height="30" rx="8" fill="#173f7a"/><path d="M7.4 10.3 12.8 16l-5.4 5.7" fill="none" stroke="#fff" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/><path d="M13.2 16h3.6m0 0 5-4.8m-5 4.8 5 4.8" fill="none" stroke="#e6b437" stroke-width="1.55" stroke-linecap="round" stroke-linejoin="round"/><g fill="#e6b437"><circle cx="16.8" cy="16" r="1.25"/><circle cx="22.1" cy="11" r="1.45"/><circle cx="22.1" cy="21" r="1.45"/></g></svg></span>
+        <span class="brand-name">LEON</span>
       </a>
       <div class="topbar-tools">
         <span id="connection" class="connection" role="status">Connecting…</span>
         <span id="safe-pill" class="mode-pill" aria-live="polite">Safe Mode on</span>
+        <button id="theme-toggle" class="button button-secondary button-small theme-toggle" type="button" aria-pressed="false" title="Switch color theme">Dark theme</button>
         <button id="safe-toggle" class="button button-secondary button-small" type="button" aria-pressed="true">Turn Safe Mode off</button>
         <button id="settings-recheck" class="icon-button" type="button" aria-label="Check system status again" title="Check system status again">↻</button>
       </div>
@@ -114,7 +115,13 @@
             </div>
             <span id="stream-state" class="stream-state" role="status">Connecting…</span>
           </div>
-          <p id="current-activity" class="current-activity" aria-live="polite">Choose a recent task or start a new analysis to see its progress.</p>
+          <div id="activity-visual" class="activity-visual" data-state="idle">
+            <span class="activity-marker" aria-hidden="true"></span>
+            <div class="activity-copy">
+              <span id="activity-stage" class="activity-stage">Ready when you are</span>
+              <p id="current-activity" class="current-activity" aria-live="polite">Choose a recent task or start a new analysis to see its progress.</p>
+            </div>
+          </div>
           <div id="logs" class="logs" aria-live="polite"></div>
         </section>
       </section>

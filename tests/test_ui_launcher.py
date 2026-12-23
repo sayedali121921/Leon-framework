@@ -90,6 +90,23 @@ class UILauncherTests(unittest.TestCase):
                 "# Project Leon llama.cpp backend: vulkan\n"
             ))
 
+    def test_start_runtime_rechecks_health_for_an_existing_process(self):
+        process = Mock()
+        process.poll.return_value = None
+        response = MagicMock()
+        response.__enter__.return_value.status = 200
+        with tempfile.TemporaryDirectory() as directory, \
+                patch("ui.launcher.urlopen", return_value=response) as urlopen:
+            bridge = SetupBridge(APIConnection("http://127.0.0.1:8000", "token"), False, Path(directory))
+            bridge.swap_process = process
+            bridge.swap_api_url = "http://127.0.0.1:8080"
+            bridge.runtime_error = "llama-swap did not become ready"
+
+            bridge.start_runtime()
+
+            urlopen.assert_called_once()
+            self.assertIsNone(bridge.runtime_error)
+
     def test_shell_uses_shared_backend_page_and_bridge(self):
         class Event:
             def __iadd__(self, handler):

@@ -21,6 +21,16 @@ def _build_runtime(profile: str):
     return config, logger, build_orchestrator(config, logger)
 
 
+def _evaluation_score_failed(score: str) -> bool:
+    if score == "missing":
+        return True
+    try:
+        passed, total = (int(value) for value in score.split("/", 1))
+    except (ValueError, TypeError):
+        return True
+    return total == 0 or passed != total
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(prog="cyber-agent")
     parser.add_argument("--check-system", action="store_true", help="print a one-off local setup diagnostic report")
@@ -32,11 +42,17 @@ def main() -> None:
     eval_command.add_argument("--profile", default="local", choices=["local", "hardened"])
     refresh_command = subcommands.add_parser("refresh-rag", help="explicitly refresh one local RAG snapshot from JSONL")
     refresh_command.add_argument("--profile", default="local", choices=["local", "hardened"])
+    refresh_command.add_argument(
+        "--config-dir", default=os.environ.get("CYBER_AGENT_CONFIG_DIR", str(Path(__file__).parent / "config")),
+    )
     refresh_command.add_argument("--source", required=True, help="RAG source name from base.yaml")
     refresh_command.add_argument("--file", required=True, help="operator-prepared local JSONL input")
     refresh_command.add_argument("--version", required=True, help="immutable source version label")
     rollback_command = subcommands.add_parser("rollback-rag", help="reactivate a retained local RAG snapshot")
     rollback_command.add_argument("--profile", default="local", choices=["local", "hardened"])
+    rollback_command.add_argument(
+        "--config-dir", default=os.environ.get("CYBER_AGENT_CONFIG_DIR", str(Path(__file__).parent / "config")),
+    )
     rollback_command.add_argument("--source", required=True, help="RAG source name from base.yaml")
     rollback_command.add_argument("--version", required=True, help="retained snapshot version to reactivate")
     arguments = parser.parse_args()
@@ -51,7 +67,7 @@ def main() -> None:
     if arguments.command == "refresh-rag":
         from framework.rag_refresh import refresh_chroma_snapshot
 
-        config = load_config(Path(__file__).parent / "config", arguments.profile)
+        config = load_config(Path(arguments.config_dir), arguments.profile)
         if arguments.source not in config.rag_sources:
             raise ValueError(f"unknown RAG source: {arguments.source}")
         source = config.rag_sources[arguments.source]
@@ -63,7 +79,7 @@ def main() -> None:
     if arguments.command == "rollback-rag":
         from framework.rag_refresh import rollback_chroma_snapshot
 
-        config = load_config(Path(__file__).parent / "config", arguments.profile)
+        config = load_config(Path(arguments.config_dir), arguments.profile)
         if arguments.source not in config.rag_sources:
             raise ValueError(f"unknown RAG source: {arguments.source}")
         source = config.rag_sources[arguments.source]
@@ -77,6 +93,8 @@ def main() -> None:
         scores = run_regression_suite(orchestrator.agents, load_golden_sets(Path(__file__).parent / "eval" / "golden_sets"), logger)
         for name, score in scores.items():
             print(f"{name}: {score}")
+        if any(_evaluation_score_failed(score) for score in scores.values()):
+            raise SystemExit(1)
         return
     if config.bind_host == "0.0.0.0":
         raise RuntimeError("refusing to bind the control API to 0.0.0.0")

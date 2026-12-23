@@ -34,5 +34,7 @@ dist/
 
 .pytest_cache/
 .mypy_cache/
+.deepeval/
+.playwright-cli/
 core_cpp/build/
 cyber_core.*

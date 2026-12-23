@@ -1,5 +1,8 @@
 import unittest
 import tempfile
+import threading
+import time
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from unittest.mock import patch
 
@@ -16,6 +19,49 @@ class FakeModel:
 
 
 class LocalEmbeddingTests(unittest.TestCase):
+    def test_concurrent_cold_requests_load_one_embedding_model(self):
+        from framework.adapters.local_embeddings import _load_embedding_model
+
+        _load_embedding_model.cache_clear()
+        calls = []
+        start = threading.Barrier(8)
+
+        def load_model(**kwargs):
+            calls.append(kwargs)
+            time.sleep(0.05)
+            return FakeModel()
+
+        try:
+            with patch("llama_cpp.Llama", side_effect=load_model):
+                def load():
+                    start.wait(timeout=2)
+                    return _load_embedding_model("concurrent-fixture.gguf", 2048)
+
+                with ThreadPoolExecutor(max_workers=8) as pool:
+                    models = list(pool.map(lambda _index: load(), range(8)))
+        finally:
+            _load_embedding_model.cache_clear()
+
+        self.assertEqual(len(calls), 1)
+        self.assertTrue(all(model is models[0] for model in models))
+
+    def test_llama_batch_size_covers_the_embedding_context(self):
+        from llama_cpp import Llama
+
+        with patch("llama_cpp.Llama", return_value=object()) as llama:
+            from framework.adapters.local_embeddings import _load_embedding_model
+
+            _load_embedding_model.cache_clear()
+            try:
+                _load_embedding_model("fixture.gguf", 2048)
+            finally:
+                _load_embedding_model.cache_clear()
+
+        llama.assert_called_once_with(
+            model_path="fixture.gguf", embedding=True, n_ctx=2048,
+            n_batch=2048, n_ubatch=2048, verbose=False,
+        )
+
     def test_embedding_discovery_uses_platform_models_directory(self):
         with tempfile.TemporaryDirectory() as directory:
             model_dir = Path(directory) / "models"

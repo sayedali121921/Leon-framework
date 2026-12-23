@@ -10,7 +10,7 @@ import hashlib
 import threading
 from abc import ABC, abstractmethod
 from pathlib import Path
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 
 from framework.adapters.local_embeddings import EMBEDDING_NAME, ExplicitHashEmbedding, NomicGGUFEmbedding
 
@@ -51,7 +51,7 @@ class RAGSource(ABC):
 
 
 class ScopedRAG(RAGSource):
-    """Query only the collections explicitly granted to one agent."""
+    """Query each explicitly granted source for up to k results and interleave them."""
 
     def __init__(self, sources: Mapping[str, RAGSource]) -> None:
         if not sources:
@@ -63,9 +63,9 @@ class ScopedRAG(RAGSource):
         failures: list[str] = []
         for source in self.sources.values():
             try:
-                # Ask each scoped backend for enough candidates to fill its share
-                # even when k is not evenly divisible by the source count.
-                source_documents.append(source.query(text, k=(k + len(self.sources) - 1) // len(self.sources)))
+                # k is a per-source budget: splitting it here under-fetches from
+                # every backend (for example, K=5 queried only 3 per source).
+                source_documents.append(source.query(text, k=k))
             except RAGError as exc:
                 failures.append(str(exc))
                 source_documents.append([])
@@ -85,8 +85,6 @@ class ScopedRAG(RAGSource):
                 if document not in seen:
                     seen.add(document)
                     merged.append(document)
-                    if len(merged) == k:
-                        return merged
         return merged
 
     def snapshot_info(self) -> dict[str, object]:
@@ -302,7 +300,10 @@ class ChromaRAG(RAGSource):
                     technique_candidates = _select_relevant_documents(
                         text, [str(document) for document in documents if document is not None]
                     )
-                    primary = technique_candidates[0] if technique_candidates else None
+                    primary = (
+                        technique_candidates[0]
+                        if technique_candidates else (documents[0] if documents else None)
+                    )
                     identifier_match = re.search(r"\bT\d{3,4}(?:\.\d{3})?\b", primary or "", re.IGNORECASE)
                     if primary and identifier_match and k > 1:
                         technique_id = identifier_match.group(0).upper()
@@ -330,8 +331,9 @@ class ChromaRAG(RAGSource):
         except Exception as exc:
             raise RAGError(f"local Chroma query failed: {exc}") from exc
         candidates = self._enrich_snapshot_citations(documents, metadatas, record_ids)
-        relevant = _select_relevant_documents(text, candidates)
-        return [_annotate_kev_membership(document) for document in relevant[:k]]
+        # Chroma has already ranked these candidates semantically. Requiring a
+        # literal token overlap here drops valid synonym and paraphrase matches.
+        return [_annotate_kev_membership(document) for document in candidates[:k]]
 
     def snapshot_info(self) -> dict[str, object]:
         manifest = self._active_manifest
@@ -399,7 +401,7 @@ class StructuredJSONLRAG(RAGSource):
         self._db = sqlite3.connect(":memory:", check_same_thread=False)
         self._query_lock = threading.Lock()
         try:
-            self._db.execute("CREATE TABLE records (row_id INTEGER PRIMARY KEY, record_id TEXT NOT NULL, document TEXT NOT NULL)")
+            self._db.execute("CREATE TABLE records (row_id INTEGER PRIMARY KEY, record_id TEXT NOT NULL UNIQUE, document TEXT NOT NULL)")
             self._db.execute("CREATE VIRTUAL TABLE record_search USING fts5(document, tokenize='unicode61 remove_diacritics 2')")
         except sqlite3.OperationalError as exc:
             raise RAGError("structured catalog retrieval requires SQLite FTS5 support") from exc
@@ -423,8 +425,17 @@ class StructuredJSONLRAG(RAGSource):
                 self._count += 1
                 doc = record["document"]
                 record_id = record["id"]
-                self._db.execute("INSERT INTO records(row_id, record_id, document) VALUES (?, ?, ?)", (self._count, record_id, doc))
+                try:
+                    self._db.execute(
+                        "INSERT INTO records(row_id, record_id, document) VALUES (?, ?, ?)",
+                        (self._count, record_id, doc),
+                    )
+                except sqlite3.IntegrityError as exc:
+                    raise RAGError(
+                        f"duplicate structured catalog id at line {line_number}: {record_id}"
+                    ) from exc
                 self._db.execute("INSERT INTO record_search(rowid, document) VALUES (?, ?)", (self._count, doc))
+                indexed_terms: set[str] = set()
                 for field in self._EXACT_FIELDS:
                     value = metadata.get(field)
                     if value is None:
@@ -435,17 +446,16 @@ class StructuredJSONLRAG(RAGSource):
                         exact_values = [item_text, *self._IDENTIFIERS.findall(item_text)]
                         for item in exact_values:
                             normalized = item.strip().casefold()
-                            if len(normalized) >= 3:
+                            if len(normalized) >= 3 and normalized not in indexed_terms:
                                 self._exact.setdefault(normalized, []).append(record_id)
+                                indexed_terms.add(normalized)
                         for item in re.split(r"[,;\s]+", item_text):
                             normalized = item.strip().casefold()
-                            if len(normalized) >= 3:
+                            if len(normalized) >= 3 and normalized not in indexed_terms:
                                 self._exact.setdefault(normalized, []).append(record_id)
+                                indexed_terms.add(normalized)
         self._db.commit()
         self._version = digest.hexdigest()
-        self._documents_by_id = {
-            row[0]: row[1] for row in self._db.execute("SELECT record_id, document FROM records")
-        }
 
     def query(self, text: str, k: int = 5) -> list[str]:
         if not text.strip():
@@ -455,16 +465,30 @@ class StructuredJSONLRAG(RAGSource):
         terms = list(dict.fromkeys(term.casefold() for term in self._TERMS.findall(text)))
         identifiers = {item.casefold() for item in self._IDENTIFIERS.findall(text)}
         exact_ids: list[str] = []
+        exact_seen: set[str] = set()
         for term in dict.fromkeys((*terms, *identifiers)):
-            exact_ids.extend(self._exact.get(term, ()))
-        selected: list[str] = []
-        seen: set[str] = set()
-        for record_id in exact_ids:
-            if record_id not in seen:
-                seen.add(record_id)
-                selected.append(self._documents_by_id[record_id])
-                if len(selected) >= k:
-                    return selected
+            for record_id in self._exact.get(term, ()):
+                if record_id not in exact_seen:
+                    exact_ids.append(record_id)
+                    exact_seen.add(record_id)
+                    if len(exact_ids) >= k:
+                        break
+            if len(exact_ids) >= k:
+                break
+        documents_by_id: dict[str, str] = {}
+        for offset in range(0, len(exact_ids), 900):
+            batch = exact_ids[offset:offset + 900]
+            placeholders = ",".join("?" for _ in batch)
+            with self._query_lock:
+                rows = self._db.execute(
+                    f"SELECT record_id, document FROM records WHERE record_id IN ({placeholders})",
+                    batch,
+                ).fetchall()
+            documents_by_id.update(rows)
+        selected = [documents_by_id[record_id] for record_id in exact_ids if record_id in documents_by_id]
+        seen = set(exact_ids)
+        if len(selected) >= k:
+            return selected[:k]
         # Once a stable identifier resolves, adding broad FTS matches can fill
         # the remaining slots with unrelated records that merely share common
         # words from the surrounding question (for example, "catalog evidence").
@@ -502,27 +526,46 @@ class UnavailableRAG(RAGSource):
         self.nomic_fallback = nomic_fallback
         self._hash_source: RAGSource | None = None
         self._nomic_source: RAGSource | None = None
+        self._source_lock = threading.Lock()
+
+    def _get_source(self, name: str, factory: Callable[[], RAGSource]) -> RAGSource:
+        source = getattr(self, name)
+        if source is not None:
+            return source
+        with self._source_lock:
+            source = getattr(self, name)
+            if source is None:
+                source = factory()
+                setattr(self, name, source)
+            return source
 
     def query(self, text: str, k: int = 5) -> list[str]:
-        if os.environ.get("CYBER_AGENT_EMBEDDING_MODE") == "hash" and self.hash_fallback is not None:
-            if self._hash_source is None:
-                self._hash_source = self.hash_fallback()
-            return self._hash_source.query(text, k)
+        if os.environ.get("CYBER_AGENT_EMBEDDING_MODE") == "hash":
+            if self.hash_fallback is None:
+                raise RAGError(
+                    f"local RAG source {self.source_name!r} is unavailable: "
+                    "hash embedding fallback is unavailable"
+                )
+            return self._get_source("_hash_source", self.hash_fallback).query(text, k)
         if self.nomic_fallback is not None:
-            if self._nomic_source is None:
-                try:
-                    self._nomic_source = self.nomic_fallback()
-                except RAGError as exc:
-                    self.reason = str(exc)
-                    raise RAGError(f"local RAG source {self.source_name!r} is unavailable: {self.reason}") from exc
-            return self._nomic_source.query(text, k)
+            try:
+                source = self._get_source("_nomic_source", self.nomic_fallback)
+            except RAGError as exc:
+                self.reason = str(exc)
+                raise RAGError(f"local RAG source {self.source_name!r} is unavailable: {self.reason}") from exc
+            return source.query(text, k)
         raise RAGError(f"local RAG source {self.source_name!r} is unavailable: {self.reason}")
 
     def snapshot_info(self) -> dict[str, object]:
-        if os.environ.get("CYBER_AGENT_EMBEDDING_MODE") == "hash" and self.hash_fallback is not None:
-            if self._hash_source is None:
-                self._hash_source = self.hash_fallback()
-            return self._hash_source.snapshot_info()
+        if os.environ.get("CYBER_AGENT_EMBEDDING_MODE") == "hash":
+            if self.hash_fallback is None:
+                return {
+                    "backend": "unavailable",
+                    "source": self.source_name,
+                    "version": "unavailable",
+                    "reason": "hash embedding fallback is unavailable",
+                }
+            return self._get_source("_hash_source", self.hash_fallback).snapshot_info()
         if self._nomic_source is not None:
             return self._nomic_source.snapshot_info()
         return {"backend": "unavailable", "source": self.source_name, "version": "unavailable", "reason": self.reason}

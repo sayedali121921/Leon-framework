@@ -48,6 +48,17 @@ class StructuredJSONLRAGTests(unittest.TestCase):
 
             self.assertEqual(results, [exact["document"]])
 
+    def test_exact_index_stores_each_record_once_per_normalized_key(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            record = {
+                "id": "cve-record",
+                "document": "CVE-2025-49704 details",
+                "metadata": {"cve_ids": ["CVE-2025-49704"]},
+            }
+            rag = StructuredJSONLRAG(self._write_records(Path(directory), [record]))
+
+            self.assertEqual(rag._exact["cve-2025-49704"], ["cve-record"])
+
     def test_natural_language_terms_use_bm25_instead_of_metadata_insertion_order(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             path = self._write_records(Path(directory), [
@@ -93,6 +104,14 @@ class StructuredJSONLRAGTests(unittest.TestCase):
             path = Path(directory) / "bad.jsonl"
             path.write_text('{"id":"x","document":"bad"}\n', encoding="utf-8")
             with self.assertRaisesRegex(RAGError, "requires metadata"):
+                StructuredJSONLRAG(path)
+
+    def test_duplicate_record_ids_are_rejected_with_the_later_line_number(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            record = {"id": "same-id", "document": "record content", "metadata": {}}
+            path = self._write_records(Path(directory), [record, record])
+
+            with self.assertRaisesRegex(RAGError, r"duplicate structured catalog id at line 2: same-id"):
                 StructuredJSONLRAG(path)
 
 

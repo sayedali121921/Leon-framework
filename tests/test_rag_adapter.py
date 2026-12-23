@@ -1,4 +1,7 @@
 import unittest
+import threading
+import time
+from concurrent.futures import ThreadPoolExecutor
 from unittest.mock import patch
 
 from framework.adapters import InMemoryRAG
@@ -24,8 +27,73 @@ class InMemoryRAGTests(unittest.TestCase):
             self.assertEqual(rag.query("fixture"), ["fixture result"])
             self.assertTrue(rag.snapshot_info()["version"])
 
+    def test_explicit_hash_mode_does_not_fall_through_to_nomic(self) -> None:
+        nomic = InMemoryRAG(["nomic result"])
+        rag = UnavailableRAG(
+            "fixture", "native embedding is unavailable",
+            nomic_fallback=lambda: nomic,
+        )
+        with patch.dict("os.environ", {"CYBER_AGENT_EMBEDDING_MODE": "hash"}):
+            with self.assertRaisesRegex(RAGError, "hash embedding fallback is unavailable"):
+                rag.query("fixture")
+
+        self.assertIsNone(rag._nomic_source)
+
+    def test_concurrent_first_query_creates_one_fallback_source(self) -> None:
+        factory_started = threading.Event()
+        release_factory = threading.Event()
+        calls = 0
+        call_lock = threading.Lock()
+
+        def create_source():
+            nonlocal calls
+            with call_lock:
+                calls += 1
+                first_call = calls == 1
+            if first_call:
+                factory_started.set()
+                release_factory.wait(timeout=2)
+            return InMemoryRAG(["fixture result"])
+
+        rag = UnavailableRAG("fixture", "native embedding is unavailable", hash_fallback=create_source)
+        with patch.dict("os.environ", {"CYBER_AGENT_EMBEDDING_MODE": "hash"}):
+            with ThreadPoolExecutor(max_workers=2) as pool:
+                first = pool.submit(rag.query, "fixture")
+                self.assertTrue(factory_started.wait(timeout=2))
+                second = pool.submit(rag.query, "fixture")
+                time.sleep(0.05)
+                release_factory.set()
+                self.assertEqual(first.result(timeout=2), ["fixture result"])
+                self.assertEqual(second.result(timeout=2), ["fixture result"])
+
+        self.assertEqual(calls, 1)
+
 
 class ChromaRAGIdentifierTests(unittest.TestCase):
+    def test_vector_ranked_semantic_result_survives_without_literal_word_overlap(self) -> None:
+        semantic_result = "Kerberos tickets can enable movement across Windows hosts."
+
+        class Collection:
+            def get(self, **kwargs):
+                return {"documents": [], "metadatas": [], "ids": []}
+
+            def query(self, **kwargs):
+                return {
+                    "documents": [[semantic_result]],
+                    "metadatas": [[None]],
+                    "ids": [["kerberos-lateral-movement"]],
+                }
+
+        class Embedding:
+            def embed_queries(self, queries):
+                return [[0.1, 0.2]]
+
+        rag = ChromaRAG.__new__(ChromaRAG)
+        rag.collection = Collection()
+        rag.embedding = Embedding()
+
+        self.assertEqual(rag.query("Locate lateral traversal options"), [semantic_result])
+
     def test_exact_cve_identifier_is_resolved_without_vector_search(self) -> None:
         class Collection:
             def get(self, ids, include):

@@ -4,8 +4,10 @@ const state = {
   token: '',
   safe: true,
   selectedTask: null,
+  pendingApprovalTask: null,
   degraded: false,
   ws: null,
+  statusRefreshInFlight: false,
   backendUnavailableReported: false,
 };
 const terminal = new Set(['completed', 'error', 'rejected', 'timed_out']);
@@ -170,7 +172,40 @@ function updateSafetyMode() {
     : 'Safe Mode is off. Live tools still require local API enablement and an in-scope target.';
 }
 
+function applyTheme(theme) {
+  const dark = theme === 'dark';
+  document.documentElement.dataset.theme = dark ? 'dark' : 'light';
+  const button = $('theme-toggle');
+  if (button) {
+    button.textContent = dark ? 'Light theme' : 'Dark theme';
+    button.setAttribute('aria-pressed', String(dark));
+    button.title = dark ? 'Switch to light theme' : 'Switch to dark theme';
+  }
+}
+
+function initializeTheme() {
+  let saved = null;
+  try { saved = localStorage.getItem('leon-theme'); } catch { /* Storage may be disabled. */ }
+  applyTheme(saved === 'light' || saved === 'dark'
+    ? saved
+    : (window.matchMedia?.('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'));
+}
+
+function updateActivityVisual(runningTasks, activeAgent) {
+  const visual = $('activity-visual');
+  const active = Array.isArray(runningTasks) ? runningTasks : [];
+  const approval = active.some((task) => task.status === 'pending_approval');
+  const working = active.some((task) => ['queued', 'running'].includes(task.status));
+  visual.dataset.state = approval ? 'approval' : working ? 'working' : 'idle';
+  $('activity-stage').textContent = approval
+    ? 'Your approval is needed'
+    : working ? `Working${activeAgent ? ` · ${activeAgent.replaceAll('_', ' ')}` : ''}`
+      : 'Ready when you are';
+}
+
 async function refreshStatus() {
+  if (state.statusRefreshInFlight) return;
+  state.statusRefreshInFlight = true;
   try {
     const status = await api('/status');
     $('connection').textContent = 'Backend connected';
@@ -198,6 +233,7 @@ async function refreshStatus() {
     setGpu(resources.gpu_name, resources.vram_used_gb, resources.vram_total_gb, resources.vram_source);
     const running = status.running_tasks || [];
     $('elapsed').textContent = String(running.length);
+    updateActivityVisual(running, status.active_agent);
     const pending = running.find((task) => task.status === 'pending_approval' && task.approval);
     if (pending) showApproval(pending);
   } catch (error) {
@@ -208,6 +244,8 @@ async function refreshStatus() {
       addLog({ message: friendly(error), raw: error.message });
       state.backendUnavailableReported = true;
     }
+  } finally {
+    state.statusRefreshInFlight = false;
   }
 }
 
@@ -301,7 +339,7 @@ async function submitTask() {
 function showApproval(task) {
   const approval = task.approval;
   if (!approval) return;
-  state.selectedTask = task.task_id;
+  state.pendingApprovalTask = task.task_id;
   $('approval-title').textContent = 'Approve this action?';
   $('approval-text').textContent = approval.description || 'A task step needs your review before it can continue.';
   $('approval-risk').textContent = `Risk: ${approval.risk || 'unknown'} · Can repeat safely: ${approval.idempotent === true ? 'yes' : 'no'}`;
@@ -310,12 +348,15 @@ function showApproval(task) {
 }
 
 async function resolveApproval(approve) {
-  const id = state.selectedTask;
+  const id = state.pendingApprovalTask;
   if (!id) return;
   try {
     await api(`/${approve ? 'approve' : 'reject'}/${encodeURIComponent(id)}`, { method: 'POST' });
-    $('approval').classList.add('hidden');
-    addLog({ message: approve ? 'Approval sent. The task will continue.' : 'Task rejected. It stopped at this checkpoint.' });
+    if (state.pendingApprovalTask === id) {
+      state.pendingApprovalTask = null;
+      $('approval').classList.add('hidden');
+      addLog({ task_id: id, message: approve ? 'Approval sent. The task will continue.' : 'Task rejected. It stopped at this checkpoint.' });
+    }
     await refreshStatus();
     await loadHistory();
   } catch (error) {
@@ -403,6 +444,12 @@ async function startMain(degraded = false) {
 }
 
 function bind() {
+  initializeTheme();
+  $('theme-toggle').onclick = () => {
+    const theme = document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark';
+    applyTheme(theme);
+    try { localStorage.setItem('leon-theme', theme); } catch { /* Theme remains active for this page. */ }
+  };
   $('submit').onclick = submitTask;
   $('approve').onclick = () => resolveApproval(true);
   $('reject').onclick = () => resolveApproval(false);
