@@ -252,7 +252,11 @@ def create_app(
     app.state.task_shutdown = asyncio.Event()
     app.state.stream_loop = None
     active_verification_scope = verification_scope or load_target_scope()
-    verifier = DeterministicVerifier(orchestrator.state, active_verification_scope)
+    verifier = DeterministicVerifier(
+        orchestrator.state,
+        active_verification_scope,
+        file_roots=(task_store.database_path.parent,),
+    )
     app.state.deterministic_verifier = verifier
     limiter = SlidingWindowRateLimiter() if rate_limit else None
     configured_pipelines = {name: tuple(stages) for name, stages in (pipelines or {}).items()}

@@ -18,6 +18,18 @@ class _StatusHandler(BaseHTTPRequestHandler):
 
 
 class DeterministicVerifierTests(unittest.TestCase):
+    def test_file_verification_rejects_paths_outside_configured_workspace(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            workspace = root / "workspace"
+            workspace.mkdir()
+            outside = root / "private.txt"
+            outside.write_text("private", encoding="utf-8")
+            verifier = DeterministicVerifier(file_roots=[workspace])
+
+            with self.assertRaisesRegex(ValueError, "outside the configured workspace"):
+                verifier.verify_claim("file_exists", "task", "agent", "check", path=outside)
+
     def test_model_success_claim_does_not_override_missing_file_check(self):
         with tempfile.TemporaryDirectory() as directory:
             state = TaskStateStore(Path(directory) / "state.db")

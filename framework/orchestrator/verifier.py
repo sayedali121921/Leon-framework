@@ -8,6 +8,7 @@ import re
 import socket
 from pathlib import Path
 from typing import Any
+from collections.abc import Sequence
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlsplit
 from urllib.request import HTTPRedirectHandler, Request, build_opener
@@ -37,9 +38,11 @@ class DeterministicVerifier:
         self,
         state_store: TaskStateStore | None = None,
         target_scope: TargetScope | None = None,
+        file_roots: Sequence[str | Path] | None = None,
     ) -> None:
         self.state_store = state_store
         self.target_scope = target_scope or load_target_scope()
+        self.file_roots = tuple(Path(root).resolve() for root in file_roots) if file_roots is not None else None
 
     def verify_claim(
         self,
@@ -59,7 +62,10 @@ class DeterministicVerifier:
             target_scope.validate_target(parameters["host"])
             result = self.verify_port_is_open(parameters["host"], parameters["port"], parameters.get("timeout", 2.0))
         elif check == "file_exists":
-            result = self.verify_file_exists(parameters["path"])
+            candidate = Path(parameters["path"]).resolve()
+            if self.file_roots is not None and not any(candidate.is_relative_to(root) for root in self.file_roots):
+                raise ValueError("file verification path is outside the configured workspace")
+            result = self.verify_file_exists(candidate)
         elif check == "http_status":
             host = urlsplit(parameters["url"]).hostname
             if host is None:
