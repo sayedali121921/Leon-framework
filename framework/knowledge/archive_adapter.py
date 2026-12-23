@@ -150,7 +150,7 @@ def validate_source_citations(response: str, retrieved_documents: list[str]) -> 
     cited = sorted(set(_CITATION_RE.findall(response)))
     unknown = sorted(set(cited) - set(allowed))
     missing = bool(allowed) and not cited
-    status = "no_sources" if not allowed else "invalid" if unknown else "missing" if missing else "valid"
+    status = "invalid" if unknown else "no_sources" if not allowed else "missing" if missing else "valid"
     return {
         "status": status,
         "validation_type": "citation_membership_only",

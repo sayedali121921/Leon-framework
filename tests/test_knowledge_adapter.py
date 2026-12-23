@@ -68,6 +68,8 @@ class ArchiveAdapterTests(unittest.TestCase):
         self.assertEqual(valid["claim_entailment"], "not_assessed")
         self.assertEqual(validate_source_citations("Evidence", [source])["status"], "missing")
         self.assertEqual(validate_source_citations("Evidence [archive-source:Other:bad.md#id@0123456789abcdef0123456789abcdef01234567]", [source])["status"], "invalid")
+        fabricated = "Evidence [archive-source:Other:bad.md#id@0123456789abcdef0123456789abcdef01234567]"
+        self.assertEqual(validate_source_citations(fabricated, [])['status'], "invalid")
 
 
 if __name__ == "__main__":
