@@ -8,6 +8,15 @@ permissions:
   contents: read
 
 jobs:
+  container:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build container image
+        run: docker build -t project-leon-framework-ci .
+      - name: Confirm the container runs as a non-root user
+        run: test "$(docker run --rm --entrypoint id project-leon-framework-ci -u)" != "0"
+
   tests:
     runs-on: ${{ matrix.os }}
     strategy:
