@@ -14,7 +14,7 @@ from starlette.websockets import WebSocketDisconnect
 
 from framework.adapters import InMemoryRAG, StaticBackend
 from framework.api.main import _validate_live_tools_platform, create_app, format_task_activity_message
-from framework.orchestrator import EventLogger, Orchestrator, TaskStore
+from framework.orchestrator import EventLogger, Orchestrator, TaskStateStore, TaskStore
 from framework.agents import create_role_agent
 from framework.interface.api_client import APIClient
 from framework.interface.cli import agentctl
@@ -117,6 +117,28 @@ class ApiRecoveryTests(unittest.TestCase):
 
 
 class ApiInterfaceTests(unittest.TestCase):
+    def test_task_logs_include_durable_verifier_and_watchdog_events(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            orchestrator = Orchestrator(logger=EventLogger(root / "events.db"))
+            orchestrator.state = TaskStateStore(root / "state.db")
+            store = TaskStore(root / "tasks.db")
+            task_id = "durable-events"
+            store.create(task_id, {"task": "review", "target": "lab.local"})
+            orchestrator.state.log_event(task_id, "verifier", "verification_result", "file exists", {"passed": True})
+            orchestrator.state.log_event(task_id, "watchdog", "watchdog_triggered", "repeat blocked", {"tool": "probe"})
+            app = create_app(orchestrator, store, expected_token="test-token")
+
+            with TestClient(app) as client:
+                response = client.get(f"/history/{task_id}/logs", headers={"X-Token": "test-token"})
+
+        self.assertEqual(response.status_code, 200)
+        event_types = [
+            event.get("detail", {}).get("event") for event in response.json()["events"]
+        ]
+        self.assertIn("verification_result", event_types)
+        self.assertIn("watchdog_triggered", event_types)
+
     def test_task_request_rejects_oversized_json_before_validation(self):
         with tempfile.TemporaryDirectory() as directory:
             app, _store = self.make_stub_app(Path(directory), lambda *_args: {"status": "ok"})

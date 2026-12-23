@@ -401,30 +401,32 @@ class TaskStateStore:
         ]
         return [summary_event, *raw_events]
 
-    def get_task_state(self, task_id: str, since: int | str | None = None) -> list[dict[str, Any]]:
+    def get_task_state(
+        self, task_id: str, since: int | str | None = None, limit: int | None = None,
+    ) -> list[dict[str, Any]]:
         """Return task history, optionally after a sequence number or timestamp."""
         if not task_id:
             raise ValueError("task_id is required")
+        if limit is not None and not 1 <= limit <= 10_000:
+            raise ValueError("limit must be between 1 and 10000")
         with closing(sqlite3.connect(self.database_path)) as connection:
+            query = "SELECT sequence, timestamp, agent, event_type, content, metadata_json FROM task_events WHERE task_id = ?"
+            parameters: tuple[Any, ...] = (task_id,)
             if isinstance(since, int):
-                rows = connection.execute(
-                    "SELECT sequence, timestamp, agent, event_type, content, metadata_json FROM task_events WHERE task_id = ? AND sequence > ? ORDER BY sequence",
-                    (task_id, since),
-                ).fetchall()
+                query += " AND sequence > ?"
+                parameters += (since,)
             elif since is not None:
-                rows = connection.execute(
-                    "SELECT sequence, timestamp, agent, event_type, content, metadata_json FROM task_events WHERE task_id = ? AND timestamp > ? ORDER BY sequence",
-                    (task_id, since),
-                ).fetchall()
-            else:
-                rows = connection.execute(
-                    "SELECT sequence, timestamp, agent, event_type, content, metadata_json FROM task_events WHERE task_id = ? ORDER BY sequence",
-                    (task_id,),
-                ).fetchall()
+                query += " AND timestamp > ?"
+                parameters += (since,)
+            query += " ORDER BY sequence DESC"
+            if limit is not None:
+                query += " LIMIT ?"
+                parameters += (limit,)
+            rows = connection.execute(query, parameters).fetchall()
         return [
             {"sequence": row[0], "task_id": task_id, "timestamp": row[1], "agent": row[2],
              "event_type": row[3], "content": row[4], "metadata": json.loads(row[5])}
-            for row in rows
+            for row in reversed(rows)
         ]
 
     def build_failure_report(self, task_id: str | None = None, since: str | None = None, example_limit: int = 20) -> dict[str, Any]:

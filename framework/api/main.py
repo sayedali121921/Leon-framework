@@ -883,6 +883,21 @@ def create_app(
         else:
             with event_lock:
                 events = [event for event in fallback_events if event.get("task_id") == task_id]
+        state_store = getattr(orchestrator, "state", None)
+        if state_store is not None and hasattr(state_store, "get_task_state"):
+            state_events = state_store.get_task_state(task_id, limit=10_000)
+            events.extend({
+                "timestamp": event["timestamp"],
+                "component": event["agent"],
+                "status": event["metadata"].get("status", "ok"),
+                "detail": {
+                    **event["metadata"], "event": event["event_type"], "message": event["content"],
+                },
+                "latency_ms": 0,
+                "task_id": task_id,
+                "task_state_sequence": event["sequence"],
+            } for event in state_events)
+            events.sort(key=lambda event: event["timestamp"])
         return {"task_id": task_id, "events": [
             {**event, "message": format_task_activity_message(event), "raw": event}
             for event in events
