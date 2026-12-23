@@ -1,6 +1,7 @@
 services:
   cyber-agent:
     build: .
+    user: "${CYBER_AGENT_UID:-1000}:${CYBER_AGENT_GID:-1000}"
     environment:
       CYBER_AGENT_TOKEN: ${CYBER_AGENT_TOKEN:?Set a private API token in your environment}
       CYBER_AGENT_BIND_HOST: 172.30.251.2
