@@ -189,6 +189,7 @@ def evaluate_candidate_retrieval(
     citation_total = 0
     candidate_hashes: dict[str, set[str]] = {}
     candidate_counts: dict[str, int] = {}
+    precision_k = min(5, max(ks))
     by_domain: dict[str, dict[str, int]] = defaultdict(lambda: {f"available@{k}": 0 for k in ks} | {f"hit@{k}": 0 for k in ks})
 
     for question in questions:
@@ -202,7 +203,7 @@ def evaluate_candidate_retrieval(
         started = time.perf_counter()
         results = retrieve(str(question["question"]), max(ks))
         question_id = str(question.get("question_id", ""))
-        selected_candidates = results[:5]
+        selected_candidates = results[:precision_k]
         candidate_hashes[question_id] = {
             hashlib.sha256(str(document).encode("utf-8")).hexdigest() for document in selected_candidates
         }
@@ -279,7 +280,7 @@ def evaluate_candidate_retrieval(
     reviewable_candidates = sum(candidate_counts[question_id] for question_id in reviewed_question_ids)
     precision = relevant_count / len(judged) if judged else None
     precision_evaluation = {
-        "k": 5,
+        "k": precision_k,
         "method": "strict_precision_relevant_only; partially_relevant reported separately",
         "relevant_count": relevant_count,
         "partially_relevant_count": partial_count,

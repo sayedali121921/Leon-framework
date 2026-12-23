@@ -9,6 +9,27 @@ import tempfile
 
 
 class CandidateEvaluationTests(unittest.TestCase):
+    def test_precision_candidate_window_matches_custom_retrieval_cutoff(self):
+        commit = "e" * 40
+        question = {
+            "question_id": "q", "question": "known question", "domain": "test",
+            "expected_source_repository": "HackTricks",
+            "expected_document_or_topic": {"source_relative_path": "src/a.md", "document_or_chunk_id": "a"},
+        }
+        docs = [f"[archive-source:HackTricks:src/a.md#doc-{index}@{commit}] candidate" for index in range(3)]
+        labels = [{
+            "question_id": "q", "candidate_sha256": hashlib.sha256(doc.encode()).hexdigest(),
+            "human_label": "relevant", "reviewer": "Awais Ali", "review_method": "human",
+        } for doc in docs[:2]]
+
+        report = evaluate_candidate_retrieval(
+            [question], [], lambda _query, k: docs[:k], source_commits={"HackTricks": commit},
+            ks=(1, 2), relevance_labels=labels,
+        )
+
+        self.assertEqual(report["precision_evaluation"]["k"], 2)
+        self.assertEqual(report["precision_evaluation"]["candidate_count_for_reviewed_questions"], 2)
+
     def test_corrected_recall_denominator_excludes_unindexed_references(self):
         commit = "d" * 40
         questions = [
