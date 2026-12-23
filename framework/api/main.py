@@ -540,14 +540,14 @@ def create_app(
                 result["verification_status"] = "not_requested"
             report = finalize_investigation_report(
                 plan, result,
-                orchestrator.state.list_recent_task_state_events(task_id) if orchestrator.state else [],
+                orchestrator.state.list_recent_task_state_events(task_id, limit=10_000) if orchestrator.state else [],
             )
             result["investigation_report"] = report
             if report["status"] == "review_required":
                 result["review_required"] = True
                 result.setdefault("failure_class", "review_required")
             record_plan_status(report["status"], steps=report["steps"])
-            task_events = orchestrator.state.list_recent_task_state_events(task_id) if orchestrator.state else []
+            task_events = orchestrator.state.list_recent_task_state_events(task_id, limit=10_000) if orchestrator.state else []
             result["tool_availability"] = {
                 "available": sorted(getattr(app.state, "live_tool_registry", {})),
                 "unavailable": dict(app.state.live_tool_unavailable),

@@ -117,6 +117,37 @@ class ApiRecoveryTests(unittest.TestCase):
 
 
 class ApiInterfaceTests(unittest.TestCase):
+    def test_investigation_report_includes_early_failures_in_long_task_history(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            logger = EventLogger(root / "events.db")
+            orchestrator = Orchestrator(logger=logger)
+
+            def runner(_request, task_id, _checkpoint):
+                orchestrator.state.append_task_state_event(
+                    task_id, "tool_execution_failed", {"tool": "first_tool", "returncode": 1},
+                )
+                for index in range(100):
+                    orchestrator.state.append_task_state_event(task_id, "progress", {"index": index})
+                return {"status": "ok", "response": "Partial result."}
+
+            store = TaskStore(root / "tasks.db")
+            app = create_app(orchestrator, store, expected_token="test-token", task_runner=runner)
+            with TestClient(app) as client:
+                submitted = client.post("/task", headers={"X-Token": "test-token"}, json={
+                    "task": "Review fixture", "target": "local fixture",
+                })
+                task_id = submitted.json()["task_id"]
+                deadline = time.monotonic() + 3
+                while time.monotonic() < deadline and store.get_task(task_id)["status"] not in {"completed", "error"}:
+                    time.sleep(0.01)
+                result = store.get_task(task_id)["result"]
+
+        self.assertTrue(any(
+            item["kind"] == "tool_execution_failed"
+            for item in result["investigation_report"]["failed_tool_evidence"]
+        ))
+
     def test_task_logs_include_durable_verifier_and_watchdog_events(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
