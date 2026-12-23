@@ -1,3 +1,4 @@
+import asyncio
 import json
 import tempfile
 import threading
@@ -117,6 +118,64 @@ class ApiRecoveryTests(unittest.TestCase):
 
 
 class ApiInterfaceTests(unittest.TestCase):
+    def test_shutdown_timeout_uses_a_supported_audit_status(self):
+        with tempfile.TemporaryDirectory() as directory:
+            event_logger = EventLogger(Path(directory) / "events.db")
+            with patch.object(event_logger, "log", wraps=event_logger.log) as logged:
+                orchestrator = Orchestrator(logger=event_logger)
+                store = TaskStore(Path(directory) / "tasks.db")
+                app = create_app(orchestrator, store, expected_token="test-token", task_runner=lambda *_: {})
+
+                async def report_workers_pending(workers, timeout):
+                    return set(), set(workers)
+
+                with patch("framework.api.main.asyncio.wait", side_effect=report_workers_pending):
+                    with TestClient(app):
+                        pass
+
+            shutdown_event = next(
+                call for call in logged.call_args_list
+                if call.args[0] == "api" and call.args[2].get("event") == "task_workers_shutdown_timeout"
+            )
+            self.assertEqual(shutdown_event.args[1], "error")
+
+    def test_shutdown_waits_for_active_worker_thread_to_finish(self):
+        with tempfile.TemporaryDirectory() as directory:
+            started = threading.Event()
+            release = threading.Event()
+
+            def runner(_request, _task_id, _checkpoint):
+                started.set()
+                release.wait(timeout=5)
+                return {"status": "ok", "response": "finished"}
+
+            app, store = self.make_stub_app(Path(directory), runner)
+            task_id = "shutdown-drain"
+            store.create(task_id, {"task": "wait for controlled worker", "target": "lab.local"})
+
+            async def report_workers_pending(workers, timeout):
+                return set(), set(workers)
+
+            async def exercise_lifespan():
+                manager = app.router.lifespan_context(app)
+                await manager.__aenter__()
+                app.state.task_wakeup.set()
+                self.assertTrue(await asyncio.to_thread(started.wait, 2))
+                shutdown = asyncio.create_task(manager.__aexit__(None, None, None))
+                await asyncio.sleep(0.05)
+                self.assertFalse(shutdown.done())
+                release.set()
+                await asyncio.wait_for(shutdown, timeout=2)
+
+            try:
+                with patch("framework.api.main.asyncio.wait", side_effect=report_workers_pending):
+                    asyncio.run(exercise_lifespan())
+            finally:
+                release.set()
+            task_status = store.get_task(task_id)["status"]
+
+        self.assertEqual(task_status, "completed")
+
     def test_investigation_report_includes_early_failures_in_long_task_history(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

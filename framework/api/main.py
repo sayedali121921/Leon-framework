@@ -703,9 +703,10 @@ def create_app(
             if pending:
                 logger = getattr(orchestrator, "logger", None)
                 if logger:
-                    logger.log("api", "warning", {"event": "task_workers_shutdown_timeout", "workers": len(pending)})
-                for worker in pending:
-                    worker.cancel()
+                    logger.log("api", "error", {"event": "task_workers_shutdown_timeout", "workers": len(pending)})
+                # Cancelling asyncio.to_thread only cancels its awaiter; the
+                # model/tool thread keeps running. Drain the workers so no task
+                # thread survives a successful application shutdown.
                 await asyncio.gather(*pending, return_exceptions=True)
 
     app.router.lifespan_context = lifespan
