@@ -48,8 +48,8 @@ The local profile pins the existing Qwen3 and WhiteRabbitNeo GGUF files by relat
 |---|---|---|
 | Hard task step ceiling | Present | Tasks default to 12 agent steps, with a hard configuration cap of 24; parallel reservations are atomic. |
 | Hard command retry ceiling | Present | There are no automatic command retries; tools are parsers only. |
-| Repetition detector | Partial | Identical tool requests are blocked within a run and fallback exhaustion/step limits require review; broader repeated reasoning detection is absent. |
-| Cost/token budget | Missing | Token usage and per-task compute budgets are not tracked. |
+| Repetition detector | Partial | Identical tool requests are blocked within a run; broader semantic repeated-reasoning detection is absent. |
+| Cost/token budget | Partial | Per-call requested output limits and numeric backend usage diagnostics exist. There is no atomic task-wide token/compute budget, and usage is not surfaced as a task total. |
 
 ## RAG and knowledge
 
@@ -72,7 +72,7 @@ The local profile pins the existing Qwen3 and WhiteRabbitNeo GGUF files by relat
 
 | Item | Status | Evidence / remaining work |
 |---|---|---|
-| Timestamped decision/tool/model trace | Present | Hash-chained events contain route decisions, raw model replies, tool inputs/results, and latency; task state also stores tool/model results. |
+| Timestamped decision/tool/model trace | Present | Hash-chained events contain route decisions, model-call diagnostics, tool inputs/results, and latency. Task state stores agent and tool results, which can include sensitive prompt-derived evidence. |
 | Dashboard, active agent, VRAM, step count | Partial | Authenticated `/status` exposes active agents/steps and llama-swap running-model data; no visual dashboard. |
 | Failure classification | Partial | Stable classes cover model errors, invalid results, repeated calls, and exhausted fallback chains; routing latency and GPU failures remain operational signals. |
 | Constrained generation schema/grammar | Implemented, runtime unverified | Router sends a JSON Schema through llama-server chat completions and saves generated GBNF artifacts; actual constrained decoding needs a live model test. |
@@ -86,6 +86,18 @@ The local profile pins the existing Qwen3 and WhiteRabbitNeo GGUF files by relat
 ## Work added in this change set
 
 The existing reliability work covers per-alias context, bounded/cached retrieval, shared task state and compaction, tagged/verified parser results, schema-constrained routing, YAML role/fallback configuration, parallel analysis, startup prewarming, task recovery, and control limits. A CTF analysis specialist, configured pipeline, and opt-in registered WSL tool path are present. Host-specific speed, GPU placement, model quality, and task benchmarks remain deployment checks. WSL/Linux tool resource controls now include cgroup and `prlimit` caps; packaged executable build recipe, token/cost caps, and semantic repeated-reasoning detection remain open.
+
+The hardening work completed after the December 3 assessment adds request-body limits, per-task approval binding and serialization, workspace-confined API file checks, complete task history in reports, RAG custom-config handling, citation membership checks, evaluation regression/schema checks, and per-tool plus aggregate resource caps. API shutdown drains active workers before closing shared resources. Docker now runs as a non-root UID by default, and CI builds the image and checks its runtime UID. The local Windows workspace cannot run Docker, so that container job has not yet been exercised here.
+
+## Open items after hardening pass â€” 2026-12-23
+
+- Shutdown waits for active work to finish; it does not terminate an in-flight model request or force-stop every tool process immediately. Tool wall timeouts and cgroup limits still apply, but graceful shutdown may wait for a backend that does not return.
+- Per-task token/compute budgets and a surfaced task usage total are absent. Existing per-call output limits and backend usage diagnostics do not provide an aggregate enforcement boundary.
+- Repetition detection handles identical calls, not semantically equivalent reasoning with different payloads. Generic normalization could merge distinct targets or queries, so this needs tool-specific semantics and evidence before implementation.
+- The 110-question RAG set still lacks independently reviewed relevance labels; citation membership checks do not establish claim support. Labels and entailment criteria require domain review.
+- Task and audit databases are append-only and have no automatic retention/pruning policy. They can contain sensitive prompts, targets, and evidence; operators must protect storage and manage backups.
+- Updated WSL/Linux helpers need to be reprovisioned on deployed hosts. No full registered-tool soak test, cross-platform Docker bind-mount test, or current hosted CI result for this branch is recorded.
+- Dependency vulnerability auditing and long-duration memory/worker soak testing remain operational verification tasks.
 
 ## Updated assessment — 2026-12-03
 
