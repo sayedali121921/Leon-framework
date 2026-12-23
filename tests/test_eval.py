@@ -1,11 +1,27 @@
 import unittest
+import tempfile
+from pathlib import Path
 
 from framework.adapters import StaticBackend
 from framework.agents import create_role_agent
-from framework.eval import run_behavior_suite, run_regression_suite, score_behavior_case
+from framework.eval import load_golden_sets, run_behavior_suite, run_regression_suite, score_behavior_case
 
 
 class EvalTests(unittest.TestCase):
+    def test_golden_loader_rejects_empty_or_malformed_cases(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "recon.json"
+            path.write_text('[{"input":"scan","expected_keywords":[]}]', encoding="utf-8")
+
+            with self.assertRaisesRegex(ValueError, "expected_keywords must be a non-empty list"):
+                load_golden_sets(directory)
+
+    def test_checked_in_golden_sets_have_valid_nonempty_cases(self):
+        sets = load_golden_sets(Path(__file__).parents[1] / "framework" / "eval" / "golden_sets")
+
+        self.assertTrue(sets)
+        self.assertTrue(all(cases for cases in sets.values()))
+
     def test_empty_behavior_expectations_do_not_pass_vacuously(self):
         score = score_behavior_case("A response without rubric checks.", {
             "id": "empty-rubric", "prompt": "Review the fixture.", "expect": {},
