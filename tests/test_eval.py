@@ -6,6 +6,14 @@ from framework.eval import run_behavior_suite, run_regression_suite, score_behav
 
 
 class EvalTests(unittest.TestCase):
+    def test_empty_behavior_expectations_do_not_pass_vacuously(self):
+        score = score_behavior_case("A response without rubric checks.", {
+            "id": "empty-rubric", "prompt": "Review the fixture.", "expect": {},
+        })
+
+        self.assertFalse(score["automatic_pass"])
+        self.assertEqual(score["checks"], {})
+
     def test_scores_keyword_cases_and_marks_missing_agents(self) -> None:
         agent = create_role_agent("recon", StaticBackend("443 open"))
         results = run_regression_suite(
