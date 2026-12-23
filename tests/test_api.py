@@ -117,6 +117,19 @@ class ApiRecoveryTests(unittest.TestCase):
 
 
 class ApiInterfaceTests(unittest.TestCase):
+    def test_task_request_rejects_oversized_json_before_validation(self):
+        with tempfile.TemporaryDirectory() as directory:
+            app, _store = self.make_stub_app(Path(directory), lambda *_args: {"status": "ok"})
+            oversized = b'{"task":"review","target":"lab.local","ignored":"' + b"x" * (1024 * 1024) + b'"}'
+            with TestClient(app) as client:
+                response = client.post(
+                    "/task", headers={"X-Token": "test-token", "Content-Type": "application/json"},
+                    content=oversized,
+                )
+
+        self.assertEqual(response.status_code, 413)
+        self.assertEqual(response.json()["detail"], "request body too large")
+
     def test_activity_messages_describe_agent_and_tool_progress(self):
         self.assertEqual(format_task_activity_message({
             "detail": {"event": "agent_started", "agent": "vuln_triage"},

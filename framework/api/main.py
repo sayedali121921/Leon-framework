@@ -29,6 +29,7 @@ from framework.tools.scope import (
 )
 
 MAX_PENDING_STREAM_TICKETS = 10_000
+MAX_TASK_REQUEST_BODY_BYTES = 1_048_576
 
 
 def _validate_live_tools_platform(platform_name: str) -> str:
@@ -223,6 +224,26 @@ def create_app(
             return value
 
     app = FastAPI(title="Project Leon Framework API", version="0.2.0")
+
+    @app.middleware("http")
+    async def limit_task_request_body(request: Request, call_next):
+        if request.method != "POST" or request.url.path != "/task":
+            return await call_next(request)
+        content_length = request.headers.get("content-length")
+        if content_length is not None:
+            try:
+                if int(content_length) > MAX_TASK_REQUEST_BODY_BYTES:
+                    return JSONResponse(status_code=413, content={"detail": "request body too large"})
+            except ValueError:
+                return JSONResponse(status_code=400, content={"detail": "invalid content-length"})
+        body = bytearray()
+        async for chunk in request.stream():
+            if len(body) + len(chunk) > MAX_TASK_REQUEST_BODY_BYTES:
+                return JSONResponse(status_code=413, content={"detail": "request body too large"})
+            body.extend(chunk)
+        request._body = bytes(body)
+        return await call_next(request)
+
     app.state.recovery_tasks = []
     app.state.running_tasks = []
     app.state.max_concurrent_tasks = max_concurrent_tasks
