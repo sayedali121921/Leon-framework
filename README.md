@@ -1,8 +1,8 @@
 # Project Leon Framework
 
-Project Leon is a local, multi-agent cybersecurity analysis framework for authorized lab and CTF research; after setup, model inference and task data stay on the local machine and can run offline on consumer hardware.
+Project Leon is an **experimental** local framework for cybersecurity analysis in **authorized labs and CTFs only**. After local models and runtimes are installed, inference and task data can remain on the operator's machine.
 
-> **Authorized use only.** Use this project only for testing, research, and learning where you have permission: your own labs, CTF platforms, VulnHub/HTB-style environments, or other explicitly authorized material. The default interfaces analyze supplied files (Nmap XML, logs, and PCAPs). A separate opt-in registered-tool path can execute tools through the provisioned Kali WSL sandbox; it requires an explicit target CIDR allowlist, narrows that allowlist to the task target, and requires human approval for exploitation-class tools. A local `mr.robot` VM has been exercised through the API pipeline, but its generated report remained review-required because retrieval and citations were inadequate; an accepted end-to-end investigation has not been demonstrated. Abliterated/uncensored models appear in the local model inventory for offensive-security research. Do not use them against systems without authorization. This is a statement of project intent, not legal advice.
+> **Authorized labs and CTFs only.** Use this project only on systems and data you own or are explicitly authorized to assess. Registered live tools are opt-in, scoped, and subject to approval controls. No accepted end-to-end CTF investigation has been demonstrated.
 
 ## Table of contents
 
@@ -84,19 +84,21 @@ A packaged Windows `.exe` is **not currently built or published**. Although pack
 
 ### Advanced track: run from source
 
-This path is independent of the future packaged installer. It requires Python `>=3.11,<3.14` (3.11, 3.12, or 3.13), Git, a local llama.cpp `llama-server`, llama-swap, and the GGUF files listed above. Downloading models and runtimes requires network access; inference itself is configured for local endpoints.
+This path requires Python 3.11, 3.12, or 3.13; Python 3.14 and later are not supported (`pyproject.toml` requires `>=3.11,<3.14`). It also requires Git, a local llama.cpp `llama-server`, llama-swap, and the GGUF files listed above. Downloading models and runtimes requires network access; inference itself is configured for local endpoints.
 
 ```powershell
 py -3.12 -m venv .venv
 .\.venv\Scripts\Activate.ps1
 python -m pip install --upgrade pip
 python -m pip install -e ".[dev]"
-python -m pip install -e ".[rag,ui,tui]"
+python -m pip install -e ".[rag,tui]"
+# Optional desktop UI dependencies:
+python -m pip install -e ".[ui]"
 ```
 
-Clone the repository using its hosting URL, then run these commands from the checkout root. This checkout has no configured Git remote URL to copy into a clone command.
+Clone the repository from its hosting service, then run these commands from the checkout root.
 
-Replace `-3.12` with an installed supported interpreter selector (`-3.11`, `-3.12`, or `-3.13`). The first install is the requested editable development install; the second adds optional RAG, GUI, and TUI dependencies. You can omit extras for interfaces/features you will not use.
+Replace `-3.12` with an installed supported interpreter selector (`-3.11`, `-3.12`, or `-3.13`). The `dev` extra includes pytest and Textual so the development suite can run the TUI tests. The `rag` extra installs Chroma and llama-cpp-python. Install only the extras needed for the features you use.
 
 Download the configured Q4_K_M GGUFs with the Hugging Face CLI. First install its Python package, then download to a model folder:
 
@@ -197,7 +199,7 @@ Expected output is task-specific. A submission prints `Task submitted: <id>`; wi
 - **Human approval:** API checkpoint endpoints and GUI/TUI/CLI actions can approve or reject a task waiting at a checkpoint. Exploitation-class registered tools require approval; rejection is terminal. The GUI/TUI show a decision dialog; CLI uses `agentctl approve TASK_ID` or `agentctl reject TASK_ID`.
 - **Safe Mode:** API requests default to Safe Mode, which withholds tool schemas. GUI and TUI start with Safe Mode on; the CLI only exposes configured tools when passed `--allow-tools`. Disabling Safe Mode does not bypass tool grants, target scope, or approval requirements.
 - **Untrusted content and verification:** supplied files, tool output, and retrieved text are treated as untrusted. Code checks parser output structure; it cannot verify behavior of a remote target.
-- **Execution isolation:** parser subprocesses have bounded paths/timeouts and run under the service user's account. Registered live tools use the Kali WSL adapter with fail-closed egress controls and a 1 MiB combined stdout/stderr cap per invocation. CPU, memory, and process-count quotas are not enforced. See [the threat model](docs/THREAT_MODEL.md).
+- **Execution isolation:** parser subprocesses have bounded paths/timeouts and run under the service user's account. Registered live tools use a provisioned Kali WSL adapter with fail-closed egress controls and a 1 MiB combined stdout/stderr cap per invocation. Tool process trees have per-tool and aggregate CPU, memory, and process-count limits; these do not cap API or model work outside the registered-tool sandbox. See [the threat model](docs/THREAT_MODEL.md).
 - **API exposure:** API tokens are required; the default bind is loopback and configuration rejects public/wildcard addresses. For TUI over SSH, use a specific trusted private/VPN interface and protect the static token. Do not expose the API publicly.
 
 ## Configuration and local data
@@ -220,6 +222,30 @@ The agent registry defines:
 
 `base.yaml` also contains model contexts, RAG source names/paths/collections, pipelines, confidence threshold, step and repetition limits, parser timeouts, and compaction settings. `local.yaml` contains model IDs and filenames, SHA256 values, context/offload settings, auxiliary model inventory, API bind, and local llama-server URL. `CYBER_AGENT_MODELS_DIR` can point the whole model roster at another directory. `CYBER_AGENT_DATA_DIR` can override the shared task/RAG data directory. Secrets belong in environment variables, not YAML. Backend connection settings are in `framework/config/interface.yaml` and can be overridden with `CYBER_AGENT_API_URL`, `CYBER_AGENT_API_HOST`, `CYBER_AGENT_API_PORT`, and `CYBER_AGENT_TOKEN`.
 
+The tracked `framework/tools/target_scope.yaml` starts with an empty `allowed_cidrs` list, so registered network tools fail closed. For local use, create an untracked `scope.local.yaml` in the working directory or point `CYBER_AGENT_SCOPE_FILE` at an operator-managed scope file. Add only CIDRs assigned to the authorized lab. Do not commit local scope files.
+
+### Adaptive planning and retries
+
+Adaptive planning is opt-in per API task. Send `POST /task` with `planning_mode` set to `adaptive`; for example:
+
+```json
+{"task":"Analyze the supplied challenge evidence","target":"authorized lab scope","planning_mode":"adaptive"}
+```
+
+The API asks the configured orchestrator model for a bounded, schema-validated plan and can revise a remaining branch after results arrive. Do not combine adaptive mode with a fixed `agent`, `pipeline`, or `agents` route. Safe Mode remains on by default, and registered tool access still requires its normal scope and approval controls. The request contract is in `framework/api/main.py`; planning and branch updates are in `framework/orchestrator/orchestrator.py`.
+
+`max_command_retries` is configured as 3. It allows up to three retries after the first attempt only for tools listed as idempotent for the agent. Non-idempotent tools receive no automatic retry. The retry loop is in `framework/agents/base_agent.py` and the setting is in `framework/config/base.yaml`.
+
+### Rebuilding the RAG data
+
+The `pentest_docs` snapshot can be rebuilt from the tracked `framework/knowledge/data/curated_vector_pilot.jsonl` with the `rag` extra and the local Nomic Embed v1.5 GGUF. Install the extra with `python -m pip install -e ".[rag]"`, make the local embedding model available through the configured model directory or `CYBER_AGENT_EMBEDDING_MODEL`, then run:
+
+```powershell
+python -m framework.cli refresh-rag --source pentest_docs --file framework/knowledge/data/curated_vector_pilot.jsonl --version <reviewed-version-label>
+```
+
+The structured `pentest_catalog` is loaded from the tracked `curated_structured_catalog.jsonl` and indexed in memory. The configured `cve_db`, `mitre_attack`, and `internal_logs` Chroma snapshots are not reproducible from this repository: their source inputs are not tracked. Rebuilding them requires their original approved source records and the local Chroma/embedding dependencies. See [the knowledge guide](framework/knowledge/README.md) for the curated archive details.
+
 ### Data and logs
 
 By default, task state (`tasks.db`), event/evaluation trace data (`eval_logs.db`), inputs (`inputs/`), and configured RAG snapshots (`rag_snapshots/`) live under `data/` in the platformdirs user data directory. CLI and GUI use the same resolved directory. Setup and runtime logs use the platformdirs user log directory; print it with `python -c "from framework.paths import app_log_dir; print(app_log_dir())"`. `CYBER_AGENT_DATA_DIR` can override the data location. Task databases and snapshots may contain prompts, target labels, or evidence: back them up as sensitive data. Do not delete these files to troubleshoot without first deciding that you can lose task history or locally indexed data. Re-downloadable model binaries and generated caches can be rebuilt, but retain the YAML/hash configuration used to validate them.
@@ -230,13 +256,13 @@ By default, task state (`tasks.db`), event/evaluation trace data (`eval_logs.db`
 - **Models:** small local models can hallucinate, miss novel attack paths, or mishandle adversarial input. Human review remains necessary; the project has no current human-comparison benchmark result.
 - **llama-swap:** config generation and packaged setup are present; runtime core/heavy group eviction remains unverified on real hardware.
 - **Constrained decoding:** code generates/sends schema and grammar-related constraints, but end-to-end GBNF constrained decoding against the live configured model is unverified.
-- **RAG:** local persistent Chroma snapshots and structured FTS retrieval have been exercised, including a controlled replay from a saved scan observation. The 110-question candidate probe remains weak and its expected references have not been independently reviewed; citation membership does not establish that a source supports a claim. A fresh-machine index build and broad retrieval quality remain unverified.
+- **RAG:** retrieval quality is unproven. The corrected candidate probe contains 110 questions: 87 were excluded because no expected source was indexed, and the remaining 23 had candidate-reference matches of 10/23 at K=5 and 14/23 at K=10. Precision was not computed because all human relevance labels are blank. Citation membership does not establish that a source supports a claim. An accepted end-to-end CTF investigation has not been demonstrated.
 - **Hash embeddings:** explicit degraded hash retrieval is available with a separate collection and reduced retrieval quality. Its CPU-incompatibility fallback path has simulated-failure coverage only, not testing on incompatible physical hardware.
 - **Interfaces:** FastAPI and client code are present. A real PyWebView desktop launch and a real SSH TUI session remain unverified. A standalone backend/API smoke test on a fresh machine is also outstanding.
 - **Packaging:** no packaged executable build recipe/spec or fresh-machine install has been completed.
 - **Hardware:** no real GPU offload, VRAM placement, or full model-swap performance measurement has been confirmed on the target hardware.
 - **Supply chain:** local model files have configured SHA256 checks, but their HF revisions are not pinned in YAML. The abliterated auxiliary model's repository provenance is unresolved. Recheck the pinned `diskcache==5.6.3` advisory in [`docs/SECURITY_NOTES.md`](docs/SECURITY_NOTES.md) before releases; its status is time-sensitive and this README does not assert that the advisory has cleared.
-- **Licensing:** the repository currently has no root project `LICENSE` or third-party notices file. Review [License](#license) before redistribution.
+- **Licensing:** no project license has been selected and no root `LICENSE` file is present. See [third-party notices](THIRD_PARTY_NOTICES.md); a project license decision is still required before redistribution.
 
 Nomic embedding discovery uses the same configured model directory as the local GGUF roster, then checks the repository's `models/` folder for development use. Setup logs use platformdirs' user log directory on Windows, macOS, and Linux.
 
@@ -256,12 +282,12 @@ Install on a supported Python version from the repository root, then verify edit
 ```powershell
 py -3.12 -m venv .venv
 .\.venv\Scripts\Activate.ps1
-python -m pip install -e ".[dev,rag,ui,tui]"
+python -m pip install -e ".[dev,rag,ui]"
 python -c "import framework; print(framework.__file__)"
-python -m pytest -v
+python -m pytest -q
 ```
 
-The supported interpreter range is `>=3.11,<3.14`; use the matching `py -3.11`, `py -3.12`, or `py -3.13` command. Run the standalone diagnostic with:
+The supported interpreter range is `>=3.11,<3.14`; Python 3.14 and later are not supported. The `dev` extra includes the TUI runtime, pytest, and its plugins. The `rag` extra installs the Chroma and local embedding dependencies. Run the standalone diagnostic with:
 
 ```powershell
 python main.py --check-system
@@ -280,16 +306,9 @@ Review and commit the snapshot diff deliberately. Do not regenerate snapshots ju
 
 ## License
 
-The repository does not currently contain a root `LICENSE` or `NOTICE`/`THIRD_PARTY_LICENSES` file. No project-level redistribution license is stated here. The models have separate terms; check each source and exact revision before use or redistribution:
+No project license has been selected yet, so the repository has no root `LICENSE` file and grants no project-level redistribution permission. The dependency, knowledge-source, and model license inventory is in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md). Confirm the project license choice and review all third-party terms before redistribution.
 
-| Referenced model | License information |
-|---|---|
-| Qwen3-4B-Instruct-2507, Qwen3-4B-Thinking-2507, Qwen3-1.7B | Qwen model cards identify Apache-2.0; see [Qwen3-4B-Instruct-2507](https://huggingface.co/Qwen/Qwen3-4B-Instruct-2507), [Qwen3-4B-Thinking-2507](https://huggingface.co/Qwen/Qwen3-4B-Thinking-2507), and [Qwen3-1.7B](https://huggingface.co/Qwen/Qwen3-1.7B). |
-| WhiteRabbitNeo-2.5-Qwen-2.5-Coder-7B | The source/model repo reports Apache-2.0: [WhiteRabbitNeo model card](https://huggingface.co/WhiteRabbitNeo/WhiteRabbitNeo-2.5-Qwen-2.5-Coder-7B). Review its full card and the quantized repository terms. |
-| Nomic Embed v1.5 | Apache-2.0 metadata: [Nomic GGUF repository](https://huggingface.co/nomic-ai/nomic-embed-text-v1.5-GGUF). |
-| Meta Llama 3.1 8B Instruct abliterated auxiliary file | Llama 3.1 Community License terms apply to the base family ([license](https://www.llama.com/llama3_1/license/)). The exact abliterated source is unresolved between candidate repositories; the project has not established which repository produced the locally pinned file or recorded its license provenance. |
-
-Foundation-Sec-8B is not currently configured or bundled. The project should add its own license and third-party notices before publishing a release.
+When a project license is selected, its canonical text will be added to a root `LICENSE` file. Until then, no project-level redistribution permission is granted. Third-party licensing details are explicitly marked unverified where repository or installed metadata did not establish them.
 
 ## Credits
 

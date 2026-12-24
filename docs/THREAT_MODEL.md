@@ -2,7 +2,7 @@
 
 ## Intended use
 
-Project Leon is built for authorized CTF competitions, isolated security labs, and security analysis. The operator is responsible for confirming permission and configuring the lab CIDR allowlist. The API can attach the registered-tool executor when started with `CYBER_AGENT_ENABLE_LIVE_TOOLS=1`; live tools remain disabled by default, and each task must also leave Safe Mode to expose its configured grants. The GUI, TUI, and CLI submit tasks through this API policy.
+Project Leon is experimental and is for authorized CTF competitions and isolated security labs only. The operator is responsible for confirming permission and configuring the lab CIDR allowlist. The API can attach the registered-tool executor when started with `CYBER_AGENT_ENABLE_LIVE_TOOLS=1`; live tools remain disabled by default, and each task must also leave Safe Mode to expose its configured grants. The GUI, TUI, and CLI submit tasks through this API policy. No accepted end-to-end CTF investigation has been demonstrated.
 
 ## What currently runs
 
@@ -24,10 +24,13 @@ Project Leon is built for authorized CTF competitions, isolated security labs, a
 - Log and PCAP paths are confined to `data/inputs/`; parser inputs and execution times are bounded.
 - Tool output and retrieved text are treated as untrusted data. Prompt wording is a supporting control, not a security boundary.
 - The watchdog limits steps and repeated calls. Code-level verification checks structured parser results; it does not establish that a remote target behaved in a particular way.
+- `max_command_retries` defaults to 3. A tool may use those retries only when it appears in that agent's `idempotent_tools` configuration; other tools have no automatic retry. This setting counts retries after the initial attempt (`framework/config/base.yaml`, `framework/agents/base_agent.py`).
+- API clients may opt into adaptive planning by setting `planning_mode` to `adaptive` on a task request. The API validates and bounds the plan and updates remaining steps from results; it cannot be combined with a fixed agent, pipeline, or parallel-agent route. This does not override Safe Mode, tool grants, scope, or approval checks, and it does not demonstrate an accepted CTF investigation (`framework/api/main.py`, `framework/orchestrator/orchestrator.py`).
 - Tools marked `requires_approval` block in the existing `ApprovalGate`; a missing gate causes rejection. The service passes the API's approval gate to the live executor so GUI/TUI/CLI decisions govern the same task. The live-execution opt-in does not replace per-task Safe Mode, scope, or approval checks.
 - The Kali WSL tool process runs as the non-login `leon-sandbox` UID, with no retained capabilities, in a Bubblewrap mount and PID namespace. Its filesystem view contains `/usr`, `/bin`, and `/lib` read-only, a private `/tmp`, a minimal `/dev`, `/proc` for its PID namespace, optional read-only CA certificates, and one writable task directory under `/var/lib/leon-framework/tasks/`. When the `nikto` tool runs and `/var/lib/nikto` exists in the Kali WSL distro, that data directory is additionally mounted read-only. It cannot see the Windows `/mnt` mounts, the user's home, or arbitrary WSL files such as `/etc/hostname`. This is Linux namespace isolation within WSL, not a separate VM or protection from a Windows/WSL administrator.
 - A root-owned WSL helper serializes executions and updates a dedicated nftables output filter for the sandbox UID. Only the configured IPv4/IPv6 CIDR sets are accepted; all other traffic is dropped. Empty scope means no network access. The policy is applied in WSL's network namespace and does not govern host-side API or model traffic. The helper re-creates its fail-closed table after WSL restarts and refuses an existing table missing required rules.
 - Windows live execution requires a provisioned Kali WSL distro with Bubblewrap, nftables, util-linux `prlimit`, cgroup v2 controllers, and the root-owned helper installed by `framework/tools/setup_wsl_sandbox.sh`; registered tools must also be installed inside WSL. Native Linux live execution requires the helper provisioned with `framework/tools/setup_linux_sandbox.sh` and tools installed at the registry paths. macOS has no production live-tool runner. The helper places each tool process tree in a cgroup capped at 2 GiB memory, 2 CPUs, and 32 processes; the parent tool cgroup caps aggregate tool usage at 4 GiB, 4 CPUs, and 64 processes. `prlimit` also sets a 1 GiB per-process address-space limit, CPU-time limit no greater than the configured wall timeout or 600 seconds, and a 32-process sandbox UID limit.
+- Each WSL tool invocation retains at most 1 MiB combined stdout and stderr. Output beyond the cap is truncated and marked as limited; the dispatcher treats a limited result as failed.
 
 ## Known limits
 
@@ -37,6 +40,7 @@ Project Leon is built for authorized CTF competitions, isolated security labs, a
 - Local databases may contain prompts, targets, and evidence. Protect and back them up as sensitive data.
 - A model can be wrong or manipulated by supplied challenge content. Verify factual claims from tool results and keep retrieved/tool text inert.
 - WSL/Linux sandbox provisioning and installation of registered tools remain operator setup tasks. macOS live-tool support and a standalone executable release build are not implemented. See `ENGINEERING_READINESS.md`.
+- Retrieval quality is unproven: the corrected 110-question candidate probe excludes 87 questions with no indexed expected source, matches 10/23 remaining expected references at K=5 and 14/23 at K=10, and reports no precision because human labels are blank. No accepted end-to-end CTF investigation has been demonstrated.
 
 ## Operating guidance
 

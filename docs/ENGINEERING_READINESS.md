@@ -1,5 +1,7 @@
 # Project Leon Engineering Readiness
 
+> **Historical status note — 2026-12-24:** test counts, branch names, and hosted-run references in this document describe earlier assessments. They are not current branch or test results. See the current README and the latest verification output for present status.
+
 Status reviewed against the authorized CTF/lab and local multi-agent goal. **Present** means code exists; **partial** means a related control exists but the checklist behavior is not complete; **operational** means it requires deployment measurements; **missing** means the project vision still needs implementation.
 
 The local profile pins the existing Qwen3 and WhiteRabbitNeo GGUF files by relative filename and SHA256; an explicit configured `models_dir` wins over `CYBER_AGENT_MODELS_DIR`, with platformdirs user data as the fallback. Runtime calls use llama-server through llama-swap. The packaged binaries and model-group behavior still require an end-to-end test on supported hardware.
@@ -31,7 +33,7 @@ The local profile pins the existing Qwen3 and WhiteRabbitNeo GGUF files by relat
 | Tool output treated as untrusted data | Present | Agent prompt fences context as untrusted data and escapes forged boundary markers. |
 | Deterministic verification | Present for supported checks | Parser result shapes, TCP port reachability, HTTP status, file presence, and bounded flag formats have code-level checks. These checks do not prove exploitability. |
 | Flag discovery and extraction | Missing | A bounded flag-format verifier exists, but the framework has no autonomous flag discovery/extraction workflow. |
-| Per-tool timeout/retry policy | Present for current tools | YAML sets parser-specific timeouts (10s Nmap XML, 20s logs, 30s PCAP); automatic retries are fixed at zero. |
+| Per-tool timeout/retry policy | Present for current tools | YAML sets parser-specific timeouts (10s Nmap XML, 20s logs, 30s PCAP) and `max_command_retries: 3`. Up to three retries apply only to tools listed as idempotent for that agent; non-idempotent tools receive none. |
 
 ## Speed engineering
 
@@ -47,7 +49,7 @@ The local profile pins the existing Qwen3 and WhiteRabbitNeo GGUF files by relat
 | Item | Status | Evidence / remaining work |
 |---|---|---|
 | Hard task step ceiling | Present | Tasks default to 12 agent steps, with a hard configuration cap of 24; parallel reservations are atomic. |
-| Hard command retry ceiling | Present | There are no automatic command retries; tools are parsers only. |
+| Hard command retry ceiling | Present | `max_command_retries` defaults to 3. The retry loop applies it only to agent-configured idempotent tools; other tools have a retry limit of zero. |
 | Repetition detector | Partial | Identical tool requests are blocked within a run; broader semantic repeated-reasoning detection is absent. |
 | Cost/token budget | Partial | Per-call requested output limits and numeric backend usage diagnostics exist. There is no atomic task-wide token/compute budget, and usage is not surfaced as a task total. |
 
@@ -79,7 +81,7 @@ The local profile pins the existing Qwen3 and WhiteRabbitNeo GGUF files by relat
 | Explicit per-agent fallback chains | Present | YAML lists ordered fallback agents; exhaustion marks the result for human review. |
 | Periodic state compaction | Present | Compaction runs every 15 events by default and leaves the append-only source history intact. |
 | Keep planner reasoning out of execution context | Present | Orchestrator module is a deterministic plan validator; its returned plan is distinct from model hidden reasoning. Agent output strips `<think>` blocks. |
-| Idempotency-aware retries | Present for current tools | Parser tools are read-only and are never automatically retried. Any future state-changing tool requires a separate approval/retry policy. |
+| Idempotency-aware retries | Present for configured tools | `framework/agents/base_agent.py` permits retries only for tools in the agent's `idempotent_tools` list. The configured ceiling is three retries after the initial attempt; other tools are not retried. |
 | Resume work after restart | Present for queued API tasks | Queued requests resume on FastAPI startup. Work that was running or waiting for approval is marked for review and is not replayed. CLI process recovery is not implemented. |
 | YAML agent registry | Partial | YAML selects model, role, RAG, tools, pipelines, contexts, fallbacks, and generated llama-swap model groups. Router schema remains code-defined. |
 
@@ -105,9 +107,9 @@ This section supersedes earlier rows where the checked-in implementation and Dec
 
 | Priority | Current status | Verified facts | Remaining issue classification |
 |---|---|---|---|
-| Autonomous CTF investigation | Partial | Existing API routes into configured agents and pipelines. The pipeline records a bounded structured plan, step outcomes, evidence references, and a report that separates model assertions from deterministic checks. A mocked API workflow exercises these paths. A real local `mr.robot` pipeline executed a sandboxed scan and model stages, but its report remained review-required because retrieval and citations were inadequate. A focused follow-up now suppresses pre-scan recon retrieval and derives downstream RAG queries from successful normalized open-service facts. | **Incomplete integration:** plan steps are derived from the selected fixed route; evidence does not yet cause the orchestrator to revise later actions. **Operationally unverified:** the corrected retrieval path has not been retested against a real investigation; no accepted end-to-end CTF report has been demonstrated. |
+| Autonomous CTF investigation | Experimental; not demonstrated end to end | The API supports opt-in adaptive planning with a bounded, validated plan and plan updates after step outcomes. A real pipeline run remained review-required because retrieval and citations were inadequate. | No accepted end-to-end CTF investigation has been demonstrated. Adaptive planning does not establish that the retrieved evidence supports model claims. |
 | Reliable controlled tool execution | Improved; operationally partial | Registered invocations retain fixed argument templates, approval gates, Safe Mode, and the Kali WSL Bubblewrap/nftables adapter. A per-task IP/CIDR target now narrows the configured operator allowlist, including parallel workers. Fallback agents receive only the intersection of the original agent's grants and their own grants. Nonzero exits, timeouts, and parse failures produce distinct failed outcomes; a failed tool attempt keeps a later fallback result review-required. Cgroup and `prlimit` controls cap each tool tree and aggregate tool usage. Unit tests and a WSL cgroup attachment smoke test cover resource enforcement. | **Operationally partial:** rerun the WSL/Linux sandbox provisioning script to install the updated helper; a full registered-tool run was not performed. |
-| Intelligent RAG and evidence verification | Partial | Retrieval remains agent-scoped and snapshot-versioned. Follow-up scan stages now query from normalized tool observations and record a query hash/source in the audit and structured report. A fixture test verifies the path from scan fact to retrieved record to exact citation resolution. A controlled replay of the saved scan observation also passed through current local snapshots and both downstream agents with exact citation membership; it used a scripted backend and did not access the target. | **Confirmed limitation:** citation membership does not establish that a source supports a claim. **Insufficient testing:** the 110-question set has no independently reviewed relevance labels. The saved December 3 real trace predates the focused retrieval fix; a real retest and citation/entailment review remain outstanding. |
+| Intelligent RAG and evidence verification | Experimental; quality unproven | Retrieval is agent-scoped and snapshot-versioned. The corrected candidate probe has 110 questions; 87 are excluded because no expected source is indexed. Of the 23 evaluated questions, candidate-reference matches are 10/23 at K=5 and 14/23 at K=10. | Precision is not computed because human relevance labels are blank. Citation membership does not establish claim support. No accepted end-to-end CTF investigation has been demonstrated. |
 
 ### Regression checks for previously completed controls
 
@@ -122,7 +124,7 @@ The supported Windows CPython 3.12 command `python -m unittest discover -s tests
 ### Boundaries and unresolved implementation
 
 - Task scopes are IP literals or CIDRs contained by the operator allowlist. Descriptive targets grant an empty network scope. Tool target hostnames remain rejected by the executor's IP/CIDR policy.
-- The new plan is a validated representation of the operator-selected agent, pipeline, or parallel route. It is not a new model planner, and it does not implement evidence-driven route changes or autonomous exploitation.
+- Adaptive planning asks the configured orchestrator model for a bounded candidate plan, validates its registered steps and dependencies, then can revise remaining work from step outcomes. It remains opt-in and does not authorize tools or implement autonomous exploitation.
 - The WSL/Linux helper applies per-tool cgroup caps (2 GiB memory, 2 CPUs, 32 processes), aggregate tool caps (4 GiB, 4 CPUs, 64 processes), and per-process `prlimit` bounds. It also retains a per-tool wall timeout, a 1 MiB output cap, fail-closed egress policy, and a process namespace. These caps do not bound API/model runtime outside the registered-tool cgroup.
 - No real target scan was run during this implementation pass. The integration test uses a mocked sandbox; its local file check is deterministic fixture verification, not CTF verification.
 - The latest recorded hosted CI run [47125930675](https://github.com/sayedali121921/project-leon-framework/actions/runs/47125930675) passed all eight jobs on `origin/main` commit `06ae2c55a4a2b8517ed69529484507320aff0865`: Ubuntu and Windows on Python 3.11, 3.12, and 3.13, plus native and wheel jobs. Local `main` is five commits ahead at `0441e79`; those local commits have no hosted result recorded here.
