@@ -6,6 +6,8 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from unittest.mock import patch
 
+import pytest
+
 from framework.adapters.local_embeddings import ExplicitHashEmbedding, NomicGGUFEmbedding, resolve_model_path
 
 
@@ -20,6 +22,7 @@ class FakeModel:
 
 class LocalEmbeddingTests(unittest.TestCase):
     def test_concurrent_cold_requests_load_one_embedding_model(self):
+        pytest.importorskip("llama_cpp")
         from framework.adapters.local_embeddings import _load_embedding_model
 
         _load_embedding_model.cache_clear()
@@ -46,6 +49,7 @@ class LocalEmbeddingTests(unittest.TestCase):
         self.assertTrue(all(model is models[0] for model in models))
 
     def test_llama_batch_size_covers_the_embedding_context(self):
+        pytest.importorskip("llama_cpp")
         from llama_cpp import Llama
 
         with patch("llama_cpp.Llama", return_value=object()) as llama:
